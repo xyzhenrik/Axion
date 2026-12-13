@@ -10,9 +10,7 @@ use anyhow::{Context, Result, bail};
 use axion_accounts::Accounts;
 use axion_compositor::Icon;
 use axion_compositor::{Compositor, ImageDraw, Layer, Rect, Scene};
-use axion_config::{
-    Action, Config, ConfigPaths, ConfigWatcher, Key, Keymap, Modifiers, TabBarStyle, ThemeMode, UiLanguage,
-};
+use axion_config::{Action, Config, ConfigPaths, Key, Keymap, Modifiers, TabBarStyle, ThemeMode, UiLanguage};
 use axion_engine::{
     CursorKind, DevToolsOptions, DevToolsPanel, Engine, EngineEvent, InputEvent, MouseButton, NewViewKind,
     ViewId, ViewSize,
@@ -88,6 +86,7 @@ mod capture;
 mod circuit;
 mod city;
 mod clear;
+mod config_hub;
 mod context;
 mod data_sync;
 mod default_browser;
@@ -588,8 +587,8 @@ pub struct Browser {
     menu_target: Option<crate::context_registry::Target>,
     /// Unsaved settings changes since this time (saving is throttled while dragging).
     config_dirty_since: Option<Instant>,
-    /// What we last wrote to config.toml, so the file watcher can ignore our own writes.
-    last_saved_config: Option<String>,
+    /// The process settings' generation this window's `config` is at (see `config_hub.rs`).
+    config_seen: u64,
     /// URLs of the open sidebar panel's rows, by index.
     panel_urls: Vec<String>,
     /// The open sidebar panel, and whether its clear button asks for confirmation.
@@ -659,11 +658,11 @@ pub struct Browser {
     bookmarks_changed: bool,
     config: Config,
     keymap: Keymap,
-    paths: ConfigPaths,
+    paths: Handle<ConfigPaths>,
     /// The account's profile directory (`window.toml` lives in it).
     profile_dir: PathBuf,
     /// Launches of Axion on this profile that were handed to this window (`crate::instance`).
-    launches: Option<crate::instance::Inbox>,
+    launches: Shared<Option<crate::instance::Inbox>>,
     /// The extra window that took the links which arrived while this window was fullscreen.
     link_window: Option<crate::external_links::LinkWindow>,
     /// Set in an extra window (`--new-window`): its Chromium data directory, removed at quit.
@@ -708,7 +707,6 @@ pub struct Browser {
     quit_at: Option<Instant>,
     /// When each view's page was last reloaded after its renderer ended.
     renderer_reloads: std::collections::HashMap<ViewId, Instant>,
-    watcher: Option<ConfigWatcher>,
     dark: bool,
     /// The desktop's light/dark preference (for `theme = "auto"`) and the last value seen.
     desktop_theme: DesktopTheme,
@@ -847,12 +845,7 @@ impl Browser {
         let process::Startup {
             accounts_file,
             config_file,
-            account_id,
-            paths,
-            mut config,
-            single,
             keymap,
-            watcher,
             first_window:
                 process::FirstWindow {
                     window,
@@ -865,15 +858,22 @@ impl Browser {
                     saved_window,
                     restore,
                 },
-            instance,
-            adapter,
-            device,
-            queue,
-            profile,
-            window_profile,
-            https_state,
             update_check_at,
         } = startup;
+        // The window's copies of (and handles to) the process's state.
+        let mut config = process.config_hub.config();
+        let config_seen = process.config_hub.generation();
+        let paths = process.config_hub.paths().clone();
+        let account_id = process.account_id.clone();
+        let (instance, adapter, device, queue) = (
+            process.instance.clone(),
+            process.adapter.clone(),
+            process.device.clone(),
+            process.queue.clone(),
+        );
+        let profile = process.profile.clone();
+        let window_profile = process.window_profile.clone();
+        let https_state = process.https_state.clone();
         let mut engine = process.window_engine();
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
@@ -1094,7 +1094,7 @@ impl Browser {
             history_clear: None,
             menu_target: None,
             config_dirty_since: migrated.then(Instant::now),
-            last_saved_config: None,
+            config_seen,
             panel_urls: Vec::new(),
             panel: None,
             site_zoom: SiteZoom::load(process.store.as_ref()),
@@ -1147,7 +1147,7 @@ impl Browser {
             profile_dir: profile.clone(),
             window_sync: process.window_sync.clone(),
             load_hold: None,
-            launches: single,
+            launches: process.launches.clone(),
             link_window: None,
             window_profile,
             handoff_dir: crate::handoff::dir(&profile),
@@ -1174,7 +1174,6 @@ impl Browser {
             shutdown_guard: None,
             quit_at: options.quit_after.map(|d| Instant::now() + d),
             renderer_reloads: std::collections::HashMap::new(),
-            watcher,
             dark,
             desktop_theme,
             desktop_dark: None,
@@ -4688,8 +4687,10 @@ impl Browser {
             return;
         }
         self.flush_link_window();
-        let Some(inbox) = &self.launches else { return };
-        let requests = inbox.drain();
+        let requests = match self.launches.borrow().as_ref() {
+            Some(inbox) => inbox.drain(),
+            None => return,
+        };
         for request in requests {
             let urls: Vec<String> =
                 request.urls.iter().filter(|u| crate::external_links::is_openable(u)).cloned().collect();
@@ -4806,7 +4807,7 @@ impl Browser {
     /// The instance socket, for `main` to close once everything has shut down (see
     /// `instance::Inbox::close_and_drain`).
     pub fn take_inbox(&mut self) -> Option<crate::instance::Inbox> {
-        self.launches.take()
+        self.launches.borrow_mut().take()
     }
 
     /// What the perf log reports about the window and pages (`AXION_PERF_LOG`).
@@ -6028,8 +6029,9 @@ impl Browser {
     /// Writes the settings now and starts Axion again (the Hardware settings are read at start).
     fn restart_to_apply_settings(&mut self) {
         self.config_dirty_since = None;
-        match axion_config::save_config(&self.paths, &self.config) {
-            Ok(()) => self.last_saved_config = std::fs::read_to_string(&self.paths.config).ok(),
+        self.config_seen = self.process.config_hub.publish(&self.config);
+        match self.process.config_hub.save(true) {
+            Ok(()) => {}
             Err(e) => {
                 tracing::error!("saving settings failed: {e}");
                 return;
@@ -6043,8 +6045,9 @@ impl Browser {
     /// latest changes) in the desktop's editor. Saved edits come back by live reload.
     fn open_config_file(&mut self) {
         self.config_dirty_since = None;
-        match axion_config::save_config(&self.paths, &self.config) {
-            Ok(()) => self.last_saved_config = std::fs::read_to_string(&self.paths.config).ok(),
+        self.config_seen = self.process.config_hub.publish(&self.config);
+        match self.process.config_hub.save(true) {
+            Ok(()) => {}
             Err(e) => {
                 tracing::error!("saving settings failed: {e}");
                 return;
@@ -6204,46 +6207,54 @@ impl Browser {
     /// Writes unsaved settings now (instead of a moment later).
     pub(crate) fn save_config_now(&mut self) {
         if self.config_dirty_since.take().is_some() {
-            match axion_config::save_config(&self.paths, &self.config) {
-                Ok(()) => self.last_saved_config = std::fs::read_to_string(&self.paths.config).ok(),
-                Err(e) => tracing::error!("saving settings failed: {e}"),
+            // The window's settings become the process's (the other windows follow), then
+            // the process writes them.
+            self.config_seen = self.process.config_hub.publish(&self.config);
+            if let Err(e) = self.process.config_hub.save(true) {
+                tracing::error!("saving settings failed: {e}");
             }
         }
     }
 
     fn reload_config_if_changed(&mut self) {
         self.save_config_if_due();
-        let Some(watcher) = &self.watcher else { return };
-        let changed = watcher.poll();
-        // Only read the file when it changed: this runs on every loop iteration.
-        let own_write = changed.config
-            && self.last_saved_config.is_some()
-            && std::fs::read_to_string(&self.paths.config).ok() == self.last_saved_config;
-        if changed.config && !own_write && self.config_dirty_since.is_none() {
-            match axion_config::load_config(&self.paths) {
-                Ok(config) => {
-                    tracing::info!("settings reloaded");
-                    self.config = config;
-                    self.keymap = load_keymap(&self.config);
-                    self.settings.invalidate();
-                    self.engine.set_download_options(Downloads::options(&self.config));
-                    self.apply_shields_config();
-                    self.apply_network_config();
-                    self.apply_theme();
-                    self.apply_frame_config();
-                    self.update_layout();
-                    self.sync_frame_rate();
-                    self.tabs_changed = true;
-                }
-                Err(e) => tracing::error!("{e}; keeping the previous settings"),
+        // (Process work: the hub reads a hand-edited config.toml or an old keymap.toml.)
+        self.process.config_hub.poll(self.config_dirty_since.is_some());
+        self.apply_config_changes();
+    }
+
+    /// Applies what changed in the process's settings since this window last looked: a reload
+    /// of the file, moved shortcuts, or another window's edits.
+    fn apply_config_changes(&mut self) {
+        let Some((generation, config, change)) = self.process.config_hub.changes_since(self.config_seen)
+        else {
+            return;
+        };
+        self.config_seen = generation;
+        match change {
+            config_hub::Change::Edited | config_hub::Change::Reloaded => {
+                self.config = config;
+                self.keymap = load_keymap(&self.config);
+                self.settings.invalidate();
+                self.engine.set_download_options(Downloads::options(&self.config));
+                self.apply_shields_config();
+                self.apply_network_config();
+                self.apply_theme();
+                self.apply_frame_config();
+                self.update_layout();
+                self.sync_frame_rate();
+                self.tabs_changed = true;
             }
-        }
-        // An old keymap.toml put back into the folder moves into config.toml too.
-        if changed.keymap && self.paths.keymap.exists() {
-            migrate_keymap(&self.paths, &mut self.config);
-            self.keymap = load_keymap(&self.config);
-            self.settings.invalidate();
-            tracing::info!("keyboard shortcuts reloaded");
+            // An old keymap.toml put back into the folder moved into config.toml: its
+            // shortcuts join this window's (where it has none of its own).
+            config_hub::Change::Keymap => {
+                for (action, chord) in config.keymap {
+                    self.config.keymap.entry(action).or_insert(chord);
+                }
+                self.keymap = load_keymap(&self.config);
+                self.settings.invalidate();
+                tracing::info!("keyboard shortcuts reloaded");
+            }
         }
     }
 
@@ -9482,10 +9493,11 @@ impl Browser {
         crate::shutdown::mark("session saved");
         self.track_window_state(true);
         self.playlist_flush_all();
-        if self.config_dirty_since.take().is_some()
-            && let Err(e) = axion_config::save_config(&self.paths, &self.config)
-        {
-            tracing::error!("saving settings failed: {e}");
+        if self.config_dirty_since.take().is_some() {
+            self.config_seen = self.process.config_hub.publish(&self.config);
+            if let Err(e) = self.process.config_hub.save(false) {
+                tracing::error!("saving settings failed: {e}");
+            }
         }
         self.shields.save(self.store.as_ref());
         self.flush_start_note();

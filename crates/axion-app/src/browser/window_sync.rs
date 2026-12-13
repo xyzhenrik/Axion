@@ -50,7 +50,8 @@ impl Browser {
         let Some(ws) = self.window_sync.clone() else { return };
         let mut ws = ws.borrow_mut();
         ws.sync.set_interval(interval(self.config.general.window_cookie_sync_ms));
-        let arrived = self.launches.as_ref().map(crate::instance::Inbox::drain_sync).unwrap_or_default();
+        let arrived =
+            self.launches.borrow().as_ref().map(crate::instance::Inbox::drain_sync).unwrap_or_default();
         let mut out = Vec::new();
         for text in arrived {
             let (apply, pass_on) = ws.sync.receive(&text);

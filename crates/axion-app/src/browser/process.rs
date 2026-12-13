@@ -57,6 +57,7 @@ use axion_tabs::MemoryMonitor;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
+use super::config_hub::ConfigHub;
 use super::shared::{Handle, Shared, StoreHandle, ViewOwners};
 use super::window_engine::WindowEngine;
 use super::{
@@ -96,6 +97,23 @@ pub(super) struct FirstWindow {
 /// holds handles to it (`Browser::process` and the fields of the same names). See the module
 /// docs for the classification.
 pub(crate) struct Process {
+    /// The account this process shows (switching accounts relaunches).
+    pub(super) account_id: String,
+    /// The settings: the process is their single writer; each window applies its copy's
+    /// changes through it (see `config_hub.rs`).
+    pub(super) config_hub: ConfigHub,
+    /// The single-instance claim's inbox (`Browser::launches`): taken out by `main` at quit.
+    pub(super) launches: Shared<Option<crate::instance::Inbox>>,
+    /// The GPU every window draws with (one device, one queue).
+    pub(super) instance: wgpu::Instance,
+    pub(super) adapter: wgpu::Adapter,
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
+    /// The account's profile directory, and an extra window process's Chromium directory.
+    pub(super) profile: PathBuf,
+    pub(super) window_profile: Option<PathBuf>,
+    /// HTTPS-first: the sites that fell back to HTTP (shared with the request policy).
+    pub(super) https_state: crate::interstitial::HttpsState,
     /// The engine (one Chromium per account); windows reach it through a `WindowEngine`.
     pub(super) engine: Shared<CefEngine>,
     /// Which window owns each view.
@@ -136,22 +154,9 @@ pub(super) struct Startup {
     /// (the welcome tour shows on a first start).
     pub(super) accounts_file: bool,
     pub(super) config_file: bool,
-    pub(super) account_id: String,
-    pub(super) paths: ConfigPaths,
-    pub(super) config: Config,
-    /// The single-instance claim's inbox (`Browser::launches`).
-    pub(super) single: Option<crate::instance::Inbox>,
+    /// The shortcuts of the settings as loaded (a later window loads its own).
     pub(super) keymap: Keymap,
-    pub(super) watcher: Option<ConfigWatcher>,
     pub(super) first_window: FirstWindow,
-    pub(super) instance: wgpu::Instance,
-    pub(super) adapter: wgpu::Adapter,
-    pub(super) device: wgpu::Device,
-    pub(super) queue: wgpu::Queue,
-    /// The account's profile directory.
-    pub(super) profile: PathBuf,
-    pub(super) window_profile: Option<PathBuf>,
-    pub(super) https_state: crate::interstitial::HttpsState,
     pub(super) update_check_at: Option<Instant>,
 }
 
@@ -578,6 +583,16 @@ impl Process {
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
         let process = Self {
+            account_id,
+            config_hub: ConfigHub::new(Handle::new(paths), config, watcher),
+            launches: Shared::new("launches", single),
+            instance,
+            adapter,
+            device,
+            queue,
+            profile,
+            window_profile,
+            https_state,
             engine: Shared::new("engine", engine),
             views: Rc::default(),
             store: StoreHandle::new(store),
@@ -607,12 +622,7 @@ impl Process {
         let startup = Startup {
             accounts_file,
             config_file,
-            account_id,
-            paths,
-            config,
-            single,
             keymap,
-            watcher,
             first_window: FirstWindow {
                 window,
                 surface,
@@ -624,13 +634,6 @@ impl Process {
                 saved_window,
                 restore,
             },
-            instance,
-            adapter,
-            device,
-            queue,
-            profile,
-            window_profile,
-            https_state,
             update_check_at,
         };
         Ok((process, startup))
@@ -655,6 +658,7 @@ impl Process {
             && self.internal.is_free()
             && self.hardware_status.is_free()
             && self.window_sync.as_ref().is_none_or(Shared::is_free)
+            && self.launches.is_free()
     }
 
     /// A new window's handle to the engine.
