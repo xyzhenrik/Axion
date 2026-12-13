@@ -153,7 +153,8 @@ fn escape() -> Chord {
 pub(crate) struct WindowView {
     /// Logical size (pt).
     pub size: Vec2,
-    /// Fullscreen (F11, a page's or the player's): the zoom button's arrows point inwards.
+    /// Fullscreen (F11, a page's or the player's) or maximized (the window fills the screen):
+    /// the zoom button shows its "restore" glyph, the arrows pointing inwards.
     pub fullscreen: bool,
     /// The window buttons' colours (`[window]`).
     pub button_colors: WindowButtonColors,
@@ -199,7 +200,7 @@ impl View {
         Self {
             window: WindowView {
                 size: b.logical_size(),
-                fullscreen: b.window_fullscreen(),
+                fullscreen: b.window_fullscreen() || b.window_maximized(),
                 button_colors: WindowButtonColors::from_config(&b.config.window),
             },
             toolbar: toolbar::state(b),

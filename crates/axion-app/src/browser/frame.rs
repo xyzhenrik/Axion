@@ -144,6 +144,9 @@ impl Browser {
         match action {
             Action::CloseWindow => self.quit_at = Some(Instant::now()),
             Action::MinimizeWindow => self.window.set_minimized(true),
+            // In the window's own fullscreen the zoom button leaves it (a page's or the
+            // player's fullscreen is theirs to end).
+            Action::ToggleMaximize if self.window.fullscreen().is_some() => self.window.set_fullscreen(None),
             Action::ToggleMaximize if self.window_fullscreen() => {}
             Action::ToggleMaximize => {
                 let maximized = self.window_maximized();
