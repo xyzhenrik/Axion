@@ -949,7 +949,6 @@ name = "axion-translate"
 version = "0.4.1"
 dependencies = [
  "axion-config",
- "axion-engine",
  "axion-i18n",
  "serde",
  "serde_json",

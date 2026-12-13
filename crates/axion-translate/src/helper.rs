@@ -8,8 +8,6 @@
 
 use std::path::PathBuf;
 
-use axion_engine::{InternalPages, InternalRequest, InternalResponse};
-
 use crate::models::ModelStore;
 
 /// The page's host: `axion://translate/`.
@@ -24,6 +22,27 @@ const BERGAMOT_JS: &str = include_str!("helper/bergamot-translator.js");
 
 /// Own scripts only, plus WebAssembly; nothing from the network.
 const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+
+/// A served file: the engine glue (`axion-app`) turns it into the engine's response type, so this
+/// crate stays free of engine and UI dependencies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelperAsset {
+    pub mime: String,
+    pub body: Vec<u8>,
+    /// A `Content-Security-Policy` for the page instead of the engine's strict default.
+    pub csp: Option<&'static str>,
+}
+
+impl HelperAsset {
+    fn ok(mime: &str, body: impl Into<Vec<u8>>) -> Self {
+        Self { mime: mime.to_owned(), body: body.into(), csp: None }
+    }
+
+    fn with_csp(mut self, csp: &'static str) -> Self {
+        self.csp = Some(csp);
+        self
+    }
+}
 
 pub struct HelperService {
     store: ModelStore,
@@ -43,19 +62,17 @@ fn safe(part: &str) -> bool {
         && !part.starts_with('.')
 }
 
-impl InternalPages for HelperService {
-    fn serve(&self, request: &InternalRequest<'_>) -> Option<InternalResponse> {
-        if request.host != HOST {
+impl HelperService {
+    /// The file for `path` on `host`, or `None` (other host, private window, unknown or unsafe path).
+    pub fn serve(&self, host: &str, path: &str, private: bool) -> Option<HelperAsset> {
+        if host != HOST || private {
             return None;
         }
-        if request.private {
-            return None;
-        }
-        match request.path {
-            "/" | "/index.html" => Some(InternalResponse::ok("text/html", HTML).with_csp(CSP)),
-            "/engine.js" => Some(InternalResponse::ok("text/javascript", ENGINE_JS)),
-            "/worker.js" => Some(InternalResponse::ok("text/javascript", WORKER_JS).with_csp(CSP)),
-            "/bergamot.js" => Some(InternalResponse::ok("text/javascript", BERGAMOT_JS)),
+        match path {
+            "/" | "/index.html" => Some(HelperAsset::ok("text/html", HTML).with_csp(CSP)),
+            "/engine.js" => Some(HelperAsset::ok("text/javascript", ENGINE_JS)),
+            "/worker.js" => Some(HelperAsset::ok("text/javascript", WORKER_JS).with_csp(CSP)),
+            "/bergamot.js" => Some(HelperAsset::ok("text/javascript", BERGAMOT_JS)),
             "/api/wasm" => read(self.store.wasm_path(), "application/wasm"),
             path => {
                 let rest = path.strip_prefix("/api/model/")?;
@@ -75,9 +92,9 @@ impl InternalPages for HelperService {
     }
 }
 
-fn read(path: PathBuf, mime: &str) -> Option<InternalResponse> {
+fn read(path: PathBuf, mime: &str) -> Option<HelperAsset> {
     match std::fs::read(&path) {
-        Ok(bytes) => Some(InternalResponse::ok(mime, bytes)),
+        Ok(bytes) => Some(HelperAsset::ok(mime, bytes)),
         Err(_) => None,
     }
 }
@@ -86,8 +103,8 @@ fn read(path: PathBuf, mime: &str) -> Option<InternalResponse> {
 mod tests {
     use super::*;
 
-    fn request<'a>(path: &'a str) -> InternalRequest<'a> {
-        InternalRequest { host: HOST, path, query: "", private: false, from_own_page: true }
+    fn get(service: &HelperService, path: &str) -> Option<HelperAsset> {
+        service.serve(HOST, path, false)
     }
 
     #[test]
@@ -99,17 +116,15 @@ mod tests {
         std::fs::write(store.wasm_path(), b"\0asm").unwrap();
         std::fs::write(dir.path().join("secret.txt"), b"nope").unwrap();
         let service = HelperService::new(store);
-        assert!(service.serve(&request("/")).unwrap().csp.unwrap().contains("wasm-unsafe-eval"));
-        assert_eq!(service.serve(&request("/api/model/de-en/model.bin")).unwrap().body, b"MODEL");
-        assert_eq!(service.serve(&request("/api/wasm")).unwrap().mime, "application/wasm");
-        assert_eq!(service.serve(&request("/worker.js")).unwrap().mime, "text/javascript");
-        assert!(service.serve(&request("/api/model/de-en/..%2Fsecret.txt")).is_none());
-        assert!(service.serve(&request("/api/model/../secret.txt")).is_none());
-        assert!(service.serve(&request("/api/model/de-en/../../secret.txt")).is_none());
-        assert!(service.serve(&request("/api/model/de-en/missing.bin")).is_none());
-        let other = InternalRequest { host: "home", ..request("/") };
-        assert!(service.serve(&other).is_none());
-        let private = InternalRequest { private: true, ..request("/") };
-        assert!(service.serve(&private).is_none());
+        assert!(get(&service, "/").unwrap().csp.unwrap().contains("wasm-unsafe-eval"));
+        assert_eq!(get(&service, "/api/model/de-en/model.bin").unwrap().body, b"MODEL");
+        assert_eq!(get(&service, "/api/wasm").unwrap().mime, "application/wasm");
+        assert_eq!(get(&service, "/worker.js").unwrap().mime, "text/javascript");
+        assert!(get(&service, "/api/model/de-en/..%2Fsecret.txt").is_none());
+        assert!(get(&service, "/api/model/../secret.txt").is_none());
+        assert!(get(&service, "/api/model/de-en/../../secret.txt").is_none());
+        assert!(get(&service, "/api/model/de-en/missing.bin").is_none());
+        assert!(service.serve("home", "/", false).is_none());
+        assert!(service.serve(HOST, "/", true).is_none());
     }
 }

@@ -100,6 +100,21 @@ impl InternalPages for Chain {
     }
 }
 
+/// `axion://translate/`: the engine glue for `axion_translate::helper` (which stays free of
+/// engine dependencies so the core can be used from the Apple frontends).
+pub struct TranslatePages(pub axion_translate::helper::HelperService);
+
+impl InternalPages for TranslatePages {
+    fn serve(&self, request: &InternalRequest<'_>) -> Option<InternalResponse> {
+        let asset = self.0.serve(request.host, request.path, request.private)?;
+        let response = InternalResponse::ok(&asset.mime, asset.body);
+        Some(match asset.csp {
+            Some(csp) => response.with_csp(csp),
+            None => response,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

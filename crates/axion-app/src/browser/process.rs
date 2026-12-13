@@ -620,7 +620,9 @@ impl Process {
             home_service.clone(),
             media_service.clone(),
             Arc::new(crate::network::NetworkPages),
-            Arc::new(axion_translate::helper::HelperService::new(translation_models.clone())),
+            Arc::new(crate::media_view::TranslatePages(axion_translate::helper::HelperService::new(
+                translation_models.clone(),
+            ))),
         ]))));
         crate::nwtrace::mark("new.internal_pages");
         // (Moved here: the first update check's time.)
