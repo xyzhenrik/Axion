@@ -610,6 +610,8 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
     key("media.fullscreen_title", tr_mark("Title in fullscreen"), ""),
     key("media.detect_previews", tr_mark("Ignore video previews"), ""),
     key("media.hide_controls_after_seconds", tr_mark("Hide the player's controls after"), ""),
+    key("playlist.load_timeout_seconds", tr_mark("Give up on a video that does not load after"), ""),
+    key("media.download_failure_group_seconds", tr_mark("Group download failure notifications within"), ""),
     key("hardware.gpu_rasterization", tr_mark("GPU rasterization"), ""),
     key(
         "hardware.page_frames",

@@ -1129,6 +1129,7 @@
       duration: isFinite(el.duration) ? el.duration : 0, live: isLive(el),
       preview: isPreview(el),
       loading: !el.ended && !el.error && el.readyState < 3 && (!el.paused || el.networkState === 2),
+      ready: el.readyState,
       volume: siteVolume ? siteVolume[0] : el.volume, muted: siteVolume ? siteVolume[1] : el.muted,
       rate: el.playbackRate, buffered: buffered,
       captions: captions, caption: caption, cue: cue, native: !!el.__axNative,

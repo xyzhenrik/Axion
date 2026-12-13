@@ -9,6 +9,31 @@
   the wheel zoom in steps. Settings › Keyboard › Trackpad, `[input]` and `[input.gestures]`.
   (The README claimed swipes and pinching before; now it is true, with the platform limits listed.)
 
+- A desktop notification (freedesktop `Notifications`) when a media download fails: "Download
+  failed", the file and the reason, one notification for failures that arrive together, none for a
+  download you cancelled, and a click shows the Downloads. This is the app's only notification;
+  Settings › Media › "Notify when a download fails" (`media.download_failure_notification`,
+  `media.download_failure_group_seconds`) turns it off.
+
+- The Playlist shows a download under the video: a slim progress bar with percentage, bytes and
+  speed and a cancel button (the failed one shows its reason and a button to try again); the rows
+  show the same bar and a warning badge when their download failed.
+
+### Fixed
+
+- Playlist downloads no longer fail with "HTTP 403" on hosters that check more than the Referer:
+  the downloads and the Playlist's own player now fetch through Chromium's network stack (its TLS,
+  user agent, client hints, proxy settings and cookie store with the `SameSite` rules) and replay the
+  headers the page's own player sent (`Origin`, `Accept`, custom ones) on the manifest and every
+  segment and key. A refusal is retried once with the page's address as the Referer; a refusal
+  that stays says it happened even with the page's own headers, and a login wall (401) says to
+  sign in. Protected (DRM) streams are still refused.
+
+- The Playlist's player shows a spinner whenever the video can't play yet or is buffering
+  (whatever its play state), with the thumbnail only faint behind it; a video that never loads
+  gives up after `playlist.load_timeout_seconds` with "The video could not be loaded", the reason
+  and Retry.
+
 ### Changed
 
 - The interface is plain and static: all glass, visual effects (including hover and press effects),

@@ -81,6 +81,11 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .words("quality resolution hls dash stream qualität auflösung"),
+                    switch(
+                        tr_mark("Notify when a download fails"),
+                        bind!(media.download_failure_notification),
+                    )
+                    .words("notification notify failed error download benachrichtigung fehlgeschlagen fehler"),
                 ],
             )
             .note(tr_mark(

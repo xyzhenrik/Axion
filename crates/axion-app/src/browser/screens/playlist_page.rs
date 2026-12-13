@@ -58,6 +58,9 @@ pub(crate) enum Msg {
     /// The video area's *Open Page* and *Retry* (a video that could not play).
     OpenPage,
     Retry,
+    /// The player's download bar: stop it, or try the failed one again.
+    CancelDownload(i64),
+    RetryDownload(i64),
     Row(i64),
     /// A row's menu at a point (pt).
     RowMenu(i64, [f32; 2]),
@@ -86,6 +89,8 @@ pub(crate) struct Row {
     pub selected: bool,
     /// A download in progress (0–1), or `Some(None)` while its size is unknown.
     pub progress: Option<Option<f32>>,
+    /// Its download failed (a warning badge on the thumbnail; the detail line says why).
+    pub failed: bool,
 }
 
 /// The video's picture: a frame of the view playing it.
@@ -123,7 +128,27 @@ pub(crate) struct Player {
     pub note: Option<String>,
     /// The note comes with *Open Page* and *Retry*.
     pub open_page: bool,
+    /// The reason under a failure's headline.
+    pub detail: Option<String>,
     pub video: Option<Video>,
+    /// The item's thumbnail, faint behind the spinner while the video loads (never alone).
+    pub backdrop: Option<Video>,
+    /// The download of the item in the player, shown under the video.
+    pub transfer: Option<Transfer>,
+}
+
+/// The download of an item (the player's progress bar and the rows' ring).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Transfer {
+    /// The item that downloads.
+    pub item: i64,
+    /// Its title, when it is not the video in the player.
+    pub title: Option<String>,
+    /// 0-1, `None` while the size is unknown (or while joining).
+    pub fraction: Option<f32>,
+    /// "45 % - 12 MB of 26 MB - 3.1 MB/s", or why it failed.
+    pub text: String,
+    pub failed: bool,
 }
 
 /// The page as shown.
@@ -200,6 +225,7 @@ pub(crate) fn state(b: &Browser) -> State {
             playing: m.playing,
             selected: m.selected,
             progress: m.progress,
+            failed: m.failed,
         })
         .collect();
     State {
@@ -461,7 +487,12 @@ fn list_row(ui: &mut Ui<ScreenMsg>, row: &Row, editing: bool) {
                     format!("{} · {}", name.secondary, row.detail)
                 };
                 let detail = fit(ui, &detail, TextRole::Subheadline, false, 1);
-                ui.label(&detail).text_role(TextRole::Subheadline).secondary().shrink(1.0);
+                let line = ui.label(&detail).text_role(TextRole::Subheadline).shrink(1.0);
+                if row.failed {
+                    line.color(ColorRole::Destructive);
+                } else {
+                    line.secondary();
+                }
                 if let Some(p) = row.progress {
                     ui.progress("download", p).height(t.progress_height).fill_width();
                 }
@@ -536,10 +567,11 @@ fn thumbnail(ui: &mut Ui<ScreenMsg>, row: &Row) {
                     }
                 }
             }
-            let badges: Vec<Icon> = [(row.downloaded, Icon::Download), (row.watched, Icon::Check)]
-                .into_iter()
-                .filter_map(|(on, icon)| on.then_some(icon))
-                .collect();
+            let badges: Vec<Icon> =
+                [(row.downloaded, Icon::Download), (row.watched, Icon::Check), (row.failed, Icon::Warning)]
+                    .into_iter()
+                    .filter_map(|(on, icon)| on.then_some(icon))
+                    .collect();
             if !badges.is_empty() {
                 ui.picture_badge("badge", &badges);
             }
@@ -574,6 +606,9 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool, trail: f32) {
     .gap(t.gap / 2.0)
     .align(Align::Center);
     video_area(ui, p, empty);
+    if let Some(transfer) = &p.transfer {
+        transfer_bar(ui, transfer);
+    }
     ui.column("info", |ui| {
         // The cleaned title on at most two lines, then "Season 1, Episode 11 - site".
         let name = MediaTitle::new(&p.title);
@@ -662,6 +697,56 @@ fn player_column(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool, trail: f32) {
             .on_click(send(Msg::Fullscreen));
     })
     .gap(t.gap / 2.0)
+    .align(Align::Center);
+}
+
+/// The download under the video: a slim bar with its numbers and a cancel button, or why it
+/// failed with a button to try again.
+fn transfer_bar(ui: &mut Ui<ScreenMsg>, x: &Transfer) {
+    let t = ui.theme().theme.controls.playlist.clone();
+    ui.row("transfer", |ui| {
+        if x.failed {
+            let size = t.now_playing_glyph;
+            let n = ui.element("warning").width(size).height(size).shrink(0.0).node();
+            let ink = ColorRole::Destructive.into();
+            ui.paint(n, PaintOp::Icon { icon: Icon::Warning, weight: Weight::Bold, size, color: ink });
+        }
+        ui.column("text", |ui| {
+            if !x.failed {
+                ui.progress("bar", x.fraction).height(t.transfer_height).fill_width();
+            }
+            let line = match &x.title {
+                Some(title) => format!("{title} - {}", x.text),
+                None => x.text.clone(),
+            };
+            let line = fit(ui, &line, TextRole::Caption1, false, 1);
+            let label = ui.label(&line).text_role(TextRole::Caption1).shrink(1.0);
+            if x.failed {
+                label.color(ColorRole::Destructive);
+            } else {
+                label.secondary();
+            }
+        })
+        .grow(1.0)
+        .shrink(1.0)
+        .min_width(0.0)
+        .gap(t.line_gap)
+        .clip();
+        if x.failed {
+            ui.button("retry-download")
+                .icon(Icon::Reload)
+                .borderless()
+                .tooltip(tr("Download Again"))
+                .on_click(send(Msg::RetryDownload(x.item)));
+        } else {
+            ui.button("cancel-download")
+                .icon(Icon::X)
+                .borderless()
+                .tooltip(tr("Cancel Download"))
+                .on_click(send(Msg::CancelDownload(x.item)));
+        }
+    })
+    .gap(t.transfer_gap)
     .align(Align::Center);
 }
 
@@ -759,6 +844,20 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                     ui.picture("picture", Some(v.image)).crop(v.uv).width(w).height(h).corner(corner);
                 }
                 _ => {
+                    // The thumbnail is only a faint backdrop behind the spinner.
+                    if p.loading
+                        && area[0] > 1.0
+                        && let Some(b) = &p.backdrop
+                    {
+                        // (Only the ratio of the image matters for filling the area.)
+                        let image = [b.aspect, 1.0];
+                        ui.picture("backdrop", Some(b.image))
+                            .cover(image)
+                            .width(area[0])
+                            .height(area[1])
+                            .opacity(t.backdrop_opacity)
+                            .overlay();
+                    }
                     ui.column("note", |ui| {
                         if p.loading {
                             ui.spinner("loading");
@@ -785,6 +884,9 @@ fn video_area(ui: &mut Ui<ScreenMsg>, p: &Player, empty: bool) {
                             None => tr("Choose a video"),
                         };
                         ui.label(note).secondary();
+                        if let Some(detail) = &p.detail {
+                            ui.label(detail).text_role(TextRole::Caption1).secondary();
+                        }
                         if p.open_page {
                             ui.row("failure", |ui| {
                                 ui.button("open-page")
@@ -1002,6 +1104,7 @@ mod tests {
                 playing: i == 1,
                 selected: false,
                 progress: None,
+                failed: false,
             })
             .collect()
     }
@@ -1218,6 +1321,124 @@ mod tests {
             .prims()
             .any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Pause, rect, .. } if rect.w > 30.0));
         assert!(!paused_glyph, "faded");
+    }
+
+    fn has(ui: &Ui<ScreenMsg>, path: &str) -> bool {
+        ui.rect_of(Ui::<ScreenMsg>::key_for(path)).is_some()
+    }
+
+    #[test]
+    fn a_loading_video_shows_the_spinner_and_never_only_the_thumbnail() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut s = page(false, 3);
+        s.player.loading = true;
+        s.player.note = Some("Loading…".into());
+        s.player.backdrop = Some(Video { image: 9, uv: Rect::new(0.0, 0.0, 1.0, 1.0), aspect: 16.0 / 9.0 });
+        run(&mut ui, &mut s, 0.0);
+        run(&mut ui, &mut s, 0.1);
+        assert!(has(&ui, &format!("{VIDEO}/note/loading")), "the spinner turns");
+        assert!(has(&ui, &format!("{VIDEO}/backdrop")), "the thumbnail is the faint backdrop");
+        assert!(!has(&ui, &format!("{VIDEO}/note/play")), "no play button while it loads");
+        // Pausing does not change what a loading video shows.
+        s.player.playing = false;
+        run(&mut ui, &mut s, 0.2);
+        assert!(has(&ui, &format!("{VIDEO}/note/loading")));
+        // Frames play: the picture, no spinner.
+        s.player.loading = false;
+        s.player.note = None;
+        s.player.backdrop = None;
+        s.player.video = Some(Video { image: 7, uv: Rect::new(0.0, 0.0, 1.0, 1.0), aspect: 16.0 / 9.0 });
+        run(&mut ui, &mut s, 0.3);
+        run(&mut ui, &mut s, 0.4);
+        assert!(!has(&ui, &format!("{VIDEO}/note/loading")) && !has(&ui, &format!("{VIDEO}/ring")));
+        // Buffering over a frame: the ring turns over the picture.
+        s.player.loading = true;
+        run(&mut ui, &mut s, 0.5);
+        run(&mut ui, &mut s, 0.6);
+        assert!(has(&ui, &format!("{VIDEO}/ring")));
+    }
+
+    #[test]
+    fn a_load_failure_says_why_and_offers_retry() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut s = page(false, 3);
+        s.player.note = Some("The video could not be loaded".into());
+        s.player.detail = Some("The server did not send the video in time.".into());
+        s.player.open_page = true;
+        run(&mut ui, &mut s, 0.0);
+        run(&mut ui, &mut s, 0.1);
+        assert!(
+            has(&ui, &format!("{VIDEO}/note/failure/retry"))
+                && has(&ui, &format!("{VIDEO}/note/failure/open-page"))
+        );
+        assert!(!has(&ui, &format!("{VIDEO}/note/loading")), "no spinner on a failure");
+        let retry =
+            ui.rect_of(Ui::<ScreenMsg>::key_for(&format!("{VIDEO}/note/failure/retry"))).expect("retry");
+        let sent = click(&mut ui, &mut s, [retry.x + retry.w / 2.0, retry.y + retry.h / 2.0], 0.2);
+        assert!(sent.contains(&send(Msg::Retry)), "{sent:?}");
+    }
+
+    #[test]
+    fn a_download_shows_a_bar_with_cancel_and_a_failed_one_retry() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut s = page(false, 3);
+        assert!(s.player.transfer.is_none());
+        run(&mut ui, &mut s, 0.0);
+        assert!(!has(&ui, "playlist-page/player/transfer"));
+        s.player.transfer = Some(Transfer {
+            item: 2,
+            title: None,
+            fraction: Some(0.45),
+            text: "45 % - 12 MB of 26 MB - 3.1 MB/s".into(),
+            failed: false,
+        });
+        run(&mut ui, &mut s, 0.1);
+        run(&mut ui, &mut s, 0.2);
+        assert!(has(&ui, "playlist-page/player/transfer/text/bar"), "the bar");
+        let cancel = ui
+            .rect_of(Ui::<ScreenMsg>::key_for("playlist-page/player/transfer/cancel-download"))
+            .expect("cancel");
+        let sent = click(&mut ui, &mut s, [cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0], 0.3);
+        assert!(sent.contains(&send(Msg::CancelDownload(2))), "{sent:?}");
+        // The video area did not move for it (the bar sits between it and the title).
+        let video = ui.rect_of(Ui::<ScreenMsg>::key_for(VIDEO)).expect("video");
+        let bar = ui.rect_of(Ui::<ScreenMsg>::key_for("playlist-page/player/transfer")).expect("transfer");
+        let info = ui.rect_of(Ui::<ScreenMsg>::key_for("playlist-page/player/info")).expect("info");
+        assert!(
+            video.y + video.h <= bar.y + 0.5 && bar.y + bar.h <= info.y + 0.5,
+            "{video:?} {bar:?} {info:?}"
+        );
+        // Failed: no bar, the reason, and a retry.
+        s.player.transfer = Some(Transfer {
+            item: 2,
+            title: None,
+            fraction: None,
+            text: "Download failed: refused".into(),
+            failed: true,
+        });
+        run(&mut ui, &mut s, 0.4);
+        run(&mut ui, &mut s, 0.5);
+        assert!(!has(&ui, "playlist-page/player/transfer/text/bar"));
+        let retry = ui
+            .rect_of(Ui::<ScreenMsg>::key_for("playlist-page/player/transfer/retry-download"))
+            .expect("retry");
+        let sent = click(&mut ui, &mut s, [retry.x + retry.w / 2.0, retry.y + retry.h / 2.0], 0.6);
+        assert!(sent.contains(&send(Msg::RetryDownload(2))), "{sent:?}");
+    }
+
+    #[test]
+    fn a_failed_row_wears_a_warning_and_a_running_one_a_bar() {
+        let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&Config::default(), Scheme::Dark));
+        let mut s = page(false, 3);
+        s.rows[0].failed = true;
+        s.rows[1].progress = Some(Some(0.3));
+        run(&mut ui, &mut s, 0.0);
+        run(&mut ui, &mut s, 0.1);
+        let warning =
+            ui.draw_list().prims().any(|p| matches!(p, axion_kit::Prim::Icon { icon: Icon::Warning, .. }));
+        assert!(warning, "the failed row's badge");
+        let bar = format!("{}/viewport/content/rows/row-2/text/download", scroll_path(0));
+        assert!(has(&ui, &bar), "the running row's bar");
     }
 
     #[test]

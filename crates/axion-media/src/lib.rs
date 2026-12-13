@@ -120,6 +120,9 @@ pub struct Player {
     pub live: bool,
     /// Waiting for data: loading, or buffering (not enough decoded to keep playing).
     pub loading: bool,
+    /// The element's `readyState` (0 nothing, 1 metadata, 2 current frame, 3 enough to play on,
+    /// 4 enough to play through); `None` while the page's bridge did not say.
+    pub ready: Option<u8>,
     /// A muted hover preview or autoplaying tile the page says nothing about: never the player
     /// the Now Playing card or the desktop controls are about.
     pub preview: bool,

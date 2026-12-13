@@ -555,8 +555,68 @@ pub fn failure_text(code: &str) -> &'static str {
         "hls" => tr("This stream couldn’t be loaded. Its server may refuse playback outside the page."),
         "source" => tr("The video’s address is no longer available."),
         "codec" => tr("This video’s picture can’t be decoded (unsupported format)."),
+        "timeout" => {
+            tr("The server did not send the video in time. It may refuse playback outside its page.")
+        }
         _ => tr("This video can’t be played outside its page."),
     }
+}
+
+/// The headline of the player area when a video could not be played.
+pub fn load_failed_headline() -> &'static str {
+    tr("The video could not be loaded")
+}
+
+/// What the player area shows of a video that starts, buffers or fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadPhase {
+    /// Not playable yet, or buffering: the spinner turns over a dark area (never only the
+    /// thumbnail).
+    Loading,
+    /// Frames can play (also while paused: pausing changes nothing here).
+    Ready,
+    /// A real load failure: the reason and *Retry*.
+    Failed,
+}
+
+/// What [`load_phase`] looks at: the media view's last report of its video.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LoadInput {
+    /// The media view reported a failure.
+    pub failed: bool,
+    /// The bridge reported the video at all (not before the page's first report, and after a
+    /// track change it starts over).
+    pub reported: bool,
+    pub ended: bool,
+    /// `readyState` (`None`: unknown).
+    pub ready_state: Option<u8>,
+    /// The bridge's own "waiting for data" (`waiting`, `stalled`, a seek in flight).
+    pub buffering: bool,
+    /// The picture's size is known (a video) or it is sound only.
+    pub has_size: bool,
+    /// Sound without a picture that plays.
+    pub audio_only: bool,
+}
+
+/// `HAVE_FUTURE_DATA`: enough to play on.
+const HAVE_FUTURE_DATA: u8 = 3;
+
+/// Loading, ready or failed, from the media view's report: a pure function, so every state
+/// the spinner and the error view depend on is testable.
+pub fn load_phase(i: &LoadInput) -> LoadPhase {
+    if i.failed {
+        return LoadPhase::Failed;
+    }
+    if !i.reported {
+        return LoadPhase::Loading;
+    }
+    if i.ended || i.audio_only {
+        return LoadPhase::Ready;
+    }
+    if i.buffering || i.ready_state.is_some_and(|r| r < HAVE_FUTURE_DATA) || !i.has_size {
+        return LoadPhase::Loading;
+    }
+    LoadPhase::Ready
 }
 
 /// What happens when a video ends.
@@ -677,7 +737,6 @@ pub struct Playback {
     pub seek: Option<f64>,
     /// Start playing once loaded (local files; pages play on their own).
     pub autoplay: bool,
-    pub opened: Instant,
     /// The thumbnail was taken from the picture (or didn't need to be).
     pub thumb_done: bool,
     /// A saved copy plays (a media document, not the media view's page).
@@ -696,6 +755,8 @@ pub struct Playback {
     pub live_origin: Option<f64>,
     /// The player was playing at the last look (a change to paused saves the position).
     pub was_playing: bool,
+    /// Since when the video has been loading without a break (the load timeout counts it).
+    pub loading_since: Option<Instant>,
 }
 
 impl Playback {
@@ -761,6 +822,10 @@ pub struct Playlist {
     pub recordings: HashMap<i64, crate::mediajobs::Recording>,
     /// Items downloading now, with their progress (0–1; `None` while unknown).
     pub progress: HashMap<i64, Option<f32>>,
+    /// The numbers behind the progress bar (bytes, speed) of each running download.
+    pub stats: HashMap<i64, crate::transfer::Stat>,
+    /// Time zero of `stats` (their clock is seconds since the Playlist was made).
+    pub clock: Instant,
     pub thumb_jobs: Vec<ThumbJob>,
     pub tracked: HashMap<ViewId, Tracked>,
     pub playback: Option<Playback>,
@@ -797,6 +862,8 @@ impl Playlist {
             waiting: Vec::new(),
             recordings: HashMap::new(),
             progress: HashMap::new(),
+            stats: HashMap::new(),
+            clock: Instant::now(),
             thumb_jobs: Vec::new(),
             tracked: HashMap::new(),
             playback: None,
@@ -922,6 +989,42 @@ pub fn file_url(path: &Path) -> String {
 mod tests {
     use super::*;
     use axion_media::{MediaSource, SessionInfo};
+
+    fn playing() -> LoadInput {
+        LoadInput { reported: true, ready_state: Some(4), has_size: true, ..LoadInput::default() }
+    }
+
+    #[test]
+    fn the_spinner_runs_until_frames_can_play() {
+        use LoadPhase::*;
+        // Before the page's first report, and after a track change (it starts over).
+        assert_eq!(load_phase(&LoadInput::default()), Loading);
+        // Metadata only, or a frame without data to go on: still loading, paused or not.
+        for ready in [0, 1, 2] {
+            assert_eq!(load_phase(&LoadInput { ready_state: Some(ready), ..playing() }), Loading, "{ready}");
+        }
+        // No picture size yet (a video that has not decoded anything).
+        assert_eq!(load_phase(&LoadInput { has_size: false, ..playing() }), Loading);
+        // Buffering during playback (`waiting`, `stalled`, a seek).
+        assert_eq!(load_phase(&LoadInput { buffering: true, ..playing() }), Loading);
+        // Playable.
+        assert_eq!(load_phase(&playing()), Ready);
+        assert_eq!(load_phase(&LoadInput { ready_state: Some(3), ..playing() }), Ready);
+        // An old bridge that does not say its readyState falls back on the rest.
+        assert_eq!(load_phase(&LoadInput { ready_state: None, ..playing() }), Ready);
+    }
+
+    #[test]
+    fn a_failure_wins_and_the_end_and_sound_are_ready() {
+        use LoadPhase::*;
+        assert_eq!(load_phase(&LoadInput { failed: true, ..playing() }), Failed);
+        assert_eq!(load_phase(&LoadInput { failed: true, ..LoadInput::default() }), Failed);
+        assert_eq!(load_phase(&LoadInput { ended: true, ready_state: Some(0), ..playing() }), Ready);
+        assert_eq!(
+            load_phase(&LoadInput { audio_only: true, has_size: false, ready_state: Some(2), ..playing() }),
+            Ready
+        );
+    }
 
     fn item(id: i64, media: Option<&str>, page: &str) -> PlaylistItem {
         PlaylistItem {
