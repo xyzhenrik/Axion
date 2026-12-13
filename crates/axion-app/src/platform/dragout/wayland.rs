@@ -59,7 +59,7 @@ impl State {
     /// Reports how the drag ended (see [`super::resolve`]).
     fn finish(&self, end: super::End) {
         let links = self.drag.as_ref().is_some_and(|(_, payload)| payload.offers_uri_list());
-        tracing::info!(?end, links, link_sent = self.link_sent, "tab drag out (Wayland): source end event");
+        tracing::info!(?end, links, link_sent = self.link_sent, "drag out (Wayland): source end event");
         self.ended.set(super::resolve(end, links, self.link_sent));
     }
 
@@ -118,17 +118,15 @@ impl Source {
         let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
         let conn = Connection::from_backend(backend);
         let (globals, mut queue) = registry_queue_init::<State>(&conn)
-            .inspect_err(|e| tracing::debug!("no Wayland registry for tab drags: {e}"))
+            .inspect_err(|e| tracing::debug!("no Wayland registry for drags: {e}"))
             .ok()?;
         let qh = queue.handle();
         let manager: WlDataDeviceManager = globals
             .bind(&qh, 1..=3, ())
-            .inspect_err(|e| tracing::debug!("tab drags: no wl_data_device_manager: {e}"))
+            .inspect_err(|e| tracing::debug!("drags: no wl_data_device_manager: {e}"))
             .ok()?;
-        let seat: WlSeat = globals
-            .bind(&qh, 1..=5, ())
-            .inspect_err(|e| tracing::debug!("tab drags: no wl_seat: {e}"))
-            .ok()?;
+        let seat: WlSeat =
+            globals.bind(&qh, 1..=5, ()).inspect_err(|e| tracing::debug!("drags: no wl_seat: {e}")).ok()?;
         let device = manager.get_data_device(&seat, &qh, ());
         let compositor: Option<WlCompositor> = globals.bind(&qh, 1..=6, ()).ok();
         let shm: Option<WlShm> = globals.bind(&qh, 1..=1, ()).ok();
@@ -136,18 +134,18 @@ impl Source {
         // The seat tells its capabilities, which makes it hand out the pointer.
         queue
             .roundtrip(&mut state)
-            .inspect_err(|e| tracing::debug!("tab drags: the seat roundtrip failed: {e}"))
+            .inspect_err(|e| tracing::debug!("drags: the seat roundtrip failed: {e}"))
             .ok()?;
         // A seat without a pointer yet (none plugged in) is fine: the capability can arrive
         // later and `pump` then creates it.
-        tracing::debug!(has_pointer = state.pointer.is_some(), "tab drags: seat bound");
+        tracing::debug!(has_pointer = state.pointer.is_some(), "drags: seat bound");
         // SAFETY: `surface` is the window's `wl_surface` (raw window handle), alive as long as
         // the window; `from_ptr` checks the object's interface.
         let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.as_ptr().cast()) }
-            .inspect_err(|e| tracing::debug!("tab drags: the window surface is not usable: {e}"))
+            .inspect_err(|e| tracing::debug!("drags: the window surface is not usable: {e}"))
             .ok()?;
         let surface = WlSurface::from_id(&conn, id).ok()?;
-        tracing::debug!(surface = ?surface.id(), "tab drags: connected to the Wayland seat");
+        tracing::debug!(surface = ?surface.id(), "drags: connected to the Wayland seat");
         Some(Self {
             conn,
             qh,
@@ -186,7 +184,7 @@ impl Source {
         }
         state.link_sent = false;
         let Some(serial) = state.press_serial else {
-            tracing::debug!("tab drag out (Wayland): no button press seen on the drag pointer");
+            tracing::debug!("drag out (Wayland): no button press seen on the drag pointer");
             return false;
         };
         tracing::debug!(
@@ -194,7 +192,7 @@ impl Source {
             focus = ?state.focus,
             surface = ?self.surface.id(),
             manager_version = self.manager.version(),
-            "tab drag out (Wayland): starting wl_data_device.start_drag"
+            "drag out (Wayland): starting wl_data_device.start_drag"
         );
         let source = self.manager.create_data_source(&self.qh, ());
         for mime in super::offered_mimes(payload.mimes()) {
@@ -211,14 +209,14 @@ impl Source {
             icon.surface.commit();
         }
         if let Err(e) = self.conn.flush() {
-            tracing::warn!("starting the tab drag failed: {e}");
+            tracing::warn!("starting the drag failed: {e}");
             source.destroy();
             if let Some(icon) = icon {
                 icon.destroy();
             }
             return false;
         }
-        tracing::debug!(has_image = icon.is_some(), "tab drag out (Wayland): drag image");
+        tracing::debug!(has_image = icon.is_some(), "drag out (Wayland): drag image");
         state.icon = icon;
         tracing::debug!(what = %payload.describe(), serial, "drag out started (Wayland)");
         state.drag = Some((source, payload));
@@ -227,7 +225,7 @@ impl Source {
         let spawned =
             std::thread::Builder::new().name("axion-dragout".into()).spawn(move || serve(&inner, &conn));
         if let Err(e) = spawned {
-            tracing::warn!("serving the tab drag failed: {e}");
+            tracing::warn!("serving the drag failed: {e}");
         }
         true
     }
@@ -443,7 +441,7 @@ impl Dispatch<WlDataSource, ()> for State {
             wl_data_source::Event::Send { mime_type, fd } => {
                 let bytes = state.drag.as_ref().and_then(|(_, payload)| data_for(payload, &mime_type));
                 tracing::debug!(%mime_type, len = bytes.as_ref().map(Vec::len), "drag-out source: send");
-                if bytes.is_some() && mime_type != super::MIME_TAB {
+                if bytes.is_some() {
                     state.link_sent = true;
                 }
                 if let Some(bytes) = bytes {

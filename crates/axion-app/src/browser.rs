@@ -58,7 +58,7 @@ use crate::passwords_panel::{Outcome as WindowOutcome, PasswordsPanel};
 use crate::perf_log::{FrameOutcome, PerfLog};
 use crate::pip::{PipControl, PipOutcome, PipWindow};
 use crate::platform::clipboard::ClipboardReader;
-use crate::platform::dragout::{DragOut, Payload, TabPayload};
+use crate::platform::dragout::{DragOut, Payload};
 use crate::platform::pointer::PointerProbe;
 use crate::player::{Context as PlayerContext, Control as PlayerControl, Mode as PlayerMode, PlayerModel};
 use crate::print_dialog::PrintDialog;
@@ -95,7 +95,6 @@ mod frame;
 mod handoff;
 mod import;
 mod internal_pages;
-mod merge;
 mod network;
 mod network_popup;
 mod network_requests;
@@ -300,16 +299,10 @@ pub struct Options {
     /// no single-instance claim, no session restore or saved window place.
     pub new_window: bool,
     /// A hand-off record to adopt as the first tab (`--adopt-tab=PATH`, set for a window that
-    /// was started for a dragged-out tab).
+    /// was started for "Open Tab in New Window").
     pub adopt: Option<PathBuf>,
-    /// The window starts hidden and takes its tab only when the source says so (`--hold-adopt`,
-    /// with `--adopt-tab`): it was started while the tab was still being dragged.
-    pub hold_adopt: bool,
-    /// Where the press was inside the window the tab left (`--follow-drag=X,Y`, logical px):
-    /// the window follows the pointer, keeping it on that spot, until the button goes up.
-    pub follow_grab: Option<(f32, f32)>,
     /// The window shows private tabs and closes with the last one (`--private-window`, set for
-    /// a window started for a dragged-out private tab).
+    /// a window started for a private tab).
     pub private_window: bool,
     /// Show the first-run introduction (`--onboarding`), whatever the profile says.
     pub onboarding: bool,
@@ -342,7 +335,7 @@ pub struct Browser {
     address_typed: String,
     /// The kit's address field had the focus at the end of the last kit frame.
     kit_address_seen_focus: bool,
-    /// A tab of the kit tab bar being dragged, and one that left the window as a system drag.
+    /// A tab of the kit tab bar being dragged, and one whose drag was cancelled (Escape).
     bar_drag: Option<screens::Dragging>,
     /// The sidebar list's dragged tab (a kit drag).
     sidebar_drag: Option<screens::sidebar::Dragging>,
@@ -615,39 +608,23 @@ pub struct Browser {
     window_profile: Option<PathBuf>,
     /// Shares the logins (cookies) with the account's other windows (see `crate::cookie_sync`).
     window_sync: Option<window_sync::WindowSync>,
-    /// The tab being dragged out of the window as a system drag: its address, kept until the
-    /// drag ends (nothing took the drop: it opens in a new window).
-    dragged_out: Option<(ViewId, String)>,
     /// Where tab hand-off records of this account live (see `crate::handoff`).
     handoff_dir: PathBuf,
     /// The tab that is being handed to another window, until its receiver answered.
     handoff_out: Option<handoff::HandoffOut>,
     /// `flush_for_exit` ran.
     exit_flushed: bool,
-    /// Test aid (`handoff-out`): when the drag of the shown tab "ends", and how.
-    handoff_aid_at: Option<(Instant, crate::platform::dragout::Outcome)>,
+    /// "Open Tab in New Window": when the new window is started (the tab's history, scroll
+    /// position and cookies arrive meanwhile).
+    handoff_aid_at: Option<Instant>,
     /// A record to adopt as soon as the window runs (`--adopt-tab`).
     adopt_pending: Option<PathBuf>,
-    /// This window waits for its tab to be torn off (`--hold-adopt`), then shows and follows.
-    hold: Option<handoff::Hold>,
-    /// The source side of tearing the dragged tab off into a window of its own.
-    tear: Option<handoff::TearOut>,
-    /// This window's entry in the account's window registry (see `crate::window_registry`).
-    window_registry: Option<merge::Registry>,
-    /// A tab of this window is dragged over (or let go over) another window's tab strip.
-    merge_run: Option<merge::MergeRun>,
-    /// A tab hovers over this window's strip: the gap and pill it shows.
-    incoming: Option<crate::window_registry::Incoming>,
-    /// When this window was last focused (ms since the epoch): its place in the stacking order.
-    focused_at_ms: u64,
-    /// Test aid (`AXION_MERGE_AID`): when the next stage runs.
-    merge_aid_at: Option<(Instant, u8)>,
     /// A window made for a tab stays unseen (nothing is presented) until the tab shows its page.
     reveal_pending: Option<handoff::PendingReveal>,
     /// Test aid (`AXION_ADOPT_CAPTURE`): the screenshot of a window made for a tab is taken this
     /// long after it shows.
     capture_at_reveal: Option<Duration>,
-    /// A window made for a dragged-out private tab (`--private-window`): it shows private tabs
+    /// A window made for a private tab (`--private-window`): it shows private tabs
     /// and closes with the last one.
     private_window: bool,
     /// Adopted tabs whose back/forward list is still being rebuilt.
@@ -1172,10 +1149,6 @@ impl Browser {
 
         let avatars = Avatars::new(device.clone(), queue.clone());
         let kit = Self::new_kit_host(&device, &queue, &config, dark);
-        let window_registry = (config.tabs.drop_on_other_windows && single.is_some()).then(|| {
-            merge::Registry::new(&profile, Duration::from_millis(u64::from(config.tabs.window_geometry_ms)))
-        });
-        let merge_aid_at = merge::aid_from_env(window_profile.is_some());
         let window_sync = window_sync::WindowSync::new(
             window_profile.is_some(),
             options.private_window,
@@ -1366,23 +1339,11 @@ impl Browser {
             launches: single,
             link_window: None,
             window_profile,
-            dragged_out: None,
             handoff_dir: crate::handoff::dir(&profile),
             handoff_out: None,
             exit_flushed: false,
             handoff_aid_at: None,
             adopt_pending: options.adopt.clone(),
-            hold: options
-                .adopt
-                .clone()
-                .filter(|_| options.hold_adopt)
-                .map(|path| handoff::Hold::new(path, options.follow_grab.map(|(x, y)| Vec2::new(x, y)))),
-            tear: None,
-            window_registry,
-            merge_run: None,
-            incoming: None,
-            focused_at_ms: merge::epoch_ms(),
-            merge_aid_at,
             reveal_pending: None,
             capture_at_reveal: options.adopt.as_ref().and(options.capture.as_ref()).map(|_| {
                 Duration::from_millis(
@@ -1485,11 +1446,7 @@ impl Browser {
         }
         // A window made for a tab starts with that tab alone (no start page to flash and go):
         // it takes the tab here, before the first frame, and shows when the tab has its page.
-        if browser.hold.is_some() {
-            // Started while its tab is still dragged: it starts as an empty window, hidden, and
-            // takes the tab when the source says so (`poll_hold`).
-            browser.adopt_pending = None;
-        } else if let Some(path) = browser.adopt_pending.take() {
+        if let Some(path) = browser.adopt_pending.take() {
             if browser.adopt_at_startup(&path) {
                 return Ok(browser);
             }
@@ -1552,7 +1509,6 @@ impl Browser {
     /// Re-applies the responsive layout and resizes pages when the window or chrome changed.
     fn update_layout(&mut self) {
         self.resize_counters.layouts += 1;
-        self.mark_registry_dirty();
         let size = self.logical_size();
         self.toolbar_ui.extensions = self.config.extensions.enabled;
         self.ui.set_viewport(size, self.scale());
@@ -3916,36 +3872,14 @@ impl Browser {
 
     // ---- files dragged in ----
 
-    /// A file drag came over the window; a dragged tab's hand-off record is not a file to open.
+    /// A file drag came over the window.
     fn hover_file(&mut self, path: PathBuf) {
-        if self.is_handoff_record(&path) {
-            tracing::debug!("tab hand-off: a dragged tab is over the window");
-            return;
-        }
         self.file_drop.hovered(path);
     }
 
-    /// A file was dropped; a hand-off record is the tab of another window (or of this one,
-    /// dragged back), adopted at the drop position.
+    /// A file was dropped.
     fn drop_file(&mut self, path: PathBuf) {
-        if !self.is_handoff_record(&path) {
-            return self.file_drop.dropped(path);
-        }
-        if self.pointer_probe.is_none() {
-            self.pointer_probe = PointerProbe::connect(&self.window);
-        }
-        let at = self
-            .file_drag_at
-            .take()
-            .or_else(|| self.pointer_probe.as_ref().and_then(|p| p.position(&self.window)))
-            .or(self.pointer);
-        tracing::info!(path = %path.display(), ?at, "tab hand-off: a tab was dropped on the window");
-        self.adopt_handoff(&path, at, false);
-        self.request_redraw();
-    }
-
-    fn is_handoff_record(&self, path: &std::path::Path) -> bool {
-        self.config.tabs.drag_handoff && crate::handoff::is_record(path, &self.handoff_dir)
+        self.file_drop.dropped(path);
     }
 
     /// Moves a file drag from the desktop along with the pointer (every frame while one is
@@ -4457,12 +4391,9 @@ impl Browser {
         let _op = crate::stall::op("pump");
         let started = Instant::now();
         self.open_forwarded_launches();
-        self.poll_drag_out();
         self.poll_handoff();
         self.poll_default_browser();
         self.pump_window_sync();
-        self.pump_window_registry();
-        self.merge_aid();
         self.pump_engine();
         self.poll_capture();
         let page_frames = self.engine.counters().page_frames;
@@ -4488,31 +4419,6 @@ impl Browser {
         for recorder in recorders.into_iter().flatten() {
             recorder.wakeup(took);
         }
-    }
-
-    /// A tab dragged out of the window that nobody took opens in a new window (and leaves this one).
-    fn poll_drag_out(&mut self) {
-        let Some(outcome) = self.drag_out.as_ref().and_then(DragOut::take_outcome) else { return };
-        let Some((view, url)) = self.dragged_out.take() else { return };
-        if self.handoff_out.as_ref().is_some_and(|h| h.view_is(view)) {
-            // The tab travels with its state: the receiver (another window, or the new window
-            // started now) adopts it, and the tab closes once that one answered.
-            self.handoff_drag_ended(outcome);
-            return;
-        }
-        // Without a hand-off a private tab would reopen as a normal one: it stays.
-        if outcome != crate::platform::dragout::Outcome::NotAccepted
-            || !self.config.tabs.drag_out_new_window
-            || self.private_mode
-        {
-            return;
-        }
-        tracing::info!(%url, "a tab dragged out of the window opens in a new window");
-        self.open_new_window(std::slice::from_ref(&url), None);
-        if let Some(index) = self.tabs.index_of(view) {
-            self.close_tab(index);
-        }
-        self.request_redraw();
     }
 
     /// Opens what other launches of Axion on this profile handed over: their URLs in new tabs
@@ -4642,7 +4548,6 @@ impl Browser {
     /// The instance socket, for `main` to close once everything has shut down (see
     /// `instance::Inbox::close_and_drain`).
     pub fn take_inbox(&mut self) -> Option<crate::instance::Inbox> {
-        self.withdraw_window();
         self.launches.take()
     }
 
@@ -6512,7 +6417,6 @@ impl Browser {
             }
             // Maybe onto another monitor, with another refresh rate.
             WindowEvent::Moved(_) => {
-                self.mark_registry_dirty();
                 self.sync_frame_rate();
             }
             WindowEvent::ThemeChanged(_) => {
@@ -6535,11 +6439,6 @@ impl Browser {
             WindowEvent::CursorLeft { .. } => {
                 // A held slider keeps following the pointer outside the window (the compositor
                 // grabs it, the button-up still arrives), so the pointer position stays.
-                if (self.tab_drag.is_dragging() || self.bar_drag.is_some() || self.sidebar_drag.is_some())
-                    && self.drag_tab_out()
-                {
-                    return Ok(true);
-                }
                 self.kit.pointer_left();
                 if self.ui.dragging().is_none() {
                     self.pointer = None;
@@ -6614,10 +6513,6 @@ impl Browser {
             }
             WindowEvent::Focused(focused) => {
                 self.frame_focus(focused);
-                if focused {
-                    self.focused_at_ms = merge::epoch_ms();
-                }
-                self.mark_registry_dirty();
                 if !focused {
                     // The button-up may go to another window: nothing stays held.
                     self.release_pointer_holds();
@@ -6644,22 +6539,7 @@ impl Browser {
             // The dragged tab follows (see `update_tab_drag`); nothing else reacts meanwhile.
             let (chrome, favicons) = (&self.chrome, &self.favicons);
             self.tab_drag.pointer_moved(&mut self.ui, chrome, &self.config, None, favicons, p);
-            let margin = self.config.tabs.drag_out_distance.max(0.0);
-            let window = self.logical_size();
-            if p.x < -margin || p.y < -margin || p.x > window.x + margin || p.y > window.y + margin {
-                self.drag_tab_out();
-            }
             return;
-        }
-        // A tab bar or sidebar tab dragged out of the window becomes a system drag.
-        if self.bar_drag.is_some() || self.sidebar_drag.is_some() {
-            let margin = self.config.tabs.drag_out_distance.max(0.0);
-            let window = self.logical_size();
-            if (p.x < -margin || p.y < -margin || p.x > window.x + margin || p.y > window.y + margin)
-                && self.drag_tab_out()
-            {
-                return;
-            }
         }
         let pressed_tab = self.tab_drag_tab();
         let tab = pressed_tab.and_then(|view| find_tab(&self.tabs, &self.parked, view).cloned());
@@ -6751,10 +6631,7 @@ impl Browser {
         /// A failed connection (the compositor was not ready, no seat yet) is tried again a few times.
         const MAX_TRIES: u8 = 5;
         const RETRY_AFTER: Duration = Duration::from_secs(2);
-        let wanted = self.config.downloads.drag_out
-            || self.config.tabs.drag_out_links
-            || self.config.tabs.drag_out_new_window
-            || self.config.tabs.drag_handoff;
+        let wanted = self.config.downloads.drag_out;
         if self.drag_out.is_some() || self.drag_out_tries >= MAX_TRIES || !wanted {
             return;
         }
@@ -6770,121 +6647,6 @@ impl Browser {
                 "dragging out of the window is not available (yet) on this display server"
             );
         }
-    }
-
-    /// The tab being dragged left the window: the drag goes on as a system drag of its link
-    /// (dropped in a text field it pastes the address) and the in-app drag ends where it was,
-    /// nothing moved. Returns whether the system drag started; if not, the tab drag goes on.
-    fn drag_tab_out(&mut self) -> bool {
-        // A tab torn off the strip is a window of its own (see `tabtear`): there is no system
-        // drag, which would show a ghost card and light up the drop targets of other apps.
-        if self.tear.is_some() {
-            return false;
-        }
-        let tabs = &self.config.tabs;
-        // A private tab leaves only with its state, into a private window (`drag_handoff_private`).
-        let may_move = !self.private_mode || (tabs.drag_handoff && tabs.drag_handoff_private);
-        let new_window = tabs.drag_out_new_window && may_move;
-        let handoff_wanted = tabs.drag_handoff && may_move;
-        if !tabs.drag_out_links && !new_window && !handoff_wanted {
-            return false;
-        }
-        // A sidebar row's drag, or a tab bar tab's (a kit drag).
-        let kit_drag = self.bar_drag.map(|d| d.view).or(self.sidebar_drag.map(|d| d.view));
-        let Some(dragged) = self.tab_drag.dragged().map(|i| i.view).or(kit_drag) else {
-            return false;
-        };
-        let Some((url, title)) =
-            find_tab(&self.tabs, &self.parked, dragged).map(|t| (t.url.clone(), t.title.clone()))
-        else {
-            tracing::info!(view = ?dragged, "tab drag out: the dragged tab is gone");
-            return false;
-        };
-        // Axion's own pages (home, about:blank) can still move to a new window; they just carry
-        // no link for other apps.
-        let links = tabs.drag_out_links && shareable_url(&url);
-        if !links && !new_window && !handoff_wanted {
-            tracing::info!(%url, "tab drag out: the address cannot be shared and no new window is wanted");
-            return false;
-        }
-        if self.drag_out.is_none() {
-            tracing::debug!("tab drag out: no drag source on this display server");
-            return false;
-        }
-        let image =
-            if self.config.tabs.drag_out_image { self.drag_out_image(dragged, &url, &title) } else { None };
-        let grab =
-            self.bar_drag.map(|d| Vec2::from(d.start)).or(self.sidebar_drag.map(|d| Vec2::from(d.start)));
-        let handoff = self.start_handoff(dragged, new_window);
-        if let Some(grab) = grab {
-            self.set_handoff_grab(grab);
-        }
-        let Some(drag_out) = &mut self.drag_out else { return false };
-        tracing::info!(%url, links, new_window, handoff = handoff.is_some(), "tab drag out: the pointer left the window, starting the system drag");
-        if !drag_out.start(Payload::Tab(TabPayload { url: url.clone(), title, links, handoff }), image) {
-            tracing::debug!("tab drag out: the system refused the drag; the tab drag goes on");
-            self.drop_handoff("the system refused the drag");
-            return false;
-        }
-        self.dragged_out = Some((dragged, url));
-        self.tab_drag.cancel(&mut self.ui);
-        if self.bar_drag.take().is_some() | self.sidebar_drag.take().is_some() {
-            // The kit lets go of the press; its release is no drop (`bar_drag_out`).
-            self.bar_drag_out = Some(dragged);
-            let p = self.pointer.unwrap_or_default();
-            self.kit.button(axion_kit::PointerButton::Primary, false, p, false);
-        }
-        self.tabs_changed = true;
-        // The system has the pointer now: the button-up never reaches the window.
-        self.pointer_captured_by_ui = false;
-        let _ = self.ui.handle(UiInput::PointerUp);
-        true
-    }
-
-    /// The picture that follows the pointer while the tab's link is dragged out: a snapshot of
-    /// the page's top (when the tab has a frame) with its icon and title, else just those.
-    fn drag_out_image(
-        &self,
-        view: ViewId,
-        url: &str,
-        title: &str,
-    ) -> Option<crate::platform::dragout::Image> {
-        let started = Instant::now();
-        let scale = (self.scale().round() as u32).max(1);
-        let tabs = &self.config.tabs;
-        let width = tabs.drag_out_image_width.clamp(96.0, 480.0);
-        let snapshot = self.engine.frame(view).and_then(|frame| {
-            let (tw, th) = (frame.texture.width() as f32, frame.texture.height() as f32);
-            if tw < 1.0 || th < 1.0 {
-                return None;
-            }
-            // Only the top part of the page that the card shows, and not more pixels than it has.
-            let shown = (crate::dragimage::PREVIEW_ASPECT * tw / th).clamp(0.01, 1.0);
-            let max_px = (width * scale as f32 * 2.0).round() as u32;
-            self.read_texture(&frame.texture, Rect::new(0.0, 0.0, 1.0, shown), max_px)
-        });
-        let icon = self.favicons.pixels(url);
-        let spec = crate::dragimage::Spec {
-            width,
-            scale,
-            opacity: tabs.drag_out_image_opacity,
-            dark: self.dark,
-            title,
-            host: &crate::url::display_host(url),
-            snapshot: snapshot.as_ref(),
-            icon: icon.as_ref(),
-            font_family: self.ui.theme().font_family(),
-        };
-        let image = crate::dragimage::render(&spec, &mut self.ui.fonts());
-        tracing::debug!(
-            w = image.width,
-            h = image.height,
-            snapshot = snapshot.is_some(),
-            icon = icon.is_some(),
-            took_ms = started.elapsed().as_secs_f32() * 1000.0,
-            "tab drag image painted"
-        );
-        Some(image)
     }
 
     /// Lets go of whatever the pointer holds in the UI (a slider drag, a held button)
@@ -7160,7 +6922,6 @@ impl Browser {
             && let Some(drag) = self.sidebar_drag.take()
         {
             // The tab stays where it was; the kit's release that follows is no drop.
-            self.tear_cancelled();
             self.bar_drag_out = Some(drag.view);
             self.tabs_changed = true;
             return false;
@@ -7170,7 +6931,6 @@ impl Browser {
             && let Some(drag) = self.bar_drag.take()
         {
             // The tab goes back; the kit's release that follows is no drop.
-            self.tear_cancelled();
             self.bar_drag_out = Some(drag.view);
             self.bar_settling = Some((drag.view, true));
             self.tabs_changed = true;
@@ -7890,29 +7650,10 @@ impl Browser {
                     self.apply_theme();
                 }
                 "next-tab" => self.run(Action::NextTab),
-                // Test aid: the shown tab is dragged out of the window and dropped on nothing
-                // ("handoff-out": a new window adopts it) or on another Axion window that
-                // read it ("handoff-out-delivered": the answer is awaited).
                 // Test aid: "Open Tab in New Window" for the shown tab, as the tab's menu does it.
                 "tab-new-window" => {
                     if let Some(view) = self.active_view() {
-                        self.open_tab_in_new_window(view, self.private_mode, None);
-                    }
-                }
-                out if out.starts_with("handoff-out") => {
-                    if let Some(view) = self.active_view() {
-                        let delivered = out == "handoff-out-delivered";
-                        if self.start_handoff(view, true).is_some() {
-                            // The scroll position and history arrive a moment later.
-                            self.handoff_aid_at = Some((
-                                Instant::now() + Duration::from_millis(800),
-                                if delivered {
-                                    crate::platform::dragout::Outcome::Delivered
-                                } else {
-                                    crate::platform::dragout::Outcome::NotAccepted
-                                },
-                            ));
-                        }
+                        self.open_tab_in_new_window(view, self.private_mode);
                     }
                 }
                 // Debug aid: the main player logs its loading state from its frame (PageMessage log).
@@ -9312,7 +9053,7 @@ impl Browser {
         self.flush_for_exit();
         self.engine.shutdown();
         crate::shutdown::mark("Chromium shut down");
-        // The record of a tab that was being dragged out goes with the window.
+        // The record of a tab that was being handed to a new window goes with the window.
         drop(self.handoff_out.take());
         std::mem::forget(self);
     }
@@ -9511,12 +9252,6 @@ fn chrome_allowed_while_locked(action: ChromeAction) -> bool {
 }
 
 /// A tab by view, in either tab group.
-/// Whether a tab's address is worth dropping into another app (not Axion's own pages).
-fn shareable_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    ["http://", "https://", "file://", "ftp://"].iter().any(|scheme| lower.starts_with(scheme))
-}
-
 /// A tab of either group, shown or in a tab set that is not shown.
 fn find_tab<'a>(tabs: &'a Tabs, parked: &'a Tabs, view: ViewId) -> Option<&'a Tab> {
     tabs.all()
@@ -9688,20 +9423,5 @@ mod tests {
         ] {
             assert!(chrome_allowed_while_locked(action), "{action:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod drag_out_tests {
-    use super::shareable_url;
-
-    #[test]
-    fn only_web_and_file_addresses_are_dropped_out() {
-        assert!(shareable_url("https://example.com/a"));
-        assert!(shareable_url(" HTTP://example.com"));
-        assert!(shareable_url("file:///tmp/a.html"));
-        assert!(!shareable_url("axion://home"));
-        assert!(!shareable_url("about:blank"));
-        assert!(!shareable_url(""));
     }
 }

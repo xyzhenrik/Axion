@@ -4,12 +4,11 @@
 //! What moves is the tab's *state*: address, title, back/forward list, scroll position, zoom,
 //! pinned and muted. The receiving window opens a tab with that state (the pages load again).
 //!
-//! The record travels as a small file in the profile's `handoff/` directory. The dragged tab
-//! offers the file's `file://` URL as `text/uri-list`, which is the one drop format winit
-//! delivers on X11 (`HoveredFile`/`DroppedFile`); a window that gets such a path recognises a
-//! record by its directory and extension and adopts it. The receiver answers by writing an
-//! acknowledgement next to the record; the source tab closes only after it reads one, so a
-//! failed hand-off keeps the tab where it is (and a tab is never in two windows).
+//! The record travels as a small file in the profile's `handoff/` directory. "Open Tab in New
+//! Window" writes it and starts a window process with `--adopt-tab=PATH`, which adopts it. The
+//! receiver answers by writing an acknowledgement next to the record; the source tab closes
+//! only after it reads one, so a failed hand-off keeps the tab where it is (and a tab is never
+//! in two windows).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,7 +25,7 @@ const ACK_EXTENSION: &str = "ack";
 const READY_EXTENSION: &str = "ready";
 /// Directory of the records inside the account's profile directory.
 const DIR_NAME: &str = "handoff";
-/// Records older than this are leftovers of a crashed drag.
+/// Records older than this are leftovers of a crashed hand-off.
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 /// Longest record accepted (bytes): history titles and URLs are bounded, a larger file is not ours.
 const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
@@ -217,9 +216,6 @@ fn host_of(url: &str) -> Option<String> {
 /// What a window does with a tab record dropped on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// The tab came from this very window (dragged out and back in): it is only reordered,
-    /// and no window is created or closed.
-    Reorder,
     /// Another window's tab joins this one.
     Adopt,
     /// Not for this window: the source keeps the tab.
@@ -238,7 +234,6 @@ pub enum Refusal {
 #[derive(Clone, Copy, Debug)]
 pub struct Window<'a> {
     pub account: &'a str,
-    pub pid: u32,
     /// Private tabs are the shown group.
     pub private_shown: bool,
 }
@@ -247,8 +242,6 @@ pub struct Window<'a> {
 pub fn admit(record: &Record, window: &Window) -> Verdict {
     if record.account != window.account {
         Verdict::Refuse(Refusal::OtherAccount)
-    } else if record.pid == window.pid {
-        Verdict::Reorder
     } else if record.private != window.private_shown {
         Verdict::Refuse(Refusal::OtherKind)
     } else {
@@ -268,8 +261,6 @@ pub fn closes_with_last_tab(shown_tabs: usize, other_group_tabs: usize, private_
 pub enum Ack {
     /// A window opened the tab: the source closes its own.
     Adopted,
-    /// It was dropped back on the window it came from: reordered there, nothing to close.
-    Reordered,
     /// The receiver could not take it (other account, unreadable record): the source keeps it.
     Failed,
 }
@@ -278,7 +269,6 @@ impl Ack {
     fn word(self) -> &'static str {
         match self {
             Self::Adopted => "adopted",
-            Self::Reordered => "reordered",
             Self::Failed => "failed",
         }
     }
@@ -286,7 +276,6 @@ impl Ack {
     fn parse(text: &str) -> Option<Self> {
         match text.trim() {
             "adopted" => Some(Self::Adopted),
-            "reordered" => Some(Self::Reordered),
             "failed" => Some(Self::Failed),
             _ => None,
         }
@@ -313,15 +302,6 @@ fn ack_path(record: &Path) -> PathBuf {
     record.with_extension(ACK_EXTENSION)
 }
 
-/// Whether `path` (as a drop delivers it) is a record file in `dir`.
-pub fn is_record(path: &Path, dir: &Path) -> bool {
-    if path.extension().and_then(|e| e.to_str()) != Some(EXTENSION) {
-        return false;
-    }
-    let (Some(parent), Ok(dir)) = (path.parent(), dir.canonicalize()) else { return false };
-    parent.canonicalize().is_ok_and(|p| p == dir)
-}
-
 /// Writes `data` to `path` atomically (a reader sees the old or the new file, never half).
 fn write_atomic(path: &Path, data: &str) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -331,7 +311,7 @@ fn write_atomic(path: &Path, data: &str) -> io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Creates the directory (private to the user) and removes leftovers of old drags.
+/// Creates the directory (private to the user) and removes leftovers of old hand-offs.
 pub fn prepare(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
@@ -388,45 +368,6 @@ pub fn is_ready(record: &Path) -> bool {
     ready_path(record).exists()
 }
 
-/// What the source tells a window it started *before* the tab left the strip (the window
-/// boots while the tab is still being dragged), by a marker file beside the record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Marker {
-    /// The tab is off the strip: take it now (hidden).
-    Adopt,
-    /// Show the window (and, where the display server allows, let it follow the pointer).
-    /// The file holds the time (ms since the epoch), for the latency log.
-    Go,
-}
-
-impl Marker {
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Adopt => "adopt",
-            Self::Go => "go",
-        }
-    }
-}
-
-pub fn set_marker(record: &Path, marker: Marker) -> io::Result<()> {
-    let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    write_atomic(&record.with_extension(marker.extension()), &ms.to_string())
-}
-
-/// When (ms since the epoch) the source set `marker`.
-pub fn marker_time(record: &Path, marker: Marker) -> Option<u128> {
-    std::fs::read_to_string(record.with_extension(marker.extension())).ok()?.trim().parse().ok()
-}
-
-/// The process that wrote the record at `path` (its name is `tab-PID-VIEW-MS.axiontab`).
-pub fn source_pid(path: &Path) -> Option<u32> {
-    path.file_name()?.to_str()?.strip_prefix("tab-")?.split('-').next()?.parse().ok()
-}
-
-pub fn has_marker(record: &Path, marker: Marker) -> bool {
-    record.with_extension(marker.extension()).exists()
-}
-
 /// Whether the source has what it asked for: the back/forward list (when it reads one), the
 /// scroll position and the cookies (when they travel), or `now` is past the end of the wait.
 pub fn state_complete(
@@ -465,26 +406,18 @@ pub struct Reveal {
     /// The window's own chrome settles (its first frames lay out the toolbar and its springs)
     /// before it shows.
     pub settle: Duration,
-    /// Shows without waiting for the tab's picture (a window that follows the pointer is there
-    /// at once; the page fills in).
-    pub eager: bool,
 }
 
 impl Reveal {
     pub fn new(since: Instant, timeout: Duration, settle: Duration) -> Self {
-        Self { since, timeout, settle, eager: false }
-    }
-
-    /// A window that shows as soon as the chrome has settled, picture or not.
-    pub fn eager(since: Instant, timeout: Duration, settle: Duration) -> Self {
-        Self { since, timeout, settle, eager: true }
+        Self { since, timeout, settle }
     }
 
     /// Whether the window shows now: the chrome has settled and the tab has a picture and is
     /// not loading its first page any more, or the timeout ran out.
     pub fn due(&self, now: Instant, has_picture: bool, loading: bool) -> bool {
         let age = now.duration_since(self.since);
-        ((self.eager || (has_picture && !loading)) && age >= self.settle) || age >= self.timeout
+        (has_picture && !loading && age >= self.settle) || age >= self.timeout
     }
 
     pub fn deadline(&self) -> Instant {
@@ -497,9 +430,6 @@ pub fn remove(record: &Path) {
     let _ = std::fs::remove_file(record);
     let _ = std::fs::remove_file(ack_path(record));
     let _ = std::fs::remove_file(ready_path(record));
-    for marker in [Marker::Adopt, Marker::Go] {
-        let _ = std::fs::remove_file(record.with_extension(marker.extension()));
-    }
 }
 
 /// Takes the cookies out of the record file: the receiver has them, and they (private tabs'
@@ -689,15 +619,12 @@ mod tests {
     }
 
     fn window(private_shown: bool) -> Window<'static> {
-        Window { account: "default", pid: 1, private_shown }
+        Window { account: "default", private_shown }
     }
 
     #[test]
-    fn a_tab_dropped_back_on_its_own_window_only_reorders() {
-        let r = record();
-        let mine = Window { pid: r.pid, ..window(false) };
-        assert_eq!(admit(&r, &mine), Verdict::Reorder);
-        assert_eq!(admit(&r, &window(false)), Verdict::Adopt);
+    fn a_tab_of_the_same_kind_is_adopted() {
+        assert_eq!(admit(&record(), &window(false)), Verdict::Adopt);
     }
 
     #[test]
@@ -818,7 +745,6 @@ mod tests {
     #[test]
     fn only_an_adoption_closes_the_source_tab() {
         assert!(Ack::Adopted.closes_source_tab());
-        assert!(!Ack::Reordered.closes_source_tab());
         assert!(!Ack::Failed.closes_source_tab());
     }
 
@@ -865,7 +791,6 @@ mod tests {
         prepare(&dir).expect("dir");
         let path = new_path(&dir, 1, 2, SystemTime::now());
         write_record(&path, &record()).expect("write");
-        assert!(is_record(&path, &dir));
         assert_eq!(read_record(&path), Some(record()));
 
         let mut out = Outgoing::new(path.clone());
@@ -921,26 +846,6 @@ mod tests {
     }
 
     #[test]
-    fn only_records_in_the_handoff_directory_are_recognised() {
-        let dir = scratch("dir");
-        prepare(&dir).expect("dir");
-        let other = scratch("other");
-        std::fs::create_dir_all(&other).expect("dir");
-        let inside = dir.join("tab-1-1-1.axiontab");
-        let outside = other.join("tab-1-1-1.axiontab");
-        let wrong_ext = dir.join("tab-1-1-1.txt");
-        for p in [&inside, &outside, &wrong_ext] {
-            std::fs::write(p, "{}").expect("file");
-        }
-        assert!(is_record(&inside, &dir));
-        assert!(!is_record(&outside, &dir));
-        assert!(!is_record(&wrong_ext, &dir));
-        assert!(!is_record(&dir.join("missing/../tab.axiontab"), &dir));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&other);
-    }
-
-    #[test]
     fn stale_records_are_pruned() {
         let dir = scratch("prune");
         prepare(&dir).expect("dir");
@@ -951,36 +856,5 @@ mod tests {
         prune(&dir, SystemTime::now() + STALE_AFTER + Duration::from_secs(1));
         assert!(!old.exists());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn markers_steer_a_window_that_was_started_early() {
-        let dir = scratch("markers");
-        prepare(&dir).expect("dir");
-        let record = dir.join("tab-4242-7-1000.axiontab");
-        assert_eq!(source_pid(&record), Some(4242));
-        assert_eq!(source_pid(Path::new("/x/other.axiontab")), None);
-        assert!(!has_marker(&record, Marker::Adopt) && !has_marker(&record, Marker::Go));
-        set_marker(&record, Marker::Adopt).expect("adopt");
-        assert!(has_marker(&record, Marker::Adopt) && !has_marker(&record, Marker::Go));
-        set_marker(&record, Marker::Go).expect("go");
-        let at = marker_time(&record, Marker::Go).expect("a time");
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        assert!(now >= at && now - at < 5000, "the go carries its time");
-        std::fs::write(&record, "{}").expect("record");
-        remove(&record);
-        assert!(!has_marker(&record, Marker::Adopt) && !has_marker(&record, Marker::Go), "removed with it");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn an_eager_window_shows_without_a_picture_once_its_chrome_settled() {
-        let t0 = Instant::now();
-        let (timeout, settle) = (Duration::from_millis(5000), Duration::from_millis(30));
-        let eager = Reveal::eager(t0, timeout, settle);
-        assert!(!eager.due(t0, false, true), "its chrome settles first");
-        assert!(eager.due(t0 + settle, false, true), "then it shows: the page fills in behind it");
-        let plain = Reveal::new(t0, timeout, settle);
-        assert!(!plain.due(t0 + settle, false, true), "the usual window waits for the picture");
     }
 }

@@ -56,14 +56,14 @@ impl Source {
         let (own, busy, ended) = (self.own, self.busy.clone(), self.ended.clone());
         let spawned = std::thread::Builder::new().name("axion-dragout".into()).spawn(move || {
             if let Err(e) = run(own, &payload, image, &ended) {
-                tracing::warn!("tab drag out (XDND) failed: {e}");
+                tracing::warn!("drag out (XDND) failed: {e}");
             }
             busy.store(false, Ordering::SeqCst);
         });
         match spawned {
             Ok(_) => true,
             Err(e) => {
-                tracing::warn!("starting the tab drag failed: {e}");
+                tracing::warn!("starting the drag failed: {e}");
                 self.busy.store(false, Ordering::SeqCst);
                 false
             }
@@ -83,7 +83,6 @@ struct Atoms {
     copy: Atom,
     targets: Atom,
     uri_list: Atom,
-    tab: Atom,
     plain_utf8: Atom,
     plain: Atom,
     utf8_string: Atom,
@@ -108,7 +107,6 @@ impl Atoms {
             copy: intern(conn, "XdndActionCopy")?,
             targets: intern(conn, "TARGETS")?,
             uri_list: intern(conn, MIME_URI_LIST)?,
-            tab: intern(conn, super::MIME_TAB)?,
             plain_utf8: intern(conn, MIME_PLAIN_UTF8)?,
             plain: intern(conn, MIME_PLAIN)?,
             utf8_string: intern(conn, "UTF8_STRING")?,
@@ -119,11 +117,6 @@ impl Atoms {
     /// The types a drag of `payload` offers, the preferred ones first.
     fn offered(&self, payload: &Payload) -> Vec<Atom> {
         match payload {
-            Payload::Tab(tab) if tab.links => {
-                vec![self.uri_list, self.plain_utf8, self.plain, self.utf8_string, self.string]
-            }
-            Payload::Tab(tab) if tab.handoff.is_some() => vec![self.uri_list, self.tab],
-            Payload::Tab(_) => vec![self.tab],
             Payload::Files(_) => vec![self.uri_list, self.plain_utf8, self.utf8_string],
         }
     }
@@ -342,8 +335,6 @@ fn run(
         }
 
         if finished {
-            // Only a target that read a link format took the tab (see `resolve`); XDND offers
-            // nothing else but the private type when links are off.
             ended.set(super::resolve(super::End::Finished, payload.offers_uri_list(), true));
             break Ok(());
         }
@@ -368,7 +359,6 @@ fn run(
         let pointer = conn.query_pointer(root)?.reply()?;
         let released = !pointer.mask.contains(KeyButMask::BUTTON1);
         if released {
-            ended.set_point(i32::from(pointer.root_x), i32::from(pointer.root_y));
             if let Some(icon) = icon.take() {
                 icon.destroy(&conn);
             }
