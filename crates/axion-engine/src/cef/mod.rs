@@ -126,7 +126,12 @@ wrap_app! {
             // Screen sharing on Wayland goes through the desktop's screen cast portal and
             // PipeWire (the portal shows its own picker), and a shared screen's sound is the
             // PulseAudio (PipeWire) monitor of the output.
-            let mut features = vec!["WebRTCPipeWireCapturer", "PulseaudioLoopbackForScreenShare"];
+            // `PdfUseShowSaveFilePicker`: the PDF viewer saves a PDF with the user's changes (form
+            // entries, annotations) through `showSaveFilePicker`, which Axion answers with the
+            // desktop's chooser. Without it the viewer asks the extension API's file picker,
+            // which dereferences the missing native window of an off-screen tab and crashes.
+            let mut features =
+                vec!["WebRTCPipeWireCapturer", "PulseaudioLoopbackForScreenShare", "PdfUseShowSaveFilePicker"];
             if self.flags.hardware_video_decoding {
                 // VA-API video decoding (Chromium's Linux names for it since M131).
                 features.extend(["AcceleratedVideoDecodeLinuxGL", "AcceleratedVideoDecodeLinuxZeroCopyGL"]);
