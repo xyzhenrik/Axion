@@ -2821,6 +2821,9 @@ impl Browser {
                 // Say why the card goes: the tab is gone, or its page reports no player.
                 let why = match find_tab(&self.tabs, &self.parked, view) {
                     None => "its tab is gone",
+                    Some(t) if t.media.is_none() && t.loading => {
+                        "the tab is loading a new page (its media report starts over)"
+                    }
                     Some(t) if t.media.is_none() => "the page has not reported media",
                     Some(_) => "the page reports no player any more",
                 };

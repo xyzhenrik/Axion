@@ -821,7 +821,135 @@
     if (vjs && vjs.player && vjs.player.qualityLevels) apis.push(vjsQualityApi(vjs.player));
     return apis;
   }
-  function extraApis(el) { return libApis(el).concat([trackListApi(el), sourcesApi(el)]); }
+
+  // A player the page keeps on the element or one of its containers (`el.player`,
+  // `container.__player`, an xgplayer's `definitionList`...), found by shape among their own
+  // properties: players bundled out of sight (TikTok's) are not on `window`.
+  function xgApi(p) {
+    var list = function () { var l = p.definitionList; return Array.isArray(l) && l.length > 1 ? l : null; };
+    var nameOf = function (d) { return String(d.name || d.definition || d.text || d.url || '').trim(); };
+    return {
+      name: 'definition-list',
+      qualities: function () {
+        var l = list();
+        if (!l) return null;
+        var cur = p.curDefinition || p.currentDefinition, index = 0;
+        l.forEach(function (d, i) { if (cur && (cur === d || (cur.definition && cur.definition === d.definition) || (cur.name && cur.name === d.name))) index = i; });
+        return { labels: l.map(nameOf), index: index };
+      },
+      setQuality: function (i) {
+        var l = list(), d = l && l[i];
+        if (!d) return;
+        if (typeof p.changeDefinition === 'function') p.changeDefinition(d);
+        else if (typeof p.switchURL === 'function') p.switchURL(d.url);
+      }
+    };
+  }
+  function expandoPlayers(el) {
+    var now = Date.now();
+    if (el.__axExp && now - el.__axExp.at < 1500) return el.__axExp.apis;
+    var apis = expandoScan(el);
+    el.__axExp = { at: now, apis: apis };
+    return apis;
+  }
+  function expandoScan(el) {
+    var out = [];
+    var seen = new Set();
+    var n = el;
+    for (var depth = 0; n && depth < 8; depth++, n = n.parentNode || (n.host || null)) {
+      tryCall(function () {
+        Object.keys(n).forEach(function (k) {
+          var v = n[k];
+          if (!v || typeof v !== 'object' || seen.has(v) || k.indexOf('__react') === 0) return;
+          seen.add(v);
+          if (looks(v, 'attachMedia') && 'levels' in v) { if (v.media === el) out.push(hlsApi(v)); }
+          else if (looks(v, 'getBitrateInfoListFor')) out.push(dashApi(v));
+          else if (looks(v, 'getVariantTracks')) out.push(shakaApi(v));
+          else if (Array.isArray(v.definitionList)) out.push(xgApi(v));
+          // One level down: `{player: {...}}`, `{hls: Hls}`.
+          else Object.keys(v).slice(0, 40).forEach(function (k2) {
+            var w = tryCall(function () { return v[k2]; }, null);
+            if (!w || typeof w !== 'object' || seen.has(w)) return;
+            seen.add(w);
+            if (looks(w, 'attachMedia') && 'levels' in w) { if (w.media === el) out.push(hlsApi(w)); }
+            else if (looks(w, 'getBitrateInfoListFor')) out.push(dashApi(w));
+            else if (looks(w, 'getVariantTracks')) out.push(shakaApi(w));
+            else if (Array.isArray(w.definitionList)) out.push(xgApi(w));
+          });
+        });
+      });
+    }
+    return out;
+  }
+  // The page's own quality menu, as a last resort (a player whose library cannot be reached):
+  // an open or always-present list of items that read like quality names (`720p`, `HD`, `Auto`,
+  // `Origin`...) inside a container called quality / resolution / definition / clarity near the
+  // video. Choosing an item clicks it, as the user would.
+  var QUALITY_NAME = /^(auto|automatic|original|origin|source|native|ultra( hd)?|uhd|fhd|qhd|hd|sd|ld|full hd|high|medium|low|standard|smooth|\d{3,4}\s*p(\s*\d{2,3})?(\s*hd)?|\d{3,4}\s*hd|[248]k|1080|720|480|360|240|144)$/i;
+  var QUALITY_BOX = '[class*="quality" i],[class*="resolution" i],[class*="definition" i],[class*="clarity" i],' +
+    '[class*="bitrate" i],[data-e2e*="quality" i],[data-e2e*="resolution" i],[data-testid*="quality" i],' +
+    '[data-testid*="resolution" i],[aria-label*="quality" i],[role="menu"],[role="listbox"]';
+  var CHOSEN = /(^|[\s_-])(active|selected|current|checked|chosen|on)($|[\s_-])/i;
+  function menuItemOf(leaf, box) {
+    var n = leaf;
+    while (n.parentElement && n.parentElement !== box && n.parentElement.children.length === 1) n = n.parentElement;
+    return n;
+  }
+  function isChosen(item) {
+    for (var n = item, i = 0; n && i < 4; n = n.parentElement, i++) {
+      var a = n.getAttribute && (n.getAttribute('aria-selected') || n.getAttribute('aria-checked') || n.getAttribute('data-selected'));
+      if (a === 'true') return true;
+      if (a === 'false') return false;
+      if (typeof n.className === 'string' && CHOSEN.test(n.className)) return true;
+    }
+    return false;
+  }
+  function domQualityApi(el) {
+    var scan = function () {
+      var now = Date.now();
+      if (el.__axDomQ && now - el.__axDomQ.at < 1000) return el.__axDomQ.items;
+      var items = null;
+      var n = el.parentElement;
+      for (var up = 0; n && up < 8 && !items; up++, n = n.parentElement) {
+        var boxes = n.querySelectorAll(QUALITY_BOX);
+        for (var b = 0; b < boxes.length && !items; b++) {
+          var box = boxes[b], found = [], names = {};
+          var leaves = box.querySelectorAll('*');
+          for (var k = 0; k < leaves.length && found.length < 12; k++) {
+            var leaf = leaves[k];
+            if (leaf.children.length) continue;
+            var text = (leaf.textContent || '').replace(/\s+/g, ' ').trim();
+            if (text.length > 16 || !QUALITY_NAME.test(text) || names[text.toLowerCase()]) continue;
+            names[text.toLowerCase()] = 1;
+            found.push({ label: text, item: menuItemOf(leaf, box) });
+          }
+          if (found.length > 1) items = found;
+        }
+      }
+      el.__axDomQ = { at: now, items: items };
+      return items;
+    };
+    return {
+      name: 'page-menu',
+      qualities: function () {
+        var l = scan();
+        if (!l) return null;
+        var index = 0;
+        l.forEach(function (q, i) { if (isChosen(q.item)) index = i; });
+        return { labels: l.map(function (q) { return q.label; }), index: index };
+      },
+      setQuality: function (i) {
+        var l = scan(), q = l && l[i];
+        if (!q) return;
+        q.item.click();
+        el.__axDomQ = null;
+      }
+    };
+  }
+
+  function extraApis(el) {
+    return libApis(el).concat(tryCall(function () { return expandoPlayers(el); }, []), [trackListApi(el), sourcesApi(el), domQualityApi(el)]);
+  }
   // The first source that lists `kind` ('qualities' or 'audio') with more than one choice.
   function choose(el, api, kind) {
     var chain = (api ? [api] : []).concat(extraApis(el));
