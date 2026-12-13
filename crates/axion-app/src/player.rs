@@ -402,6 +402,15 @@ impl PlayerModel {
         Some((*view, Command::new(&player.id, action)))
     }
 
+    /// The video the fullscreen player's `P` key floats (the same as its Picture in Picture
+    /// button), while Axion's player is up.
+    pub fn pip_target(&self) -> Option<(ViewId, Player)> {
+        if self.mode != Mode::Fullscreen {
+            return None;
+        }
+        self.target.clone()
+    }
+
     /// In a fullscreen made by a site's own player, the video once asks to cover that player's
     /// UI so only Axion's controls show.
     pub fn takeover_command(&mut self) -> Option<(ViewId, Command)> {
@@ -459,11 +468,16 @@ fn choose(config: &Config, cx: &Context<'_>) -> (Mode, Option<Player>) {
     // pre-roll runs the ad in an element of its own and then plays the content in another one
     // of the same fullscreen player, and the finished ad (which still covers the window) must
     // not keep the controls and the takeover.
-    let player = media
-        .players
-        .iter()
-        .filter(|p| p.kind == Kind::Video && p.fullscreen && !p.trusted)
-        .max_by(|a, b| a.is_playing().cmp(&b.is_playing()).then(a.area().total_cmp(&b.area())));
+    let player = media.players.iter().filter(|p| p.kind == Kind::Video && p.fullscreen && !p.trusted).max_by(
+        |a, b| {
+            // A skipped ad is hidden by its page but may play on (its sound goes with it): it
+            // never beats an element that is still part of the page, whatever it plays.
+            (!a.hidden)
+                .cmp(&!b.hidden)
+                .then(a.is_playing().cmp(&b.is_playing()))
+                .then(a.area().total_cmp(&b.area()))
+        },
+    );
     match player {
         Some(p) => (Mode::Fullscreen, Some(p.clone())),
         None => (Mode::Hidden, None),
@@ -806,6 +820,32 @@ mod tests {
         assert_eq!(command.player, "content");
         assert_eq!(command.action, Action::Takeover(true));
         assert!(model.takeover_command().is_none(), "asked once");
+    }
+
+    #[test]
+    fn a_skipped_ad_that_plays_on_hidden_does_not_keep_the_controls() {
+        let config = Config::default();
+        let mut model = PlayerModel::default();
+        // The ad covers the window (taken over) and plays; the content waits behind it.
+        let mut media = fullscreen_media(true);
+        media.players[0].id = "ad".into();
+        (media.players[0].w, media.players[0].h) = (1280.0, 720.0);
+        let content =
+            Player { id: "content".into(), paused: true, w: 800.0, h: 450.0, ..media.players[0].clone() };
+        media.players.push(content);
+        model.update(&config, context(&media, None));
+        assert_eq!(model.takeover_command().expect("the ad is taken over").1.player, "ad");
+        // "Skip ad": the page hides the ad's element but never pauses it; the content has not
+        // started yet. The controls go to the content (still part of the page), not to the
+        // hidden ad whose sound goes on.
+        media.players[0].hidden = true;
+        model.update(&config, context(&media, None));
+        let (_, command) = model.takeover_command().expect("the cover moves to the content");
+        assert_eq!(command.player, "content");
+        // When it plays, it stays the one.
+        media.players[1].paused = false;
+        model.update(&config, context(&media, None));
+        assert!(model.takeover_command().is_none());
     }
 
     #[test]

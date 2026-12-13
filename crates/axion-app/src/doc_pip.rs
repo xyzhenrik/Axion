@@ -149,6 +149,11 @@ impl DocPipWindow {
         }
     }
 
+    /// The window's first size (logical px).
+    pub fn initial_size(&self) -> Vec2 {
+        self.initial
+    }
+
     pub fn id(&self) -> Option<winit::window::WindowId> {
         self.output.as_ref().map(|o| o.window.id())
     }

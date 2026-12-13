@@ -2924,7 +2924,8 @@ pub struct Media {
     /// Picture window. Off: the page's request fails as in a browser without PiP.
     pub page_pip: bool,
     /// A site's own Document Picture-in-Picture window (TikTok's mini player, web-app players)
-    /// is shown as a floating Axion window above all others. Off: it opens as a tab.
+    /// is shown as a floating Axion window above all others. Off: the page does not offer it
+    /// (`documentPictureInPicture` is hidden from it), so its player stays where it is.
     pub document_pip: bool,
     /// Size (logical px) of that window when the page asks for none.
     pub document_pip_width: f32,
