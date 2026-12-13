@@ -1678,7 +1678,11 @@
 "No words" = "Keine Wörter"
 "Preferred Languages" = "Bevorzugte Sprachen"
 "Sites show their content in the first of these they have. Empty: the language of Axion." = "Websites zeigen ihre Inhalte in der ersten dieser Sprachen, die sie haben. Leer: die Sprache von Axion."
-"Without dictionaries of their own, the preferred languages' are used." = "Ohne eigene Wörterbücher werden die der bevorzugten Sprachen verwendet."
+"Dictionaries are not part of Axion. Download copies one from a Chrome or Chromium on this computer, else fetches it from the dictionary host. Nothing is fetched without a click here." = "Wörterbücher gehören nicht zu Axion. Herunterladen kopiert eines aus einem Chrome oder Chromium auf diesem Computer, sonst wird es vom Wörterbuch-Server geholt. Ohne Klick hier wird nichts geladen."
+"Getting the dictionary…" = "Wörterbuch wird geholt…"
+"Install from Chrome" = "Aus Chrome installieren"
+"Installed" = "Installiert"
+"{count} words" = "{count} Wörter"
 "Words Added to the Dictionary" = "Zum Wörterbuch hinzugefügte Wörter"
 # crates/axion-app/src/passwords_window.rs
 "Checked on this device; passwords are never sent anywhere." = "Auf diesem Gerät geprüft; Passwörter werden nie irgendwohin gesendet."
@@ -2337,3 +2341,11 @@
 
 # crates/axion-app/src/session_guard.rs
 "Session: not restored yet (database busy), saving paused" = "Sitzung: noch nicht wiederhergestellt (Datenbank belegt), Speichern pausiert"
+
+# crates/axion-app/src/page_menu.rs (spelling)
+"Add Languages…" = "Sprachen hinzufügen…"
+"Add to Dictionary" = "Zum Wörterbuch hinzufügen"
+"Check Spelling While Typing" = "Rechtschreibung während der Eingabe prüfen"
+"Ignore Spelling" = "Rechtschreibung ignorieren"
+"No Guesses Found" = "Keine Vorschläge gefunden"
+"Spelling Languages" = "Sprachen der Rechtschreibung"

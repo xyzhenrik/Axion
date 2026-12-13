@@ -89,6 +89,59 @@ impl Default for Languages {
     }
 }
 
+/// May Axion fetch spell checking dictionaries (`.bdic`) from the internet?
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictionaryDownload {
+    /// Only when the user clicks Download in Settings (nothing is ever fetched silently).
+    #[default]
+    Ask,
+    /// Never: dictionaries are only copied from a Chromium or Chrome installed here.
+    Never,
+}
+
+/// How the spell checker gets its dictionaries. The on/off switch, the languages and the
+/// custom words are `preferences.languages`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Spellcheck {
+    /// Whether the Download buttons of Settings may fetch a dictionary.
+    pub download_dictionaries: DictionaryDownload,
+    /// Where dictionaries are downloaded from (the file name is appended). Chromium's own
+    /// dictionary host; never contacted unless the user clicks Download.
+    pub dictionary_url: String,
+    /// At most this many suggestions in the context menu.
+    pub max_suggestions: u32,
+    /// Dictionaries larger than this (KB) are refused when downloading.
+    pub max_dictionary_kb: u32,
+    /// Seconds to wait for a dictionary download.
+    pub download_timeout_secs: u32,
+    /// Folders with `Dictionaries` of an installed Chromium or Chrome, relative to the home
+    /// folder, that a dictionary can be copied from.
+    pub local_sources: Vec<String>,
+}
+
+impl Default for Spellcheck {
+    fn default() -> Self {
+        Self {
+            download_dictionaries: DictionaryDownload::Ask,
+            dictionary_url: "https://redirector.gvt1.com/edgedl/chrome/dict/".into(),
+            max_suggestions: 5,
+            max_dictionary_kb: 8192,
+            download_timeout_secs: 60,
+            local_sources: [
+                ".config/chromium/Dictionaries",
+                ".config/google-chrome/Dictionaries",
+                ".config/BraveSoftware/Brave-Browser/Dictionaries",
+                ".config/microsoft-edge/Dictionaries",
+                ".config/vivaldi/Dictionaries",
+            ]
+            .map(String::from)
+            .into(),
+        }
+    }
+}
+
 /// Fonts of web pages. Empty family: the page's or Chromium's own default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -367,5 +420,17 @@ mod tests {
         assert!(!p.memory_saver_exempt("https://notexample.com/"));
         assert!(!p.memory_saver_exempt("axion://home/"));
         assert!(!Performance::default().memory_saver_exempt("https://example.com/"));
+    }
+
+    #[test]
+    fn dictionaries_are_never_fetched_unasked() {
+        let s = Spellcheck::default();
+        assert_eq!(s.download_dictionaries, DictionaryDownload::Ask);
+        assert!(s.dictionary_url.starts_with("https://"));
+        assert_eq!(s.max_suggestions, 5);
+        let never: Spellcheck = toml::from_str("download_dictionaries = \"never\"").unwrap();
+        assert_eq!(never.download_dictionaries, DictionaryDownload::Never);
+        assert!(toml::from_str::<Spellcheck>("download_dictionaries = \"always\"").is_err());
+        assert_eq!(toml::from_str::<Spellcheck>("").unwrap(), s);
     }
 }

@@ -35,6 +35,18 @@ pub enum PageCommand {
     MediaAddToPlaylist,
     SaveMedia,
     CopyMediaAddress,
+    /// Replace the misspelled word with the suggestion at this index (of `params.suggestions`).
+    SpellSuggestion(usize),
+    /// Add the misspelled word to the custom dictionary.
+    SpellAdd,
+    /// Stop marking the misspelled word until Axion restarts.
+    SpellIgnore,
+    /// "Check Spelling While Typing" on or off.
+    SpellToggle,
+    /// A dictionary language on or off (index into `PageMenuInfo::spell.languages`).
+    SpellLanguage(usize),
+    /// Settings > Languages, to add a dictionary.
+    SpellMoreLanguages,
     Undo,
     Redo,
     Cut,
@@ -86,6 +98,29 @@ pub struct PageMenuInfo {
     pub label_chars: usize,
     /// The selection menu offers Share (`ui.page_context_menu_share`).
     pub share: bool,
+    /// What the spelling rows of a text field's menu need.
+    pub spell: SpellMenu,
+}
+
+/// The spell checker as the context menu of a text field shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpellMenu {
+    /// The menu has spelling rows at all (a normal tab with a spell checker).
+    pub shown: bool,
+    /// "Check spelling" is on (`preferences.languages.spellcheck`).
+    pub enabled: bool,
+    /// At most this many suggestions.
+    pub max_suggestions: usize,
+    /// The dictionaries Axion has (installed ones), checked if in use.
+    pub languages: Vec<SpellLanguage>,
+}
+
+/// One dictionary of the Languages submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpellLanguage {
+    pub code: String,
+    pub label: String,
+    pub checked: bool,
 }
 
 /// Addresses Axion can open in a tab and download.
@@ -251,6 +286,10 @@ pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -
     let selection_rows = || selection_rows(selection, info);
     if params.editable {
         let edit = params.edit;
+        let misspelled = params.misspelled_word.trim();
+        if info.spell.shown && info.spell.enabled && !misspelled.is_empty() {
+            groups.push(spelling_rows(params, misspelled, &info.spell));
+        }
         let mut group = vec![
             row(Icon::Back, tr("Undo"), PageCommand::Undo).enabled(edit.undo),
             row(Icon::Forward, tr("Redo"), PageCommand::Redo).enabled(edit.redo),
@@ -265,6 +304,25 @@ pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -
         if !selection.is_empty() {
             group.extend(
                 selection_rows().into_iter().enumerate().map(|(i, r)| if i == 0 { r.separated() } else { r }),
+            );
+        }
+        if info.spell.shown {
+            let languages: Vec<MenuItem> = info
+                .spell
+                .languages
+                .iter()
+                .enumerate()
+                .map(|(i, l)| row(Icon::Globe, &l.label, PageCommand::SpellLanguage(i)).checked(l.checked))
+                .chain([row(Icon::Plus, tr("Add Languages…"), PageCommand::SpellMoreLanguages).separated()])
+                .collect();
+            group.push(
+                row(Icon::Check, tr("Check Spelling While Typing"), PageCommand::SpellToggle)
+                    .checked(info.spell.enabled)
+                    .separated(),
+            );
+            group.push(
+                row(Icon::Globe, tr("Spelling Languages"), PageCommand::SpellMoreLanguages)
+                    .with_submenu(languages),
             );
         }
         groups.push(group);
@@ -304,6 +362,29 @@ pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -
         }
     }
     out
+}
+
+/// The rows about a misspelled word: Chromium's suggestions, Add to Dictionary, Ignore.
+fn spelling_rows(params: &ContextMenuParams, word: &str, spell: &SpellMenu) -> Vec<MenuItem> {
+    let row =
+        |icon: Icon, label: &str, command: PageCommand| MenuItem::new(icon, label, MenuAction::Page(command));
+    let mut rows: Vec<MenuItem> = params
+        .suggestions
+        .iter()
+        .take(spell.max_suggestions)
+        .enumerate()
+        .map(|(i, suggestion)| row(Icon::Note, suggestion, PageCommand::SpellSuggestion(i)))
+        .collect();
+    if rows.is_empty() {
+        rows.push(row(Icon::Note, tr("No Guesses Found"), PageCommand::SpellIgnore).enabled(false));
+    }
+    rows.push(
+        row(Icon::Plus, tr("Add to Dictionary"), PageCommand::SpellAdd)
+            .enabled(crate::spellcheck::valid_word(word))
+            .separated(),
+    );
+    rows.push(row(Icon::Close, tr("Ignore Spelling"), PageCommand::SpellIgnore));
+    rows
 }
 
 /// The rows that act on the selected text (`selection`, trimmed and not empty): search, share.
@@ -577,6 +658,86 @@ mod tests {
         // A selected word in a field can be searched for.
         let selected = ContextMenuParams { selection_text: "word".into(), ..params };
         assert!(labels(&selected, &info()).iter().any(|l| l.starts_with("Search DuckDuckGo")));
+    }
+
+    fn spelling() -> PageMenuInfo {
+        PageMenuInfo {
+            spell: SpellMenu {
+                shown: true,
+                enabled: true,
+                max_suggestions: 3,
+                languages: vec![
+                    SpellLanguage { code: "en-US".into(), label: "English (US)".into(), checked: true },
+                    SpellLanguage { code: "de-DE".into(), label: "Deutsch".into(), checked: false },
+                ],
+            },
+            ..info()
+        }
+    }
+
+    fn misspelled() -> ContextMenuParams {
+        ContextMenuParams {
+            editable: true,
+            edit: EditFlags { select_all: true, ..Default::default() },
+            misspelled_word: "smalll".into(),
+            suggestions: ["small", "smalls", "Small", "small l", "mall"].map(String::from).to_vec(),
+            spellcheck_enabled: true,
+            ..page()
+        }
+    }
+
+    #[test]
+    fn a_misspelled_word_gets_suggestions_first() {
+        let names = labels(&misspelled(), &spelling());
+        // At most `max_suggestions`, then the dictionary rows, then the usual field rows.
+        assert_eq!(&names[..6], ["small", "smalls", "Small", "Add to Dictionary", "Ignore Spelling", "Undo"]);
+        let rows = items(&misspelled(), &spelling(), &Keymap::default());
+        assert_eq!(rows[0].action, MenuAction::Page(PageCommand::SpellSuggestion(0)));
+        assert_eq!(rows[2].action, MenuAction::Page(PageCommand::SpellSuggestion(2)));
+        assert!(rows[3].separated);
+    }
+
+    #[test]
+    fn without_suggestions_the_menu_says_so() {
+        let params = ContextMenuParams { suggestions: Vec::new(), ..misspelled() };
+        let rows = menu(&params, &spelling());
+        assert_eq!(rows[0], ("No Guesses Found".to_owned(), false));
+        assert!(enabled(&rows, "Add to Dictionary"));
+    }
+
+    #[test]
+    fn words_the_dictionary_cannot_hold_are_not_offered() {
+        let params = ContextMenuParams { misspelled_word: "x=1;".into(), ..misspelled() };
+        assert!(!enabled(&menu(&params, &spelling()), "Add to Dictionary"));
+    }
+
+    #[test]
+    fn no_spelling_rows_when_checking_is_off_or_nothing_is_wrong() {
+        let off = PageMenuInfo { spell: SpellMenu { enabled: false, ..spelling().spell }, ..spelling() };
+        let names = labels(&misspelled(), &off);
+        assert!(!names.contains(&"Add to Dictionary".to_owned()) && !names.contains(&"small".to_owned()));
+        // The switch stays, so checking can be turned on again.
+        assert!(names.contains(&"Check Spelling While Typing".to_owned()));
+        let fine = ContextMenuParams { misspelled_word: String::new(), ..misspelled() };
+        assert!(!labels(&fine, &spelling()).contains(&"Add to Dictionary".to_owned()));
+        // Not in a page's plain text.
+        let text = ContextMenuParams { editable: false, ..misspelled() };
+        assert!(!labels(&text, &spelling()).contains(&"Add to Dictionary".to_owned()));
+    }
+
+    #[test]
+    fn text_fields_end_with_the_spelling_switch_and_languages() {
+        let params = ContextMenuParams { editable: true, ..page() };
+        let rows = items(&params, &spelling(), &Keymap::default());
+        let toggle = rows.iter().find(|r| r.label == "Check Spelling While Typing").expect("switch");
+        assert!(toggle.checked && toggle.separated);
+        let languages = rows.iter().find(|r| r.label == "Spelling Languages").expect("languages");
+        let sub: Vec<_> = languages.submenu.iter().map(|r| (r.label.as_str(), r.checked)).collect();
+        assert_eq!(sub, [("English (US)", true), ("Deutsch", false), ("Add Languages…", false)]);
+        assert_eq!(languages.submenu[1].action, MenuAction::Page(PageCommand::SpellLanguage(1)));
+        // Without a spell checker (or in a plain page) there are no such rows.
+        assert!(!labels(&params, &info()).contains(&"Check Spelling While Typing".to_owned()));
+        assert!(!labels(&page(), &spelling()).contains(&"Check Spelling While Typing".to_owned()));
     }
 
     #[test]

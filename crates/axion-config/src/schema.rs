@@ -58,6 +58,7 @@ pub struct Config {
     pub extensions: Extensions,
     pub security: crate::Security,
     pub preferences: crate::Preferences,
+    pub spellcheck: crate::Spellcheck,
     pub internal: crate::Internal,
     /// The user's keyboard shortcuts: action name → chord (`new_tab = "Ctrl+T"`, `""` for
     /// none). Actions not listed keep their default (see `keymap.rs`); Settings › Keyboard

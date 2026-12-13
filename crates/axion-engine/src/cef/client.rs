@@ -1420,7 +1420,12 @@ wrap_context_menu_handler! {
             };
             let flags = params.edit_state_flags().as_ref().0;
             let has = |flag: edit| flags & flag.0 != 0;
+            let mut suggestions = CefStringList::new();
+            params.dictionary_suggestions(Some(&mut suggestions));
             let event = crate::ContextMenuParams {
+                misspelled_word: text(params.misspelled_word()),
+                suggestions: string_list(&mut suggestions),
+                spellcheck_enabled: params.is_spell_check_enabled() != 0,
                 pos: Vec2::new(params.xcoord() as f32, params.ycoord() as f32),
                 media,
                 source_url: text(params.source_url()),

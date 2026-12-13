@@ -36,6 +36,9 @@ pub enum PrefsRequest {
     /// Add a word to the spell checker's dictionary right now.
     #[allow(dead_code)] // Languages (E6d) sends it once its pane is rebuilt.
     AddWord(String),
+    /// Install this spelling dictionary (copy from a Chromium or Chrome on this computer, or
+    /// download it when `spellcheck.download_dictionaries` allows): the user clicked the button.
+    GetDictionary(String),
     /// Reset the preferences, the search engine, startup and every site's own choices.
     ResetAll,
 }

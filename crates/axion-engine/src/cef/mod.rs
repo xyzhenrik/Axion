@@ -1485,6 +1485,12 @@ impl Engine for CefEngine {
         }
     }
 
+    fn replace_misspelling(&mut self, view: ViewId, word: &str) {
+        if let Some(host) = self.browser(view).and_then(|b| b.host()) {
+            host.replace_misspelling(Some(&word.into()));
+        }
+    }
+
     fn stop_capture(&mut self, view: ViewId, kinds: &[PermissionKind]) {
         let Some(browser) = self.browser(view) else { return };
         let mut names: Vec<&str> = kinds

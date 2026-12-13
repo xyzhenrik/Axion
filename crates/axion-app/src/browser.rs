@@ -112,6 +112,7 @@ pub(crate) mod screens;
 mod search;
 mod sheets;
 mod site_settings;
+mod spelling;
 mod start;
 mod start_widgets;
 mod tabgroups;
@@ -1065,6 +1066,11 @@ impl Browser {
         let downloads = Downloads::new(profile.clone());
         let extensions = Extensions::new(&profile, store.as_ref(), &config.extensions);
         let vault_path = profile.join("vault.sqlite");
+        // Chromium reads its custom dictionary when it starts: from Axion's own list.
+        crate::spellcheck::write_custom_dictionary(
+            window_profile.as_ref().unwrap_or(&profile),
+            &config.preferences.languages.custom_words,
+        );
         let mut engine = CefEngine::new(
             device.clone(),
             queue.clone(),
@@ -7941,6 +7947,10 @@ impl Browser {
                 "close-popups" => self.close_popups(),
                 // Capture aid: closes the context menus only (a sheet under them stays open).
                 "context-close" => self.context_menus.close(),
+                // Capture aid: choose the open menu's row that starts with this label.
+                pick if pick.starts_with("menu-pick:") => {
+                    self.menu_pick_for_test(&pick["menu-pick:".len()..])
+                }
                 "shields" => self.toggle_shields_popover(),
                 "page-info" => self.toggle_page_info(),
                 what if what.starts_with("dialog-") => self.open_dialog_for_test(what),
@@ -8259,6 +8269,8 @@ impl Browser {
                 click if click.starts_with("click:") => {
                     let mut parts = click.split(':').skip(1).filter_map(|n| n.parse::<f32>().ok());
                     if let (Some(x), Some(y), Some(view)) = (parts.next(), parts.next(), self.active_view()) {
+                        // Test windows are never in front: the page ignores focus without this.
+                        self.engine.set_focus(view, true);
                         self.click_page(view, Vec2::new(x, y));
                     }
                 }
@@ -9645,6 +9657,11 @@ impl Browser {
         self.flush_for_exit();
         self.engine.shutdown();
         crate::shutdown::mark("Chromium shut down");
+        // Words added for this run only (a private tab, Ignore) leave Chromium's own file.
+        crate::spellcheck::write_custom_dictionary(
+            self.window_profile.as_ref().unwrap_or(&self.profile_dir),
+            &self.config.preferences.languages.custom_words,
+        );
         // The record of a tab that was being handed to a new window goes with the window.
         drop(self.handoff_out.take());
         std::mem::forget(self);

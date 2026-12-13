@@ -681,6 +681,8 @@ pub trait Engine {
     }
     /// Adds a word to the spell checker's custom dictionary.
     fn add_dictionary_word(&mut self, _word: &str) {}
+    /// Replaces the misspelled word under the last right click in `view`'s focused field.
+    fn replace_misspelling(&mut self, _view: ViewId, _word: &str) {}
     /// Stops the view's microphone, camera or screen capture (`kinds`), as the page's own
     /// "stop" button would: its tracks end. Tracks the page made in a way the engine didn't
     /// see (copies) keep going; [`EngineEvent::CaptureChanged`] tells, and reloading the page

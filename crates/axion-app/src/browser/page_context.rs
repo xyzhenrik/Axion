@@ -21,6 +21,8 @@ impl Browser {
         if Some(view) != self.active_view() || self.is_locked() || self.playlist_open() {
             return;
         }
+        let private_tab = self.tabs.active().is_some_and(|t| t.private);
+        let spell = self.spell_menu(private_tab);
         let Some(tab) = self.tabs.active() else { return };
         let page = self.page_rect();
         // Where the click was in the window; the pointer itself if the engine's position is off.
@@ -50,6 +52,7 @@ impl Browser {
             devtools: self.config.devtools.enabled,
             label_chars: self.config.ui.page_context_menu_label_chars as usize,
             share: self.config.ui.page_context_menu_share,
+            spell,
         };
         // A tile of the start page has its own, shorter menu.
         if is_home_url(&tab.url)
@@ -124,6 +127,14 @@ impl Browser {
                 }
             }
             PageCommand::MediaAddToPlaylist => self.add_player_to_playlist(view, player.as_ref()),
+            PageCommand::SpellSuggestion(_)
+            | PageCommand::SpellAdd
+            | PageCommand::SpellIgnore
+            | PageCommand::SpellToggle
+            | PageCommand::SpellLanguage(_)
+            | PageCommand::SpellMoreLanguages => {
+                self.spell_command(view, command, &params.misspelled_word, &params.suggestions);
+            }
             PageCommand::Undo => self.engine.context_command(view, ContextCommand::Undo),
             PageCommand::Redo => self.engine.context_command(view, ContextCommand::Redo),
             // The selection reaches the desktop clipboard through ours: Chromium's can't, on
