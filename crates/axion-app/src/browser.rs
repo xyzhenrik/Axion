@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use axion_accounts::{Accounts, Bases};
+use axion_accounts::Accounts;
 use axion_compositor::Icon;
 use axion_compositor::{Compositor, ImageDraw, Layer, Rect, Scene};
 use axion_config::{
     Action, Config, ConfigPaths, ConfigWatcher, Key, Keymap, Modifiers, TabBarStyle, ThemeMode, UiLanguage,
 };
-use axion_engine::cef::{CefEngine, CefOptions};
+use axion_engine::cef::CefEngine;
 use axion_engine::{
     CursorKind, DevToolsOptions, DevToolsPanel, Engine, EngineEvent, InputEvent, MouseButton, NewViewKind,
     ViewId, ViewSize,
@@ -108,6 +108,7 @@ mod page_ime;
 mod passkeys;
 mod permissions;
 mod playlist;
+mod process;
 mod reading;
 mod registry;
 mod safe_browsing;
@@ -828,367 +829,68 @@ fn transparent_windows(event_loop: &ActiveEventLoop) -> bool {
 
 impl Browser {
     pub fn new(event_loop: &ActiveEventLoop, mut options: Options) -> Result<Self> {
-        let bases = Bases::discover()?;
-        let accounts_file = bases.config.join(axion_accounts::ACCOUNTS_FILE).exists();
-        let mut accounts = Accounts::load(bases, unix_now())?;
-        let account_id = accounts.select(options.account.as_deref())?;
-        let account_paths = accounts.paths(&account_id)?;
-        let account_name = accounts.get(&account_id).map(|a| a.name.clone()).unwrap_or_default();
-        tracing::info!(account = %account_id, profile = %account_paths.profile.display(), "opening account");
-        let paths = ConfigPaths::in_dir(account_paths.config.clone());
-        let config_file = paths.config.exists();
-        crate::nwtrace::mark("new.accounts_loaded");
-        let mut config = axion_config::load_config(&paths).unwrap_or_else(|e| {
-            tracing::error!("{e}; using defaults");
-            Config::default()
-        });
-        crate::nwtrace::mark("new.config_loaded");
-        // A plain extra window with no first window to belong to (the desktop's "New Window"
-        // action while Axion is closed) would start on an empty Chromium profile of its own,
-        // without the account's tabs, groups and logins: it is the first window instead.
-        if options.new_window
-            && options.adopt.is_none()
-            && !options.private_window
-            && config.general.single_instance
-            && !crate::instance::hub_running(&account_paths.profile)
-        {
-            tracing::info!("no Axion window is open on this account: starting as the first window");
-            options.new_window = false;
-        }
-        tracing::info!(
-            role = if options.new_window { "extra window" } else { "first window" },
-            pid = std::process::id(),
-            private = options.private_window,
-            adopt = options.adopt.is_some(),
-            "instance role"
-        );
-        // One Axion per account: a launch on an open profile hands its URLs over and ends here,
-        // before it makes a window (and before Chromium could answer with a window of its own).
-        // An extra window (`--new-window`) is the other Axion's child: it never claims the profile.
-        let single = if config.general.single_instance && !options.new_window {
-            let request = crate::instance::Request {
-                urls: options.urls.clone(),
-                focus: focus_allowed(),
-                new_window: config.general.launch_new_window
-                    || (options.urls.is_empty() && config.general.launch_empty_new_window),
-                token: crate::instance::Request::token_from_env(),
-            };
-            match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
-                Ok(crate::instance::Claim::Primary(inbox)) => {
-                    if let Some(pid) = crate::instance::profile_holder(&account_paths.profile) {
-                        tracing::warn!(
-                            pid,
-                            "another Axion holds this profile but did not answer on the instance socket \
-                             (started with another XDG_RUNTIME_DIR?): Chromium will hand this launch to it"
-                        );
-                    }
-                    Some(inbox)
-                }
-                Ok(crate::instance::Claim::Forwarded) => {
-                    tracing::info!("Axion is already open on this profile; the URLs went to its window");
-                    return Err(Forwarded.into());
-                }
-                Err(e) => {
-                    tracing::warn!("single instance unavailable: {e}");
-                    None
-                }
-            }
-        } else if config.general.single_instance
-            && options.new_window
-            && let Ok(socket) = crate::instance::window_socket(&account_paths.profile, std::process::id())
-        {
-            // An extra window listens on a socket of its own: the main window hands it the
-            // links that arrive while it is fullscreen (one extra window for all of them).
-            let waker = options.waker.clone();
-            crate::instance::listen_as_window(&socket, move || {
-                if let Some(wake) = &waker {
-                    wake.wake();
-                }
-            })
-            .inspect_err(|e| tracing::warn!("this window cannot receive links: {e}"))
-            .ok()
-        } else {
-            None
-        };
-        crate::nwtrace::mark("new.instance_claimed");
-        crate::locale::apply(config.general.language);
-        migrate_keymap(&paths, &mut config);
-        let keymap = load_keymap(&config);
-        let watcher = ConfigWatcher::new(&paths)
-            .inspect_err(|e| tracing::warn!("live config reload unavailable: {e}"))
-            .ok();
+        let process = process::Process::start(event_loop, &mut options)?;
+        Self::open(process, options)
+    }
 
-        crate::nwtrace::mark("new.keymap_watcher");
-        // Wayland shows the icon of `axion.desktop` (matched by the app id below): make sure a
-        // current one exists before the window does (not for capture runs: they are test runs).
-        crate::desktop_integration::ensure(config.general.desktop_integration && options.capture.is_none());
-        crate::nwtrace::mark("new.desktop_integration");
-        // Where the window was last time (not for runs that name a size or place, nor captures).
-        let saved_window = axion_config::WindowState::load(&account_paths.profile);
-        let restore = config.window.restore_geometry
-            && !options.new_window
-            && options.capture.is_none()
-            && options.size.is_none()
-            && options.position.is_none()
-            && !options.maximized;
-        let placement =
-            if restore { restored_placement(event_loop, &saved_window, &config.window) } else { None };
-        let min_size = crate::window_frame::min_inner_size(&config.window);
-        let size = options.size.or(placement.as_ref().map(|p| p.size)).unwrap_or(DEFAULT_WINDOW_SIZE);
-        let size = (size.0.max(min_size.0), size.1.max(min_size.1));
-        tracing::info!(?size, restored = ?placement.as_ref().map(|p| p.position), maximized = saved_window.maximized, "opening the window");
-        let mut attributes = Window::default_attributes()
-            .with_title("Axion")
-            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::startup(
-                config.appearance.app_icon,
-            )))
-            .with_inner_size(winit::dpi::LogicalSize::<f64>::from(size))
-            .with_min_inner_size(winit::dpi::LogicalSize::new(min_size.0, min_size.1))
-            // Custom decorations: no title bar from the desktop (Axion draws the window buttons)
-            // and a transparent window, so the corners can be rounded.
-            .with_decorations(config.window.decorations != axion_config::WindowDecorations::Custom)
-            // (Wayland only: an X11 window with an alpha visual but an opaque surface can come up
-            // see-through, and X11 has no surface alpha to round the corners with anyway.)
-            .with_transparent(
-                config.window.decorations == axion_config::WindowDecorations::Custom
-                    && transparent_windows(event_loop),
-            )
-            .with_maximized(options.maximized || (restore && saved_window.maximized))
-            // A window made for a tab shows once the tab does (`Browser::poll_reveal`).
-            .with_visible(options.adopt.is_none())
-            // Test runs (`--capture`, `AXION_NO_FOCUS=1`) must not steal the focus from the user.
-            .with_active(options.capture.is_none() && std::env::var_os("AXION_NO_FOCUS").is_none());
-        if let Some((x, y)) = placement.as_ref().and_then(|p| p.position) {
-            attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-        }
-        // Wayland app id / X11 class: matches `axion.desktop`, so the shell shows our icon.
-        #[cfg(target_os = "linux")]
-        let attributes = {
-            use winit::platform::wayland::WindowAttributesExtWayland as _;
-            attributes.with_name("axion", "axion")
-        };
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        crate::nwtrace::mark("new.window_created");
-
-        match options.position {
-            Some((x, y)) => window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y)),
-            None if placement.as_ref().is_some_and(|p| p.position.is_some()) => {}
-            None => place_on_monitor(event_loop, &window),
-        }
-        // Test runs go straight to the taskbar: neither focus nor a visible window for the user.
-        if options.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some() {
-            window.set_minimized(true);
-        }
-        let hardware_env = crate::hardware::Overrides::from_env();
-        let adapter_choice = crate::hardware::adapter_choice(&config.hardware, &hardware_env);
-        let (instance, surface, adapter, device, queue) =
-            crate::gpu::init(event_loop, &window, &adapter_choice)?;
-        crate::nwtrace::mark("new.gpu_init");
-        let size = window.inner_size();
-        let caps = surface.get_capabilities(&adapter);
-        // Pages arrive as 8-bit sRGB-encoded BGRA and the compositor blends in that space, so
-        // the swapchain must not re-encode: prefer a non-sRGB format.
-        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
-        let (alpha_mode, surface_alpha) = frame::pick_alpha_mode(
-            &caps.alpha_modes,
-            config.window.decorations == axion_config::WindowDecorations::Custom,
-        );
-        tracing::info!(modes = ?caps.alpha_modes, chosen = ?alpha_mode, rounded = surface_alpha != axion_compositor::SurfaceAlpha::Opaque, "surface alpha");
-        let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            alpha_mode,
-            view_formats: vec![],
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        surface.configure(&device, &surface_config);
-        // `AutoVsync` is what wgpu turns into FifoRelaxed where the surface has it, else Fifo.
-        crate::nwtrace::mark("new.surface_configured");
-        let present_mode = match surface_config.present_mode {
-            wgpu::PresentMode::AutoVsync if caps.present_modes.contains(&wgpu::PresentMode::FifoRelaxed) => {
-                "FifoRelaxed".to_owned()
-            }
-            wgpu::PresentMode::AutoVsync => "Fifo".to_owned(),
-            mode => format!("{mode:?}"),
-        };
-        let mut perf_log = PerfLog::from_env();
-        if let Some(log) = &mut perf_log {
-            log.enable_gpu_timer(&device, &queue);
-            tracing::info!(modes = ?caps.present_modes, chosen = %present_mode, "perf log on: present modes");
-        }
-
-        let info = adapter.get_info();
-        crate::nwtrace::mark("new.perf_log");
-        let can_import = adapter.features().contains(axion_engine::cef::required_features());
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-        // Zero-copy import is only verified on NVIDIA's driver so far. On RADV (AMD) it
-        // currently triggers a GPU memory fault and context loss, so other drivers use
-        // software paint until that is understood (see plan.md, Phase 0 follow-ups).
-        // Under X11/XWayland Chromium has no GBM device for shared buffers at all.
-        // `hardware::frame_mode` holds the rule (and the setting and AXION_OSR on top).
-        let (frame_mode, frames_source) = crate::hardware::frame_mode(
-            &config.hardware,
-            &hardware_env,
-            crate::hardware::Session { vendor: info.vendor, wayland, can_import },
-        );
-        let accelerated = frame_mode == crate::hardware::FrameMode::Gpu;
-        let hardware_status = crate::hardware::Status {
-            adapters: crate::gpu::adapters(&instance),
-            in_use: crate::hardware::AdapterLine::of(&info),
-            frames: frame_mode,
-            frames_source,
-            video_decoding: crate::hardware::video_decoding(&config),
-            cef_version: axion_engine::cef::cef_version(),
-            wayland,
-            env: hardware_env,
-            startup: crate::hardware::Startup::of(&config),
-        };
-        crate::nwtrace::mark("new.hardware_status");
-        if !accelerated {
-            tracing::info!(driver = %info.driver, "using software paint for pages (set AXION_OSR=gpu to force GPU sharing)");
-        }
-        let profile = account_paths.profile;
-        crate::instance::prune_window_profiles(&profile);
-        // Chromium runs one process per data directory: an extra window gets its own.
-        let window_profile =
-            options.new_window.then(|| crate::instance::window_profile_dir(&profile, std::process::id()));
-        // (A file another process holds is waited for only `data.db_busy_timeout_ms`; when it
-        // still cannot be opened the session is not touched, see `session_guard`.)
-        let store = axion_store::Store::open_with_busy_timeout(
-            &profile.join("axion.sqlite"),
-            Duration::from_millis(u64::from(config.data.db_busy_timeout_ms)),
-        )
-        .inspect_err(|e| tracing::error!("history unavailable: {e}"))
-        .ok();
-        if let Some(store) = &store
-            && let Err(e) =
-                store.set_busy_timeout(Duration::from_millis(u64::from(config.data.db_busy_timeout_ms)))
-        {
-            tracing::warn!("setting the database timeout failed: {e}");
-        }
-        crate::nwtrace::mark("new.store_open");
-        let store_path = store.as_ref().map(|_| profile.join("axion.sqlite"));
-        let list_worker = store_path.clone().map(|path| {
-            crate::list_worker::ListWorker::spawn(
-                path,
-                Duration::from_millis(u64::from(config.data.db_busy_timeout_ms)),
-                options.waker.clone(),
-            )
-        });
-        let suggest_worker = store_path.clone().map(|path| {
-            crate::suggest_worker::SuggestWorker::spawn(
-                path,
-                Duration::from_millis(u64::from(config.data.db_busy_timeout_ms)),
-                options.waker.clone(),
-            )
-        });
-        crate::nwtrace::mark("new.workers");
-        PrivateLock::drop_old_password(store.as_ref());
-        let muted_sites = tabgroups::load_muted_sites(store.as_ref());
-        crate::nwtrace::mark("new.muted_sites");
-        let shields = ShieldsState::new(&profile, &config, store.as_ref());
-        crate::nwtrace::mark("new.shields");
-        let safe = axion_safebrowsing::SafeBrowsing::new(
-            profile.join("safe-browsing"),
-            crate::safe_browsing::settings(&config),
-        );
-        let downloads = Downloads::new(profile.clone());
-        let extensions = Extensions::new(&profile, store.as_ref(), &config.extensions);
-        crate::nwtrace::mark("new.extensions");
-        let vault_path = profile.join("vault.sqlite");
-        // Chromium reads its custom dictionary when it starts: from Axion's own list.
-        crate::spellcheck::write_custom_dictionary(
-            window_profile.as_ref().unwrap_or(&profile),
-            &config.preferences.languages.custom_words,
-        );
-        let mut engine = CefEngine::new(
-            device.clone(),
-            queue.clone(),
-            CefOptions {
-                profile_dir: window_profile.clone().unwrap_or_else(|| profile.clone()),
-                accelerated,
-                render_node: if std::env::var_os("AXION_NO_RENDER_NODE").is_some()
-                    || !crate::hardware::pin_render_node(&config.hardware)
-                {
-                    None
-                } else {
-                    axion_engine::cef::render_node_for(info.vendor, info.device)
+    /// Builds the window on a started process (see `browser/process.rs`: what is process
+    /// state and what is window state). Today it takes the whole `Process` and the first
+    /// window's native window and surface made by the process start.
+    fn open(process: process::Process, options: Options) -> Result<Self> {
+        let process::Process {
+            accounts_file,
+            config_file,
+            accounts,
+            account_id,
+            paths,
+            mut config,
+            single,
+            keymap,
+            watcher,
+            first_window:
+                process::FirstWindow {
+                    window,
+                    surface,
+                    surface_config,
+                    format,
+                    surface_alpha,
+                    present_mode,
+                    perf_log,
+                    saved_window,
+                    restore,
                 },
-                no_sandbox: std::env::var_os("AXION_NO_SANDBOX").is_some(),
-                max_frame_rate: page_frame_rate(&config, &window),
-                frame_settle: Duration::from_secs_f32(
-                    std::env::var("AXION_FRAME_SETTLE_MS")
-                        .ok()
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(config.tabs.gpu_frame_settle_ms)
-                        .max(0.0)
-                        / 1000.0,
-                ),
-                partial_uploads: config.hardware.partial_page_uploads,
-                hardware_video_decoding: crate::hardware::video_decoding(&config),
-                drm: axion_engine::drm::DrmOptions {
-                    auto_register: config.media.widevine_auto_register,
-                    path: Some(config.media.widevine_path.trim())
-                        .filter(|p| !p.is_empty())
-                        .map(std::path::PathBuf::from),
-                },
-                extra_switches: {
-                    let mut switches = crate::hardware::chromium_switches(&config.hardware);
-                    switches.extend(crate::network::startup_switches(&config.network));
-                    switches.extend(crate::settings::startup_switches(&config.preferences));
-                    switches.extend(axion_config::flag_switches(&config.internal));
-                    switches
-                },
-                extensions_enabled: config.extensions.enabled,
-                load_extensions: extensions.load_dirs(),
-                block_web_store: !config.extensions.web_store,
-                waker: options.waker.clone(),
-                real_popups: config.tabs.popups_keep_opener,
-                page_copy: match config.clipboard.page_copy {
-                    axion_config::PageCopy::Auto => axion_engine::PageCopyMode::Auto,
-                    axion_config::PageCopy::Always => axion_engine::PageCopyMode::Always,
-                    axion_config::PageCopy::Never => axion_engine::PageCopyMode::Never,
-                },
-                max_page_copy_bytes: config.clipboard.max_page_copy_kb as usize * 1024,
-                page_read_wait_ms: config.clipboard.page_read_wait_ms,
-                page_read_ask_ms: config.clipboard.page_read_ask_ms,
-
-                on_relaunch: single.as_ref().map(|inbox| {
-                    let push = inbox.pusher(options.waker.clone());
-                    axion_engine::cef::RelaunchHandler::new(move |urls| {
-                        push(crate::instance::Request { urls, focus: true, new_window: false, token: None });
-                    })
-                }),
-            },
-        )?;
-        crate::nwtrace::mark("new.cef_init");
-        let https_state = crate::interstitial::HttpsState::new(
-            config.security.https_mode,
-            Duration::from_secs(u64::from(config.security.https_fallback_minutes) * 60),
-        );
-        engine.set_request_policy(Some(Arc::new(crate::safe_browsing::SafePolicy {
-            inner: Arc::new(crate::interstitial::UpgradePolicy {
-                inner: shields.policy(),
-                state: https_state.clone(),
-            }),
-            safe: Arc::clone(&safe),
-        })));
-        // The privacy network: every request waits for the route, never goes around it.
-        let mut net = crate::network::NetworkState::new(&config, &profile);
-        net.start_default_route(&config);
-        net.apply_to_engine(&mut engine, &config);
-        crate::nwtrace::mark("new.network");
-        engine.set_download_options(Downloads::options(&config));
-        Downloads::prune(store.as_ref(), &config, unix_now());
-        // What the last quit should have removed, in case it didn't get to (a crash).
-        Downloads::on_quit(store.as_ref(), &config, &mut engine);
-        engine.set_page_script(Some(page_script(&config, &extensions.ids())));
-
-        crate::nwtrace::mark("new.downloads_page_script");
+            instance,
+            adapter,
+            device,
+            queue,
+            hardware_status,
+            profile,
+            window_profile,
+            store,
+            list_worker,
+            suggest_worker,
+            muted_sites,
+            shields,
+            safe,
+            downloads,
+            extensions,
+            mut engine,
+            https_state,
+            net,
+            passwords,
+            media_service,
+            internal,
+            window_sync,
+            update_check_at,
+            updater,
+            mpris,
+            memory,
+            passkeys,
+            exchanger,
+            sync,
+            importer,
+            default_browser,
+        } = process;
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
@@ -1215,18 +917,6 @@ impl Browser {
         let lock_screen = LockScreen::default();
         let mut settings = SettingsPanel::new();
         settings.set_hardware(hardware_status.clone());
-        // The vault's second key factor: this device's key (TPM-sealed or a private file in
-        // the user's data directory, never in the profile).
-        let device_key: std::sync::Arc<dyn axion_vault::DeviceKey> =
-            match axion_vault::SystemDeviceKey::system() {
-                Ok(key) => std::sync::Arc::new(key),
-                Err(e) => {
-                    tracing::error!("no device key: {e}");
-                    std::sync::Arc::new(axion_vault::device::NoDeviceKey)
-                }
-            };
-        let passwords = Passwords::new(&vault_path, device_key, &account_name);
-        crate::nwtrace::mark("new.vault");
         let history_sheet = crate::list_sheet::ListSheet::new();
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
@@ -1238,21 +928,6 @@ impl Browser {
         // The single background image of older versions moves into the backgrounds directory.
         let migrated = home.migrate(&mut config);
         crate::nwtrace::mark("new.home");
-        let media_service = Arc::new(crate::media_view::MediaService::default());
-        media_service.set_bridge(axion_media::bridge_script(
-            &bridge_secret(),
-            &axion_media::BridgeOptions {
-                own_fullscreen: false,
-                trusted_sites: Vec::new(),
-                ignored_sites: config.media.ignored_media_sites.clone(),
-                keep_seconds: config.media.now_playing_keep_seconds,
-                detect_previews: config.media.detect_previews,
-                preview_max_width: config.media.preview_max_width,
-                page_pip: config.media.page_pip,
-                document_pip: config.media.document_pip,
-            },
-        ));
-        let internal = crate::internal::State::new(&config);
         engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
             internal.hub.clone(),
             home.service(),
@@ -1275,8 +950,6 @@ impl Browser {
         let update_alert = UpdateAlert::default();
         let print_dialog = PrintDialog::default();
         let shot = ShotTool::build(&mut ui);
-        let update_check_at = axion_update::auto_check_due(&config.updates, &axion_update::SystemClock)
-            .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
         // The dragged tab's lens above the chrome, and the lock screen's alert above all.
         let tab_drag = TabDrag::build(&mut ui);
         let context_menus = ContextMenus::default();
@@ -1294,12 +967,6 @@ impl Browser {
         let avatars = Avatars::new(device.clone(), queue.clone());
         let kit = Self::new_kit_host(&device, &queue, &config, dark);
         crate::nwtrace::mark("new.kit_host");
-        let window_sync = window_sync::WindowSync::new(
-            window_profile.is_some(),
-            options.private_window,
-            single.is_some(),
-            config.general.window_cookie_sync_ms,
-        );
         let mut browser = Self {
             window,
             surface,
@@ -1353,7 +1020,7 @@ impl Browser {
             select_list,
             web_select: None,
             autofill: crate::autofill::Autofill::new(),
-            updater: Updater::new(),
+            updater,
             update_alert,
             print_dialog,
             shot,
@@ -1416,12 +1083,10 @@ impl Browser {
             frame_stats: FrameStats::default(),
             now_playing: None,
             now_art: ArtStore::default(),
-            mpris: if config.media.desktop_integration { Mpris::start() } else { None },
+            mpris,
             download_notice: None,
             internal,
-            memory: MemoryMonitor::start(Duration::from_secs_f32(
-                config.tabs.check_interval_seconds.max(0.5),
-            )),
+            memory,
             lifecycle_checked: Instant::now(),
             saved_session: None,
             session_checked: Instant::now(),
@@ -1433,7 +1098,7 @@ impl Browser {
             session_dumped: None,
             settings,
             passwords,
-            passkeys: crate::passkeys::Passkeys::new(crate::passkeys::bridge_key().to_owned()),
+            passkeys,
             passwords_panel: PasswordsPanel::new(),
             history_sheet,
             list_worker,
@@ -1452,9 +1117,9 @@ impl Browser {
             store,
             favicons,
             downloads,
-            exchanger: crate::exchange::Exchanger::new(store_path.clone(), Some(profile.join("favicons"))),
-            sync: crate::sync::SyncRunner::new(&profile, store_path.clone()),
-            importer: Importer::new(store_path, Some(profile.join("favicons"))),
+            exchanger,
+            sync,
+            importer,
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
@@ -1519,7 +1184,7 @@ impl Browser {
             replays: std::collections::HashMap::new(),
             last_adopted: None,
             drag_waker: options.waker.clone(),
-            default_browser: default_browser::DefaultBrowser::new(),
+            default_browser,
             window_state: saved_window.clone(),
             window_state_dirty: None,
             shutdown_guard: None,
