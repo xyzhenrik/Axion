@@ -51,6 +51,9 @@ impl Browser {
 
     /// Progress and results of the export/import job. Call every frame.
     pub(super) fn exchange_pump(&mut self) {
+        if !self.polls_services() {
+            return;
+        }
         let Some(update) = self.exchanger.borrow_mut().poll() else { return };
         self.settings.set_exchange(update.busy, update.status);
         if update.data_changed {
@@ -104,6 +107,9 @@ impl Browser {
 
     /// Folder choice, finished rounds and the next round's start. Call every frame.
     pub(super) fn sync_pump(&mut self) {
+        if !self.polls_services() {
+            return;
+        }
         let folder = self.sync.borrow_mut().take_folder();
         if let Some(path) = folder {
             self.config.sync.folder = path.to_string_lossy().into_owned();

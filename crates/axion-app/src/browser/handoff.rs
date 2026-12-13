@@ -104,7 +104,7 @@ impl Browser {
 
     /// The place of a window opened beside this one (outer top-left, physical px): this
     /// window's, moved right and down by `tabs.new_window_offset`.
-    fn offset_place(&self) -> Option<(i32, i32)> {
+    pub(super) fn offset_place(&self) -> Option<(i32, i32)> {
         let origin = self.window.outer_position().ok()?;
         let d = (self.config.tabs.new_window_offset.max(0.0) * self.scale()).round() as i32;
         Some((origin.x + d, origin.y + d))
@@ -125,6 +125,13 @@ impl Browser {
             self.show_group(private);
         }
         let Some(tab) = find_tab(&self.tabs, &self.parked, view).cloned() else { return };
+        // `window.in_process`: the window opens in this process and the tab moves into it
+        // with its page (`windows.rs`).
+        if self.windows_in_process() {
+            tracing::info!(?view, "open tab in new window: moving it to a window of this process");
+            self.request_window(super::windows::WindowRequest::AdoptTab { view, private });
+            return;
+        }
         if self.handoff_out.is_some() {
             // One hand-off at a time: the earlier one keeps its tab.
             self.drop_handoff("another tab is opened in a new window");

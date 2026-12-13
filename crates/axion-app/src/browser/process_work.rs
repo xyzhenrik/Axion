@@ -15,7 +15,14 @@
 //!   windows' tabs in step 6);
 //! - the session: the late session read and the debounced save (`session_tick`,
 //!   `save_session_if_due`), MPRIS commands (`handle_mpris`) and the failed-downloads notice
-//!   (`handle_download_notice`) -> [`Browser::process_work`].
+//!   (`handle_download_notice`) -> [`Browser::process_work`];
+//! - the engine: the driver drains it for every window (`WindowEngine::pump`), and hands the
+//!   engine the preferences, the sites' choices and the remembered permissions; the network
+//!   route's events, the vault's clipboard timer and the cookie sync of window processes.
+//!
+//! The process's services whose answers belong to what the user does (Settings' import,
+//! export, sync, updates, downloads' and extensions' events, passkeys) are polled by one window
+//! too, the one the user used last ([`Browser::polls_services`]).
 //!
 //! Once per process at the start: the old background image's move into the backgrounds (it
 //! makes the settings dirty in the hub: `Process::start`), the session restore
@@ -48,6 +55,15 @@ impl Browser {
     /// Whether this window runs the process's work (see the module docs).
     pub(super) fn drives_process(&self) -> bool {
         self.process.views.driver() == Some(self.window_id())
+    }
+
+    /// Whether this window polls the process's services whose answers belong to what the user
+    /// does: downloads' and extensions' events, the importer, export, folder sync, the
+    /// updater, the default-browser check, passkeys. One window polls them in each loop
+    /// iteration (two would take each other's answers): the one the user used last, else the
+    /// driver. Changes of the settings it makes reach the other windows through the hub.
+    pub(super) fn polls_services(&self) -> bool {
+        self.process.views.services_window() == Some(self.window_id())
     }
 
     /// The settings' process work: the hub writes its own unsaved changes when due and reads

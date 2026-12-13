@@ -126,6 +126,7 @@ mod volume;
 mod web_select;
 mod window_engine;
 mod window_sync;
+mod windows;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
 /// `AXION_RESIZE_LOG`: a resize's timings are logged once no resize came for this long.
@@ -340,6 +341,12 @@ pub struct Options {
     pub waker: Option<axion_engine::cef::Waker>,
     /// Test aid (`--quit-after=SECS`): closes the window like the user would, after this long.
     pub quit_after: Option<Duration>,
+    /// A window opened in a running process (`window.in_process`, see `browser/windows.rs`):
+    /// it never restores the session or runs the process's start work.
+    pub in_process: bool,
+    /// With `in_process`: the window is made for a tab that moves into it, and opens no tab
+    /// of its own.
+    pub adopting: bool,
 }
 
 pub struct Browser {
@@ -567,10 +574,10 @@ pub struct Browser {
     /// History and Downloads as sheets (`general.list_sheets`).
     history_sheet: crate::list_sheet::ListSheet,
     /// Reads, searches and deletes History for its sheet off the UI thread (`list_worker`).
-    list_worker: Option<Handle<crate::list_worker::ListWorker>>,
+    list_worker: Option<crate::list_worker::ListPort>,
     /// Looks up the address bar's suggestions and inline completion off the UI thread
     /// (`suggest_worker`).
-    suggest_worker: Option<Handle<crate::suggest_worker::SuggestWorker>>,
+    suggest_worker: Option<crate::suggest_worker::SuggestPort>,
     /// The newest suggestion lookup asked for: older answers are dropped.
     suggest_generation: u64,
     /// The text typed at the end of the address field whose inline completion is on its way.
@@ -602,8 +609,8 @@ pub struct Browser {
     sync: Shared<crate::sync::SyncRunner>,
     /// History and bookmarks; `None` if the database couldn't be opened (browsing still works).
     store: StoreHandle,
-    /// Sites' remembered page zoom (see `zoom`).
-    site_zoom: SiteZoom,
+    /// Sites' remembered page zoom (see `zoom`): the process's.
+    site_zoom: Shared<SiteZoom>,
     last_frame: Instant,
     tabs: Tabs,
     /// The other tab group (normal tabs while in private mode, and vice versa).
@@ -812,6 +819,12 @@ pub struct Browser {
     /// `AXION_TRACE_NEWWINDOW`: the window made for a tab was just revealed; the next present
     /// is logged (see `nwtrace`).
     revealed_trace: bool,
+    /// Quit was asked for (the whole app, not only this window).
+    quit_app: bool,
+    /// Windows this window asked the loop to open in the process (`window.in_process`).
+    window_requests: Vec<windows::WindowRequest>,
+    /// A capture of a window opened in the process (test aid): saving it does not quit.
+    capture_keeps_running: bool,
     /// The process this window belongs to (its state is shared with the account's other
     /// windows through the handles above; see `browser/process.rs`).
     process: Rc<process::Process>,
@@ -873,6 +886,7 @@ impl Browser {
         let window_profile = process.window_profile.clone();
         let https_state = process.https_state.clone();
         let engine = process.window_engine();
+        let window_number = engine.window().0;
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
@@ -893,7 +907,7 @@ impl Browser {
         // above the kit's screens (Start page, sidebar, toolbar) and not hidden under them.
         let ext_popup_card = ExtensionPopupCard::build(&mut ui);
         crate::nwtrace::mark("new.reading");
-        let permissions = permissions::PermissionsUi::build(process.store.as_ref());
+        let permissions = permissions::PermissionsUi::build(process.site_permissions.clone());
         let find = FindBar::default();
         let palette = CommandPalette::default();
         let lock_screen = LockScreen::default();
@@ -1036,13 +1050,18 @@ impl Browser {
             playlist_ui,
             start_ui,
             capture_frame: 0,
-            probe: std::env::var("AXION_TYPE_PROBE")
+            probe: std::env::var(if options.in_process { "AXION_INPROC_TYPE_PROBE" } else { "AXION_TYPE_PROBE" })
                 .ok()
                 .and_then(|v| typing_probe::Spec::parse(&v))
                 .map(ProbeRun::new),
             click_probe: (
                 Instant::now(),
-                std::env::var("AXION_CLICK_PROBE").map(|v| click_probe::parse(&v)).unwrap_or_default().into(),
+                std::env::var("AXION_CLICK_PROBE")
+                    .ok()
+                    .filter(|_| !options.in_process)
+                    .map(|v| click_probe::parse(&v))
+                    .unwrap_or_default()
+                    .into(),
             ),
             captured_frames: Vec::new(),
             pip: None,
@@ -1074,8 +1093,8 @@ impl Browser {
             passkeys: process.passkeys.clone(),
             passwords_panel: PasswordsPanel::new(),
             history_sheet,
-            list_worker: process.list_worker.clone(),
-            suggest_worker: process.suggest_worker.clone(),
+            list_worker: process.list_worker.as_ref().map(|p| p.for_window(window_number)),
+            suggest_worker: process.suggest_worker.as_ref().map(|p| p.for_window(window_number)),
             suggest_generation: 0,
             completion_wanted: None,
             list_generation: 0,
@@ -1086,7 +1105,7 @@ impl Browser {
             config_seen,
             panel_urls: Vec::new(),
             panel: None,
-            site_zoom: SiteZoom::load(process.store.as_ref()),
+            site_zoom: process.site_zoom.clone(),
             store: process.store.clone(),
             favicons,
             downloads: process.downloads.clone(),
@@ -1208,6 +1227,9 @@ impl Browser {
             perf_log,
             present_mode,
             revealed_trace: false,
+            quit_app: false,
+            window_requests: Vec::new(),
+            capture_keeps_running: options.in_process,
             process: Rc::clone(process),
             engine_icons: None,
             password_icons: None,
@@ -1236,13 +1258,17 @@ impl Browser {
         // The first window runs the process's work (see `process_work.rs`).
         process.claim_driver(browser.window_id());
         browser.show_account();
-        browser.start_permissions();
+        if browser.drives_process() {
+            browser.start_permissions();
+        }
         browser.start_site_prefs();
         browser.sync_frame_rate();
         browser.update_layout();
         crate::nwtrace::mark("new.first_layout");
         browser.start_onboarding(&options, accounts_file, config_file);
-        browser.start_default_browser_check();
+        if browser.drives_process() {
+            browser.start_default_browser_check();
+        }
         browser.playlist_start();
         browser.engine.set_color_scheme(browser.dark);
         browser.sync_force_dark();
@@ -1251,6 +1277,10 @@ impl Browser {
             browser.set_presentation(true);
         }
         crate::nwtrace::mark("new.post_init");
+        // A window made in the process for a tab: the tab comes right after (`windows.rs`).
+        if options.adopting {
+            return Ok(browser);
+        }
         // A window made for a tab starts with that tab alone (no start page to flash and go):
         // it takes the tab here, before the first frame, and shows when the tab has its page.
         if let Some(path) = browser.adopt_pending.take() {
@@ -1630,7 +1660,7 @@ impl Browser {
         if axion_shields::site::host(&tab.url).is_none() {
             return;
         }
-        let want = self.site_zoom.level(&self.config, &tab.url);
+        let want = self.site_zoom.borrow().level(&self.config, &tab.url);
         if (want - tab.zoom).abs() > 1e-6 {
             self.set_tab_zoom(view, want);
         }
@@ -1785,7 +1815,7 @@ impl Browser {
                         _ => SiteZoom::default_level(&self.config),
                     };
                     let (view, url, persist) = (tab.view, tab.url.clone(), !tab.private);
-                    self.site_zoom.set(self.store.as_ref(), &self.config, &url, level, persist);
+                    self.site_zoom.borrow_mut().set(self.store.as_ref(), &self.config, &url, level, persist);
                     self.set_tab_zoom(view, level);
                 }
             }
@@ -1864,7 +1894,10 @@ impl Browser {
                     self.clipboard_reader.read(view, action == Action::PastePlainText, max);
                 }
             }
-            Action::Quit => self.quit_at = Some(Instant::now()),
+            Action::Quit => {
+                self.quit_app = true;
+                self.quit_at = Some(Instant::now());
+            }
             Action::CloseWindow | Action::MinimizeWindow | Action::ToggleMaximize => {
                 self.window_action(action)
             }
@@ -2182,6 +2215,13 @@ impl Browser {
 
     /// [`Self::open_new_window`] with `extra` switches for the new process.
     fn open_window_with(&mut self, urls: &[String], token: Option<&str>, extra: &[&str]) -> Option<u32> {
+        // `window.in_process`: a window of this process (no process id to hand back).
+        if self.windows_in_process() {
+            let private = extra.contains(&"--private-window");
+            tracing::info!(urls = urls.len(), private, "opening a window in this process");
+            self.request_window(windows::WindowRequest::Open { urls: urls.to_vec(), private });
+            return None;
+        }
         let size = self.new_window_size();
         let mut args = crate::instance::new_window_args(&self.account_id, size, urls);
         args.splice(1..1, extra.iter().map(|s| (*s).to_owned()));
@@ -2592,7 +2632,7 @@ impl Browser {
         self.settings.set_accounts(accounts);
         self.sync_about();
         self.settings.set_memory_used(self.memory.used());
-        self.settings.set_site_permissions(self.permissions.model.remembered());
+        self.settings.set_site_permissions(self.permissions.model.borrow_mut().remembered());
         let view = self.default_browser_view();
         self.settings.set_default_browser(view);
         self.start_default_browser_check();
@@ -3600,8 +3640,9 @@ impl Browser {
     /// What is written is compared with what is open instead of trusting change flags, so no
     /// edit of tabs or groups can be missed.
     fn save_session_if_due(&mut self, force: bool) {
-        // An extra window's tabs are not the account's session.
-        if self.window_profile.is_some() {
+        // An extra window's tabs are not the account's session (nor those of a second
+        // window of the process, until the session holds a window list: step 6).
+        if self.window_profile.is_some() || !self.drives_process() {
             return;
         }
         if !force && self.session_checked.elapsed() < SESSION_SAVE_DELAY {
@@ -5301,8 +5342,12 @@ impl Browser {
             stats.events_total += took;
             stats.events_worst = stats.events_worst.max(took);
         }
-        self.passwords.borrow_mut().tick(&mut self.clipboard);
-        self.passkeys_tick();
+        if self.drives_process() {
+            self.passwords.borrow_mut().tick(&mut self.clipboard);
+        }
+        if self.polls_services() {
+            self.passkeys_tick();
+        }
         self.reload_config_if_changed();
         self.track_window_state(false);
         if self.drives_process() {
@@ -5582,7 +5627,7 @@ impl Browser {
     fn downloads_pump(&mut self, _changed: bool) {
         let (shown, progress) = self.downloads.borrow().indicator();
         self.toolbar_ui.downloads = shown.then_some(progress);
-        let events = self.downloads.borrow_mut().poll();
+        let events = if self.polls_services() { self.downloads.borrow_mut().poll() } else { Vec::new() };
         for event in events {
             match event {
                 downloads::Event::CacheSize(size) => self.settings.set_cache_size(Some(size)),
@@ -5746,6 +5791,9 @@ impl Browser {
 
     /// Results of extension installs and updates; keeps an open popover current.
     fn extensions_pump(&mut self) {
+        if !self.polls_services() {
+            return;
+        }
         self.extensions.borrow_mut().tick_updates(
             self.store.as_ref(),
             &self.config.extensions,
@@ -5899,6 +5947,9 @@ impl Browser {
 
     /// Runs the startup check when it is due, and takes what the update threads reported.
     fn poll_updates(&mut self) {
+        if !self.polls_services() {
+            return;
+        }
         if self.process.update_check_at.get().is_some_and(|at| Instant::now() >= at) {
             self.process.update_check_at.set(None);
             self.updater.borrow_mut().check(&self.config, false);
@@ -6144,8 +6195,8 @@ impl Browser {
     /// Notices changes of the window (place, size, maximized, F11) and the sidebar panels and
     /// writes `window.toml` a moment after the last one (`force`: now, when quitting).
     fn track_window_state(&mut self, force: bool) {
-        // An extra window is nobody's saved window.
-        if self.window_profile.is_some() {
+        // An extra window is nobody's saved window (nor a second window of the process).
+        if self.window_profile.is_some() || !self.drives_process() {
             return;
         }
         let behavior = &self.config.window;
@@ -6228,6 +6279,9 @@ impl Browser {
             return;
         };
         self.config_seen = generation;
+        if change == config_hub::Change::Edited {
+            tracing::info!(window = self.window_id().0, generation, "applying settings changed in another window");
+        }
         match change {
             config_hub::Change::Edited | config_hub::Change::Reloaded => {
                 self.config = config;
@@ -6907,6 +6961,9 @@ impl Browser {
                 }
             }
             WindowEvent::Focused(focused) => {
+                if focused {
+                    self.process.views.set_front(self.window_id());
+                }
                 self.frame_focus(focused);
                 if !focused {
                     self.page_ime_cancel();
@@ -7422,6 +7479,7 @@ impl Browser {
                 || self.ui.focused().is_none() && !self.engine.has_system_clipboard())
         {
             if action == Action::Quit {
+                self.quit_app = true;
                 return true;
             }
             self.run(action);
@@ -7932,6 +7990,17 @@ impl Browser {
                 // Capture aid: "go:TEXT" commits TEXT as if typed into the address field + Enter.
                 go if go.starts_with("go:") => self.navigate_from_address(&go["go:".len()..]),
                 "settings" => self.run(Action::OpenSettings),
+                // Test aid: flips Settings › Tabs › "Open links in the background" as its switch
+                // does (multi-window checks: the other windows must follow).
+                "toggle-background-links" => {
+                    self.config.tabs.open_links_in_background = !self.config.tabs.open_links_in_background;
+                    tracing::info!(
+                        window = self.window_id().0,
+                        value = self.config.tabs.open_links_in_background,
+                        "test aid: changed a setting"
+                    );
+                    self.settings_outcome(Outcome::Changed);
+                }
                 // Capture aid: the toolbar's edit mode (Customize Toolbar).
                 "toolbar-edit" => self.enter_toolbar_edit(),
                 // Capture aids for the updater: Settings › About (and checking), the install
@@ -9212,6 +9281,10 @@ impl Browser {
                 if let Some(img) = image::RgbaImage::from_raw(w, h, pixels) {
                     let _ = img.save(&pip_path);
                 }
+            }
+            if self.capture_keeps_running {
+                self.capture = None;
+                return Ok(());
             }
             bail!(CaptureDone);
         }

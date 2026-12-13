@@ -228,6 +228,14 @@ impl Default for Autofill {
 }
 
 impl Autofill {
+    /// `view` moves to another window (`to`): its forms go with it (an open fill popup or
+    /// prompt stays with the window that showed it and closes there).
+    pub fn move_view(&mut self, view: ViewId, to: &mut Self) {
+        if let Some(forms) = self.views.remove(&view) {
+            to.views.insert(view, forms);
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             views: HashMap::new(),

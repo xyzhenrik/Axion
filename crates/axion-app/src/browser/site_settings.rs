@@ -65,8 +65,10 @@ pub(crate) fn chromium_prefs(
 /// A field of [`Browser`]: what was handed to the engine, and the Energy Saver state.
 #[derive(Default)]
 pub(super) struct SitePrefs {
-    /// The sites with settings of their own (what the popup rule and the pages use).
+    /// The sites with settings of their own (what the popup rule and the pages use), and the
+    /// process's generation of them they were read at (`Process::site_rows`).
     rows: Vec<SiteRow>,
+    rows_seen: u64,
     /// The preferences and routing last handed to the engine.
     applied: Option<(Preferences, bool, axion_config::PdfViewer)>,
     /// Preferences Chromium did not accept yet, and when to try again.
@@ -96,11 +98,16 @@ impl Browser {
     pub(super) fn start_site_prefs(&mut self) {
         self.site_prefs.started_switches = crate::settings::startup_switches(&self.config.preferences);
         self.site_prefs.rows = self.read_site_rows();
+        self.site_prefs.rows_seen = self.process.site_rows.get();
         let rows = self.site_prefs.rows.clone();
         self.settings.set_site_rows(rows.clone());
-        for row in &rows {
-            for (kind, choice) in &row.choices {
-                self.engine_site_choice(&row.host, *kind, Some(*choice));
+        // (A second window of the process: the engine has the sites' choices and the
+        // preferences from the first.)
+        if self.drives_process() {
+            for row in &rows {
+                for (kind, choice) in &row.choices {
+                    self.engine_site_choice(&row.host, *kind, Some(*choice));
+                }
             }
         }
         self.publish_dictionary_rows();
@@ -131,6 +138,9 @@ impl Browser {
     /// Re-reads the sites' settings and shows them in Settings.
     fn refresh_site_rows(&mut self) {
         self.site_prefs.rows = self.read_site_rows();
+        let generation = self.process.site_rows.get() + 1;
+        self.process.site_rows.set(generation);
+        self.site_prefs.rows_seen = generation;
         self.settings.set_site_rows(self.site_prefs.rows.clone());
         self.refresh_settings();
     }
@@ -152,6 +162,18 @@ impl Browser {
     /// Every tick: changed preferences go to the engine, Energy Saver follows the battery.
     pub(super) fn apply_preferences(&mut self) {
         self.spell_pump();
+        // Another window of the process changed the sites' own settings: read them again.
+        if self.site_prefs.rows_seen != self.process.site_rows.get() {
+            self.site_prefs.rows = self.read_site_rows();
+            self.site_prefs.rows_seen = self.process.site_rows.get();
+            self.settings.set_site_rows(self.site_prefs.rows.clone());
+        }
+        // The engine's preferences are the process's: its driver window hands them over (a
+        // change made in another window reaches it through the settings hub).
+        if !self.drives_process() {
+            self.energy_saver_tick();
+            return;
+        }
         let routed = self.config.network.default_connection != axion_net::Target::Direct;
         let current = (self.config.preferences.clone(), routed, self.config.pdf.viewer);
         if self.site_prefs.applied.as_ref() != Some(&current) {
@@ -299,7 +321,13 @@ impl Browser {
 
     fn forget_site_zoom(&mut self, host: &str) {
         let default = SiteZoom::default_level(&self.config);
-        self.site_zoom.set(self.store.as_ref(), &self.config, &Self::site_url(host), default, true);
+        self.site_zoom.borrow_mut().set(
+            self.store.as_ref(),
+            &self.config,
+            &Self::site_url(host),
+            default,
+            true,
+        );
         let views: Vec<ViewId> = self.tabs.all().iter().chain(self.parked.all()).map(|t| t.view).collect();
         for view in views {
             self.sync_tab_zoom(view);
@@ -326,6 +354,7 @@ impl Browser {
         let remembered: Vec<(String, PermissionKind)> = self
             .permissions
             .model
+            .borrow()
             .remembered()
             .into_iter()
             .filter(|(origin, _, _)| axion_store::site_host(origin).as_deref() == Some(host))

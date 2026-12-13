@@ -45,6 +45,18 @@ pub struct PageIme {
 }
 
 impl PageIme {
+    /// `view` moves to another window (`to`): its text field state goes with it (an
+    /// unfinished composition ends here).
+    pub fn move_view(&mut self, view: ViewId, to: &mut Self) {
+        if self.composing == Some(view) {
+            self.composing = None;
+            self.clear_pending = false;
+        }
+        if let Some(state) = self.views.remove(&view) {
+            to.views.insert(view, state);
+        }
+    }
+
     pub fn editable(&self, view: ViewId) -> bool {
         self.views.get(&view).is_some_and(|v| v.editable)
     }

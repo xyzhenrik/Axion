@@ -152,6 +152,13 @@ pub(super) struct ReadingUi {
 }
 
 impl ReadingUi {
+    /// `view` moves to another window (`to`): its reader and translation tools go with it.
+    pub(super) fn move_view(&mut self, view: ViewId, to: &mut Self) {
+        if let Some(tools) = self.pages.remove(&view) {
+            to.pages.insert(view, tools);
+        }
+    }
+
     /// A window's reader and translation state over the process's model store (see
     /// `Process::translation_models`; its engine page is served by the process).
     pub fn build(store: ModelStore, config: &Config) -> Self {

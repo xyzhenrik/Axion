@@ -44,7 +44,7 @@ impl Browser {
     /// Called every pump.
     pub(super) fn pump_window_sync(&mut self) {
         self.release_load_hold();
-        if !self.config.general.window_cookie_sync {
+        if !self.config.general.window_cookie_sync || !self.drives_process() {
             return;
         }
         let Some(ws) = self.window_sync.clone() else { return };

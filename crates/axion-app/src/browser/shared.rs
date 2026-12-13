@@ -181,6 +181,10 @@ pub(crate) struct ViewOwners {
     next_window: Cell<u32>,
     /// The window that runs the process's work and drains the engine.
     driver: Cell<Option<WindowId>>,
+    /// The window the user used last (focused): it polls the process's services whose answers
+    /// belong to what the user does (Settings' import, sync, updates ...), see
+    /// `Browser::polls_services`.
+    front: Cell<Option<WindowId>>,
     /// Events routed to a window and not taken yet.
     queues: RefCell<HashMap<WindowId, Vec<EngineEvent>>>,
 }
@@ -228,6 +232,15 @@ impl ViewOwners {
         self.driver.set(window);
     }
 
+    pub(crate) fn set_front(&self, window: WindowId) {
+        self.front.set(Some(window));
+    }
+
+    /// The window that polls the process's services: the front one, else the driver.
+    pub(crate) fn services_window(&self) -> Option<WindowId> {
+        self.front.get().or(self.driver.get())
+    }
+
     /// Sorts the engine's events into the windows' queues (see the type's docs). A page's
     /// popup is registered for its opener's window first; a closed view leaves the table with
     /// its `Closed` event (which still goes to the window that had it).
@@ -262,6 +275,9 @@ impl ViewOwners {
     pub(crate) fn forget_window(&self, window: WindowId) {
         self.owners.borrow_mut().retain(|_, w| *w != window);
         self.queues.borrow_mut().remove(&window);
+        if self.front.get() == Some(window) {
+            self.front.set(None);
+        }
     }
 }
 

@@ -93,16 +93,18 @@ pub fn run_query(index: &SearchIndex, request: &Request) -> Vec<Suggestion> {
     assemble(own, &hits, &request.layout)
 }
 
-/// Applies the updates in order and returns the newest query of each channel.
-fn coalesce(messages: impl Iterator<Item = Message>, index: &mut SearchIndex) -> [Option<Request>; 2] {
-    let mut newest: [Option<Request>; 2] = [None, None];
+/// Applies the updates in order and returns the newest query of each channel (of each window,
+/// see `crate::worker_port`).
+fn coalesce(messages: impl Iterator<Item = Message>, index: &mut SearchIndex) -> Vec<Option<Request>> {
+    let mut newest: Vec<Option<Request>> = Vec::new();
+    let key = |r: &Request| (r.channel, crate::worker_port::window_of(r.generation));
     for message in messages {
         match message {
             Message::Update(update) => apply(index, update),
-            Message::Query(request) => {
-                let slot = usize::from(request.channel == Channel::Panel);
-                newest[slot] = Some(request);
-            }
+            Message::Query(request) => match newest.iter_mut().flatten().find(|r| key(r) == key(&request)) {
+                Some(slot) => *slot = request,
+                None => newest.push(Some(request)),
+            },
         }
     }
     newest
@@ -205,6 +207,51 @@ impl SuggestWorker {
     /// The answers that arrived since the last call.
     pub fn poll(&self) -> Vec<Answer> {
         self.answers.try_iter().collect()
+    }
+}
+
+/// A window's way to the process's suggestion worker (`Browser::suggest_worker`): its queries
+/// carry the window in their generation and the answers come back to it alone (see
+/// `crate::worker_port`). With one window (window 0) the generations are the window's own.
+#[derive(Clone)]
+pub struct SuggestPort {
+    worker: std::rc::Rc<SuggestWorker>,
+    window: u32,
+    waiting: crate::worker_port::Waiting<Answer>,
+}
+
+impl SuggestPort {
+    pub fn new(worker: SuggestWorker) -> Self {
+        Self { worker: std::rc::Rc::new(worker), window: 0, waiting: Default::default() }
+    }
+
+    /// The port of window `window` (a number of `ViewOwners::new_window`).
+    pub fn for_window(&self, window: u32) -> Self {
+        Self { window, ..self.clone() }
+    }
+
+    /// The window closed: what came for it goes.
+    pub fn close(&self) {
+        self.waiting.forget(self.window);
+    }
+
+    pub fn send(&self, mut request: Request) -> bool {
+        request.generation = crate::worker_port::tag(self.window, request.generation);
+        self.worker.send(request)
+    }
+
+    pub fn update(&self, update: Update) -> bool {
+        self.worker.update(update)
+    }
+
+    /// This window's answers that arrived since the last call (others' wait for them).
+    pub fn poll(&self) -> Vec<Answer> {
+        let window_of = |a: &Answer| crate::worker_port::window_of(a.generation);
+        let mut mine = self.waiting.sort(self.window, self.worker.poll(), window_of);
+        for answer in &mut mine {
+            answer.generation = crate::worker_port::untag(answer.generation);
+        }
+        mine
     }
 }
 

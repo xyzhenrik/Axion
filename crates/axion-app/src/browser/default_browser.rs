@@ -49,6 +49,9 @@ impl Browser {
 
     /// Takes the answers of finished jobs.
     pub(super) fn poll_default_browser(&mut self) {
+        if !self.polls_services() {
+            return;
+        }
         loop {
             let Some(done) = self.default_browser.borrow_mut().service.poll() else { break };
             let mut default_browser = self.default_browser.borrow_mut();

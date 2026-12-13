@@ -267,6 +267,7 @@ fn info_of(b: &Browser) -> Option<PageInfo> {
     let permissions = b
         .permissions
         .model
+        .borrow()
         .remembered()
         .into_iter()
         .filter(|(o, ..)| *o == origin)
@@ -335,8 +336,14 @@ impl Browser {
             Action::ResetPermissions => {
                 let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
                 let origin = crate::permissions::origin_of(&url);
-                let mine: Vec<_> =
-                    self.permissions.model.remembered().into_iter().filter(|(o, ..)| *o == origin).collect();
+                let mine: Vec<_> = self
+                    .permissions
+                    .model
+                    .borrow_mut()
+                    .remembered()
+                    .into_iter()
+                    .filter(|(o, ..)| *o == origin)
+                    .collect();
                 for (origin, kind, _) in mine {
                     self.forget_site_permissions(Some((origin, kind)));
                 }

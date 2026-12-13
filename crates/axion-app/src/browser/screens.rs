@@ -605,6 +605,7 @@ impl Browser {
             }
             if let Some(action) = self.keymap.action_for(&chord) {
                 if action == Action::Quit {
+                    self.quit_app = true;
                     self.quit_at = Some(Instant::now());
                 } else {
                     self.run(action);

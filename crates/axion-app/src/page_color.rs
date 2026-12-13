@@ -137,6 +137,16 @@ impl PageTint {
         self.pages.remove(&view);
     }
 
+    /// `view` moves to another window (`to`): its colours go with it.
+    pub fn move_view(&mut self, view: ViewId, to: &mut Self) {
+        if self.measuring == Some(view) {
+            self.measuring = None;
+        }
+        if let Some(page) = self.pages.remove(&view) {
+            to.pages.insert(view, page);
+        }
+    }
+
     /// Whether `view`'s frame should be measured now (then call [`PageTint::measuring`]).
     pub fn wants_measure(&self, view: ViewId) -> bool {
         self.measuring.is_none()

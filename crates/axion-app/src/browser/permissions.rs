@@ -11,7 +11,8 @@ use crate::permissions::{Choice, Decision, Group, Request, SitePermissions};
 
 /// The browser's permission state (a field of [`Browser`]).
 pub(super) struct PermissionsUi {
-    pub model: SitePermissions,
+    /// The decisions and the tabs' permission state: the process's (every window asks it).
+    pub model: Shared<SitePermissions>,
     pub prompt: crate::permission_prompt::PermissionPrompt,
     pub capture: crate::permission_prompt::CapturePopover,
     /// Stops asked for: if the tab still records these kinds by then, it is reloaded.
@@ -44,18 +45,21 @@ const PICK_ID_BASE: u64 = 1 << 62;
 /// Clipboard reads asked by the browser itself too.
 const READ_ID_BASE: u64 = 1 << 61;
 
+/// The account's site permissions as the process holds them (`Process::site_permissions`).
+pub(super) fn load_site_permissions(store: Option<&axion_store::Store>) -> SitePermissions {
+    let remembered = store
+        .map(|s| s.site_permissions().inspect_err(|e| tracing::warn!("reading site permissions failed: {e}")))
+        .and_then(Result::ok)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.origin, p.kind, p.allowed));
+    SitePermissions::new(remembered)
+}
+
 impl PermissionsUi {
-    pub fn build(store: Option<&axion_store::Store>) -> Self {
-        let remembered = store
-            .map(|s| {
-                s.site_permissions().inspect_err(|e| tracing::warn!("reading site permissions failed: {e}"))
-            })
-            .and_then(Result::ok)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| (p.origin, p.kind, p.allowed));
+    pub fn build(model: Shared<SitePermissions>) -> Self {
         Self {
-            model: SitePermissions::new(remembered),
+            model,
             prompt: crate::permission_prompt::PermissionPrompt::default(),
             capture: crate::permission_prompt::CapturePopover::default(),
             stops: Vec::new(),
@@ -73,7 +77,8 @@ impl Browser {
     /// At start: the engine's own permission store gets the remembered decisions and defaults
     /// (it answers prompts it knows the answer to without asking).
     pub(super) fn start_permissions(&mut self) {
-        for (origin, kind, allow) in self.permissions.model.remembered() {
+        let remembered = self.permissions.model.borrow_mut().remembered();
+        for (origin, kind, allow) in remembered {
             self.engine.set_site_permission(&origin, kind, Some(allow), false);
         }
         self.apply_permission_defaults();
@@ -112,17 +117,19 @@ impl Browser {
             self.engine.answer_permission(view, id, PermissionAnswer::Deny);
             return;
         };
-        let decision = self.permissions.model.decide(&self.config, view, &origin, &kinds, private);
+        let decision =
+            self.permissions.model.borrow_mut().decide(&self.config, view, &origin, &kinds, private);
         tracing::info!(?view, %origin, ?kinds, ?decision, "permission request");
         match decision {
             Decision::Allow => {
-                self.permissions.model.grant(view, &kinds);
+                self.permissions.model.borrow_mut().grant(view, &kinds);
                 self.engine.answer_permission(view, id, PermissionAnswer::Allow);
             }
             Decision::Block => self.engine.answer_permission(view, id, PermissionAnswer::Deny),
             Decision::Ask => {
                 let request = Request { view, id, origin, kinds, private };
-                if let Some(old) = self.permissions.model.enqueue(request) {
+                let replaced = self.permissions.model.borrow_mut().enqueue(request);
+                if let Some(old) = replaced {
                     self.engine.answer_permission(old.view, old.id, PermissionAnswer::Dismiss);
                 }
                 self.sync_permission_prompt();
@@ -152,11 +159,12 @@ impl Browser {
         };
         let origin = crate::permissions::origin_of(&url);
         let kinds = vec![PermissionKind::Clipboard];
-        let decision = self.permissions.model.decide(&self.config, view, &origin, &kinds, private);
+        let decision =
+            self.permissions.model.borrow_mut().decide(&self.config, view, &origin, &kinds, private);
         tracing::info!(?view, %origin, ?decision, "clipboard read permission");
         match decision {
             Decision::Allow => {
-                self.permissions.model.grant(view, &kinds);
+                self.permissions.model.borrow_mut().grant(view, &kinds);
                 self.page_reads.read((view, read), false, max);
             }
             Decision::Block => self.engine.clipboard_reply(view, &read, None),
@@ -165,7 +173,8 @@ impl Browser {
                 self.permissions.next_read += 1;
                 self.permissions.clipboard_reads.insert(id, (view, read));
                 let request = Request { view, id, origin, kinds, private };
-                if let Some(old) = self.permissions.model.enqueue(request) {
+                let replaced = self.permissions.model.borrow_mut().enqueue(request);
+                if let Some(old) = replaced {
                     self.drop_request(&old);
                 }
                 self.sync_permission_prompt();
@@ -216,7 +225,8 @@ impl Browser {
         tracing::info!(?view, %origin, audio, count = data.sources.len(), "screen picker");
         self.permissions.picks.insert(id, PendingPick { token, ids, data });
         let request = Request { view, id, origin, kinds, private };
-        if let Some(old) = self.permissions.model.enqueue(request) {
+        let replaced = self.permissions.model.borrow_mut().enqueue(request);
+        if let Some(old) = replaced {
             self.drop_request(&old);
         }
         self.sync_permission_prompt();
@@ -237,7 +247,7 @@ impl Browser {
 
     /// Chromium withdrew a request (the page navigated or closed).
     pub(super) fn permission_cancelled(&mut self, view: ViewId, id: PermissionId) {
-        self.permissions.model.take(view, id);
+        self.permissions.model.borrow_mut().take(view, id);
         if let Some((view, read)) = self.permissions.clipboard_reads.remove(&id) {
             self.engine.clipboard_reply(view, &read, None);
         }
@@ -246,14 +256,16 @@ impl Browser {
 
     /// The tab is on a new address: leaving a site dismisses its waiting requests.
     pub(super) fn permissions_navigated(&mut self, view: ViewId, url: &str) {
-        for request in self.permissions.model.navigated(view, url) {
+        let ended = self.permissions.model.borrow_mut().navigated(view, url);
+        for request in ended {
             self.drop_request(&request);
         }
         self.sync_permission_prompt();
     }
 
     pub(super) fn permissions_closed(&mut self, view: ViewId) {
-        for request in self.permissions.model.closed(view) {
+        let ended = self.permissions.model.borrow_mut().closed(view);
+        for request in ended {
             self.permissions.picks.remove(&request.id);
             self.permissions.clipboard_reads.remove(&request.id);
         }
@@ -262,7 +274,7 @@ impl Browser {
     }
 
     pub(super) fn capture_changed(&mut self, view: ViewId, audio: bool, video: bool) {
-        let capture = self.permissions.model.capture_changed(view, audio, video);
+        let capture = self.permissions.model.borrow_mut().capture_changed(view, audio, video);
         tracing::info!(?view, ?capture, "capture changed");
         if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
             tab.capture = capture;
@@ -276,7 +288,7 @@ impl Browser {
     /// Shows the shown tab's oldest waiting request in the prompt, or closes it.
     pub(super) fn sync_permission_prompt(&mut self) {
         let view = self.active_view().filter(|_| !self.is_locked());
-        let request = self.permissions.model.next_for(view).cloned();
+        let request = self.permissions.model.borrow_mut().next_for(view).cloned();
         match request {
             Some(request) if self.permissions.prompt.shown() != Some((request.view, request.id)) => {
                 // One prompt under the address field at a time.
@@ -299,7 +311,7 @@ impl Browser {
     /// A click in the prompt.
     pub(super) fn answer_permission_prompt(&mut self, choice: Choice) {
         let Some((view, id)) = self.permissions.prompt.shown() else { return };
-        let Some(request) = self.permissions.model.take(view, id) else {
+        let Some(request) = self.permissions.model.borrow_mut().take(view, id) else {
             self.permissions.prompt.hide();
             return;
         };
@@ -319,7 +331,7 @@ impl Browser {
                 if shared.audio {
                     kinds.push(PermissionKind::ScreenAudio);
                 }
-                self.permissions.model.grant(view, &kinds);
+                self.permissions.model.borrow_mut().grant(view, &kinds);
             }
             self.engine.answer_screen_pick(view, pick.token, chosen);
             self.permissions.prompt.hide();
@@ -334,7 +346,8 @@ impl Browser {
         };
         tracing::info!(?view, origin = %request.origin, kinds = ?request.kinds, ?choice, "permission answered");
         let now = unix_now();
-        for remember in self.permissions.model.record(&request, choice) {
+        let remembered = self.permissions.model.borrow_mut().record(&request, choice);
+        for remember in remembered {
             if !remember.private
                 && let Some(store) = self.store.as_ref()
                 && let Err(e) = store.set_site_permission(
@@ -413,7 +426,7 @@ impl Browser {
         if kinds.contains(&PermissionKind::ScreenShare) {
             kinds.push(PermissionKind::ScreenAudio);
         }
-        self.permissions.model.stopped(view, &kinds);
+        self.permissions.model.borrow_mut().stopped(view, &kinds);
         self.engine.stop_capture(view, &kinds);
         let wait = Duration::from_millis(u64::from(self.config.permissions.stop_reload_after_ms));
         self.permissions.stops.push((view, kinds, Instant::now() + wait));
@@ -429,7 +442,7 @@ impl Browser {
             due.into_iter().map(|(v, k, _)| (v, k)).collect()
         };
         for (view, kinds) in due {
-            let capture = self.permissions.model.capture(view);
+            let capture = self.permissions.model.borrow_mut().capture(view);
             let still = kinds.iter().any(|k| match k {
                 PermissionKind::Microphone => capture.microphone,
                 PermissionKind::Camera => capture.camera,
@@ -450,7 +463,7 @@ impl Browser {
 
     /// Settings › Privacy lists the remembered decisions.
     pub(super) fn refresh_site_permissions(&mut self) {
-        self.settings.set_site_permissions(self.permissions.model.remembered());
+        self.settings.set_site_permissions(self.permissions.model.borrow_mut().remembered());
         self.refresh_settings();
     }
 
@@ -458,10 +471,12 @@ impl Browser {
     pub(super) fn forget_site_permissions(&mut self, which: Option<(String, PermissionKind)>) {
         let forgotten = match which {
             Some((origin, kind)) => {
-                self.permissions.model.forget(&origin, kind);
+                self.permissions.model.borrow_mut().forget(&origin, kind);
                 vec![(origin, kind)]
             }
-            None => self.permissions.model.forget_all().into_iter().map(|(o, k, _)| (o, k)).collect(),
+            None => {
+                self.permissions.model.borrow_mut().forget_all().into_iter().map(|(o, k, _)| (o, k)).collect()
+            }
         };
         for (origin, kind) in &forgotten {
             if let Some(store) = self.store.as_ref()
@@ -503,7 +518,8 @@ impl Browser {
                 vec![PermissionKind::Microphone, PermissionKind::Camera]
             };
             let request = Request { view, id, origin, kinds, private };
-            if let Some(old) = self.permissions.model.enqueue(request) {
+            let replaced = self.permissions.model.borrow_mut().enqueue(request);
+            if let Some(old) = replaced {
                 self.drop_request(&old);
             }
             self.sync_permission_prompt();
