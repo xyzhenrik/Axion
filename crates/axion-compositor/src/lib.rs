@@ -903,6 +903,37 @@ impl Compositor {
         self.palette.poll(&self.device)
     }
 
+    /// Copies `region` (physical px) of the last presented frame into a texture of its own (same
+    /// format): a still picture of what was on screen, e.g. the tab overview's card of a native
+    /// page. `None` before the first frame or for an empty region.
+    pub fn copy_region(&self, region: Rect) -> Option<(wgpu::Texture, (u32, u32))> {
+        let source = self.presented.as_ref().or(self.targets.as_ref().map(|t| &t.texture))?;
+        let (x, y, w, h) = clamp_region(region, (source.width(), source.height()))?;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("region copy"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: source.format(),
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: source,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            texture.as_image_copy(),
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([encoder.finish()]);
+        Some((texture, (w, h)))
+    }
+
     /// Reads back the last rendered frame as tightly packed RGBA8 (for screenshots and tests).
     pub fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
         let texture = self.presented.as_ref().or(self.targets.as_ref().map(|t| &t.texture))?;
@@ -938,6 +969,16 @@ impl Compositor {
         }
         Some((width, height, pixels))
     }
+}
+
+/// `region` (physical px) cut to a target of `size`: x, y, width, height; `None` when nothing is left.
+fn clamp_region(region: Rect, size: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let x0 = region.origin.x.round().clamp(0.0, size.0 as f32);
+    let y0 = region.origin.y.round().clamp(0.0, size.1 as f32);
+    let x1 = (region.origin.x + region.size.x).round().clamp(0.0, size.0 as f32);
+    let y1 = (region.origin.y + region.size.y).round().clamp(0.0, size.1 as f32);
+    let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    (w > 0 && h > 0).then_some((x0 as u32, y0 as u32, w, h))
 }
 
 fn to_glyphon(c: [f32; 4]) -> glyphon::Color {
@@ -1060,6 +1101,14 @@ mod tests {
     use wgpu::naga;
 
     use super::*;
+
+    #[test]
+    fn region_is_cut_to_the_target() {
+        let size = (100, 80);
+        assert_eq!(clamp_region(Rect::new(10.0, 20.0, 30.0, 40.0), size), Some((10, 20, 30, 40)));
+        assert_eq!(clamp_region(Rect::new(-5.0, 70.0, 20.0, 40.0), size), Some((0, 70, 15, 10)));
+        assert_eq!(clamp_region(Rect::new(200.0, 0.0, 10.0, 10.0), size), None);
+    }
 
     fn scene(quad_x: f32, second_x: f32) -> Scene<'static> {
         let content = Content {
