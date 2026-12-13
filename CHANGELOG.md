@@ -15,6 +15,12 @@
   live in Settings); `ui.onboarding_max_width`, `onboarding_max_height` and `onboarding_dim` are
   replaced by `[controls.onboarding]`.
 
+- The Now Playing card in the sidebar is for music only: audio elements, sound without a picture, media a
+  page describes with an album, and the sites in `media.music_sites` (YouTube Music, Spotify,
+  SoundCloud, Bandcamp, ...). Videos (YouTube, Twitch, clips) no longer get a card; their fullscreen,
+  Picture in Picture and desktop media keys are unchanged. Settings › Media › "Show videos in Now
+  Playing" (`media.now_playing_video`) brings the old behaviour back.
+
 ### Removed
 
 - The Liquid Glass settings page, the glass/flat choice, Reduce Motion / Reduce Transparency, the

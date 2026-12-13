@@ -2923,6 +2923,16 @@ pub struct Media {
     pub auto_pip_on_tab_switch: bool,
     /// The sidebar shows the Now Playing card while something plays.
     pub now_playing_card: bool,
+    /// The Now Playing card also shows for videos (a YouTube video, Twitch, a news clip). Off
+    /// (the default): it is for music only, meaning sound without a picture (`<audio>`, a
+    /// stream with no video frame, a hidden video element) and the sites in `music_sites`; the
+    /// desktop media keys and Axion's own fullscreen, Picture in Picture and mini player controls
+    /// for videos are not affected.
+    pub now_playing_video: bool,
+    /// Sites that play music: whatever they play counts as music for the Now Playing card even
+    /// when it sits in a `<video>` element with a picture (YouTube Music's song view). The site's
+    /// name, like "music.youtube.com"; subdomains count too.
+    pub music_sites: Vec<String>,
     /// The tallest picture (pixels of height) the Playlist downloads from a stream (HLS, DASH):
     /// the best quality that fits. 0: the best there is.
     pub download_max_height: u32,
@@ -3036,6 +3046,24 @@ impl Default for Media {
             caption_language: String::new(),
             auto_pip_on_tab_switch: false,
             now_playing_card: true,
+            now_playing_video: false,
+            music_sites: [
+                "music.youtube.com",
+                "open.spotify.com",
+                "soundcloud.com",
+                "bandcamp.com",
+                "deezer.com",
+                "music.apple.com",
+                "tidal.com",
+                "music.amazon.com",
+                "pandora.com",
+                "qobuz.com",
+                "last.fm",
+                "radio.net",
+                "tunein.com",
+            ]
+            .map(String::from)
+            .to_vec(),
             download_max_height: 0,
             download_parallel: 4,
             download_retries: 3,
