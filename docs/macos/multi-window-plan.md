@@ -239,6 +239,151 @@ after); no reformatting of untouched code.
 Rough size: steps 1-2 one focused session each (mechanical, conflict-heavy, needs a quiet slot in
 browser.rs), 3-4 one session each, 5 one session, 6 two sessions, 7 half a session.
 
+## Step 1 done: `Process::start` + `Browser::open` (2026-12-13)
+
+`Browser::new` is now `Process::start(event_loop, &mut options)` followed by
+`Browser::open(process, options)`. Code: `crates/axion-app/src/browser/process.rs` (the module docs
+hold the process/window contract for steps 2-4), `Browser::new`/`Browser::open` in `browser.rs`.
+`open` destructures the `Process` into locals with the old names, so the window part of the old
+`new` and every `self.xxx` stayed as they were; `Browser` has no new field.
+
+What moved (verbatim, `diff` checked):
+
+- Old `new` lines 831-1191 (accounts, config, single-instance claim, keymap and watcher, desktop
+  integration, the first window and its surface, GPU, perf log, hardware status, store and its
+  workers, muted sites, Shields, Safe Browsing, downloads, extensions, spellcheck dictionary, CEF,
+  request policy, network route, download options, page script) -> `Process::start`, unchanged order.
+- From between the window's UI pieces, appended to `Process::start` in their old relative order:
+  the vault (device key + `Passwords`, old 1218-1229), the media service and `internal::State`
+  (old 1241-1255), the first update check time (old 1278-1279), the cookie sync `WindowSync`
+  (old 1297-1302).
+- From the `Browser` literal: `Updater::new`, `Mpris::start`, `MemoryMonitor::start`,
+  `Passkeys::new`, `Exchanger::new`, `SyncRunner::new`, `Importer::new`,
+  `DefaultBrowser::new` (literal order kept); the literal now names the locals.
+
+Deviations from the step list above (all required by the code or by "no behaviour change"):
+
+1. **The first window's winit window and surface are made in `Process::start`** and handed to
+   `open` as `process::FirstWindow` (window, surface, surface config, format, surface alpha,
+   present mode, perf log, saved `window.toml`, restore flag). `gpu::init` picks the adapter for
+   that surface, the compositor uses the surface's format, and CEF's `max_frame_rate` is read from
+   the window's monitor. Step 4/5 windows make their own window + surface on the process device.
+2. **The internal-page chain** (`engine.set_internal_pages`) **stays in `open`**: it includes
+   `home.service()` and `reading.engine_pages()`, and `HomePage`/`ReadingUi` are still built with
+   the window (their start-page/translation services must be split out in step 2).
+3. **Startup order:** process blocks keep their order among themselves, window blocks too; only
+   the blocks moved out of the window part now run before `Ui::new` instead of between the UI
+   pieces. Window construction has no effect outside the window, so the externally visible
+   order (files, sockets, CEF, logs) is unchanged. The `AXION_TRACE_NEWWINDOW` marks are the same
+   set; `new.vault` now comes right after `new.downloads_page_script` (before `new.ui`).
+   `update_check_at` and the memory monitor's first tick are taken ~30 ms earlier.
+4. **Log target:** the lines logged from the moved code print the target
+   `axion::browser::process` instead of `axion::browser` (the target is the module path). Message,
+   level, fields and order are unchanged, and `RUST_LOG=axion::browser=…` still covers them.
+5. Session restore, onboarding, `adopt_at_startup`, the first tabs, `show_account` and the other
+   post-init calls stay in `open` (they are `Browser` methods); in step 6 session restore must
+   run only for the first window of the process.
+
+Verification: `cargo test -p axion-app -- --test-threads 1` 1003 tests (1000 passed, 3 ignored)
+before and after; clippy `-D warnings` and fmt clean. Captures on X11/NVIDIA with throwaway dirs
+(start page x5, local video page x3, `--open=settings` x3 per binary): the startup log sequence
+(INFO/WARN/ERROR until "first frame presented", timestamps/pids/ids stripped, target normalised,
+background-thread lines excluded: worker DB opens, list updates, TPM) is identical in all 11 run
+pairs; the video captures are pixel-identical. Main-to-first-frame median (ms), before / after:
+start page 537 / 531, video 535 / 514, Settings 530 / 526 (noise).
+
+### `Browser` fields by owner (work list for step 2)
+
+P = process state, built by `Process::start` today: step 2 turns it into a shared handle
+(`Rc`/`Rc<RefCell>`/`Arc`) under the same field name. S = shared later: built by `open` today, but
+holds account data every window must see the same way (needs a process part + a window part, or
+a handle). W = window state, stays per `Browser`. 262 fields.
+
+**P (48):** `device`, `queue`, `instance`, `adapter` (the process GPU); `engine` (becomes
+`WindowEngine`); `accounts`, `account_id`, `config` (each window a copy, process the writer),
+`keymap`, `paths`, `profile_dir`, `watcher`, `config_dirty_since`, `last_saved_config` (config
+saving: one writer); `launches` (instance inbox), `link_window`, `window_profile`, `window_sync`,
+`handoff_dir` (removed in step 7 with the process-per-window path); `store`, `list_worker`,
+`suggest_worker`, `shields`, `filter_status`, `safe`, `safe_status`, `net`, `downloads`,
+`extensions`, `passwords`, `passkeys`, `media_service`, `internal`, `updater`, `update_check_at`,
+`update_progress_at`, `update_progress_tick`, `update_phase`, `mpris`, `download_notice`, `memory`,
+`lifecycle_checked` (one planner over all windows), `hardware_status`, `importer`, `exchanger`,
+`sync`, `default_browser`, `muted_sites`.
+
+**P, bookkeeping that becomes process-wide in step 6 (session, quit, relaunch) (14):**
+`saved_session`, `session_checked`, `session_guard`, `session_fetch`, `session_retry_at`,
+`session_rounds`, `session_waker`, `session_dumped` (one session with a window list),
+`exit_flushed`, `shutdown_guard`, `quit_at`, `relaunch`, `renderer_reloads` (per view: follows the
+view, keep it with the engine), `now_playing` (MPRIS/Now Playing pick over all windows).
+
+**S (26):** `favicons` (cache + textures; `set_dark` per window), `home` (backgrounds library and
+the `axion://home` service), `home_thumbnails`, `backgrounds_listed`, `reading` (translation
+backends + models are process, popovers are window), `permissions` (decisions are process, prompt
+is window), `site_prefs`, `site_zoom`, `playlist` (data; `playlist_ui` is W), `avatars` (texture
+cache), `svg_icons`, `now_art` (artwork store), `lock` and `account_unlocked` (account unlock
+state: one per process, every window follows), `autofill` (per-view form state follows the view,
+popup/prompt are window), `page_colors` (per view colour), `replays` (per view), `page_ime` (per
+view field state), `dialogs` (page dialogs are per view and HTTPS state is process; the popovers
+are window), `desktop_theme`, `desktop_dark`, `clipboard`, `clipboard_reader`, `page_reads`
+(page clipboard reads are per view), `bookmarks_changed` (a change must reach every window),
+`engine_icons`.
+
+**W (174):** `window`, `surface`, `surface_config`, `compositor`, `kit`, `kit_view`,
+`kit_window_active`, `kit_ime_allowed`, `ime_area`, `toolbar_ui`, `address_typed`,
+`kit_address_seen_focus`, `bar_drag`, `sidebar_drag`, `bar_drag_out`, `bar_settling`,
+`toolbar_edit`, `tab_hold`, `kit_images`, `file_icons`, `sidebar_images`, `under`, `ui`, `chrome`,
+`overview`, `suggestions`, `next_blocked_download`, `popovers`, `circuit_open`,
+`circuit_refreshed`, `chip_shown`, `conf_chooser`, `downloads_ui`, `ext_popup`, `ext_popup_card`,
+`extensions_details`, `extensions_confirm_remove`, `dropdown`, `select_list`, `web_select`,
+`update_alert`, `print_dialog`, `shot`, `snap`, `gpu_confirm`, `sheet_delete_confirm`,
+`about_icon`, `app_icon`, `tooltip`, `link_preview`, `panel_query`, `find`, `palette`,
+`search_panel`, `panel_generation`, `search_sent`, `file_drop`, `drag_out`, `touch`,
+`drag_out_tries`, `drag_out_tried_at`, `pointer_probe`, `file_drag_at`, `field_paste`,
+`paste_and_go`, `player`, `player_cover_shown`, `page_fs`, `auto_pip_last`, `now_art_registered`,
+`playlist_ui`, `start_ui`, `capture_frame`, `probe`, `click_probe`, `captured_frames`, `pip`,
+`doc_pip`, `now_tick_at`, `now_pick_logged`, `site_click`, `pause_check`, `frame_stats`,
+`settings`, `passwords_panel`, `history_sheet`, `suggest_generation`, `completion_wanted`,
+`list_generation`, `list_keep_scroll`, `history_clear`, `menu_target`, `panel_urls`, `panel`,
+`last_frame`, `tabs`, `parked`, `private_mode`, `add_account`, `group_sheet`, `context_group`,
+`onboarding`, `photo_chooser`, `new_account_photo`, `lock_screen`, `lock_shown`, `pending_move`,
+`sidebar_before`, `tab_drag`, `close_burst`, `context_menus`, `context_tab`, `page_context`,
+`copy_image`, `load_hold`, `handoff_out`, `handoff_aid_at`, `adopt_pending`, `reveal_pending`,
+`capture_at_reveal`, `private_window`, `last_adopted`, `drag_waker`, `window_state`,
+`window_state_dirty`, `dark`, `modifiers`, `pointer`, `pointer_captured_by_ui`, `pointer_on_page`,
+`clicks`, `frame`, `page_cursor`, `tabs_changed`, `layout_size`, `capture`, `window_tint`,
+`bar_tint`, `overview_at`, `overview_flips`, `address_at`, `open_at`, `password_icons`, `sweep`,
+`wheel_frames`, `fullscreen_reveal_at`, `resize_bench`, `shown_fingerprint`, `shown_textures`,
+`page_view`, `overview_views`, `playlist_views`, `shown_layers`, `idle_redraw_at`,
+`kit_focus_after_build`, `idle_skips`, `player_pointer_hidden`, `frame_interval`, `refresh_watch`,
+`frames_skipped`, `frames_presented`, `pumped_page_frames`, `pending_window_size`, `page_pacer`,
+`shown_size`, `paced_view`, `background_resize`, `resize_log`, `resize_log_enabled`,
+`resize_counters`, `frame_times`, `perf_log`, `present_mode`, `revealed_trace`.
+
+Notes for step 2: `Downloads::on_quit`, `restore_session`, `save_session_if_due` and
+`flush_for_exit` use P fields from window methods (move them onto the process when several
+windows exist). `settings` holds a copy of `hardware_status`. `handoff_*`, `load_hold`,
+`window_sync`, `window_profile`, `link_window` disappear in step 7.
+
+### Statics and thread-locals
+
+Per window in meaning, per thread in fact (step 2 moves them into the window's state):
+
+- `browser/screens/toolbar.rs`: `PILLS` (the pill keys the toolbar built last, the popovers'
+  anchors) and `FIELD` (the address field's animation memo).
+- `axion-kit/src/controls/editor.rs`: `SESSIONS` (text editing sessions of the kit's fields; two
+  windows would share undo/selection sessions by key).
+- `crate::desktop_icon::SHARED.first_frame` ("first presented frame": per process is fine, it only
+  delays icon writes).
+
+Process-wide and fine to share: `axion-kit` editor `EDIT_KEYS` (keymap for fields), engine
+`cef/fetch.rs` `READY`/`NEXT`/`ACTIVE`, `cef/request.rs` `SEND_DNT`/`SEND_GPC`/`LOGINS`/`CHALLENGES`,
+`cef/dialogs.rs` `NEXT_ID`/`STORE` (keyed by view), `cef/devtools_call.rs` `OBSERVED` (keyed by
+view), `drm.rs` `LAST`/`CODECS`, compositor icon `REGISTRY`, glass `RENDERERS_BUILT` (a counter),
+`axion-i18n` `CURRENT`/`GENERATION`/`CATALOGS`, `home.rs` `page_translations` `CACHE`,
+`settings/schema.rs` `KEYS`/`PANES`, `autofill.rs` `NONCE`, `passkeys` `KEY`, `shutdown.rs`
+`CLOSE_REQUESTED`, `stall.rs`, `nwtrace.rs`, `pip.rs` `ONCE`, `axion-net` tor `ONCE`/`NEXT`.
+Test-only: `downloads.rs` `TRASHED`/`LAUNCHED`, `axion-kit` `ON`/`COUNT` (allocation counter).
+
 ## Implemented now
 
 - `AXION_TRACE_NEWWINDOW` instrumentation (above), kept.
