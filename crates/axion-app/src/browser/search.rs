@@ -127,6 +127,11 @@ impl Browser {
             entry(Source::Tab, t.view.0.to_string(), &t.title, &t.url, elsewhere, i64::from(t.view.0))
         }));
         if tabs != self.search_sent.tabs {
+            tracing::debug!(
+                window = self.window_id().0,
+                tabs = ?tabs.iter().map(|e| (&e.title, &e.detail, e.tag)).collect::<Vec<_>>(),
+                "open tabs for the search"
+            );
             worker.update(Update::Replace(Source::Tab, tabs.clone()));
             self.search_sent.tabs = tabs;
         }

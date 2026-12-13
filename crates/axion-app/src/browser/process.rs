@@ -218,6 +218,18 @@ impl Process {
             tracing::info!("no Axion window is open on this account: starting as the first window");
             options.new_window = false;
         }
+        // `window.in_process`: a launch that asks for a window (`--new-window`, the desktop's
+        // New Window action) is a request to the running Axion, which opens the window in its
+        // process, not a window process of its own (`--private-window` still is, until step 6).
+        let window_request = options.new_window
+            && options.adopt.is_none()
+            && !options.private_window
+            && config.window.in_process
+            && config.general.single_instance;
+        if window_request {
+            tracing::info!("a window was asked for: the running Axion opens it in its process");
+            options.new_window = false;
+        }
         tracing::info!(
             role = if options.new_window { "extra window" } else { "first window" },
             pid = std::process::id(),
@@ -232,7 +244,8 @@ impl Process {
             let request = crate::instance::Request {
                 urls: options.urls.clone(),
                 focus: focus_allowed(),
-                new_window: config.general.launch_new_window
+                new_window: window_request
+                    || config.general.launch_new_window
                     || (options.urls.is_empty() && config.general.launch_empty_new_window),
                 token: crate::instance::Request::token_from_env(),
             };

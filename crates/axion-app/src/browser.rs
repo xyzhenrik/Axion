@@ -4808,7 +4808,7 @@ impl Browser {
                 }
                 let mut first = true;
                 for url in &urls {
-                    tracing::info!(%url, "opening a URL handed over by another launch");
+                    tracing::info!(%url, window = self.window_id().0, "opening a URL handed over by another launch");
                     if let Err(e) = self.open_tab(url, first) {
                         tracing::warn!(%url, "could not open the URL of another launch: {e:#}");
                     }
@@ -7929,7 +7929,7 @@ impl Browser {
                         .search_panel
                         .rows()
                         .iter()
-                        .map(|r| format!("{:?} {} [{}]", r.kind, r.title, r.detail))
+                        .map(|r| format!("{:?} {} [{}] {} tag={}", r.kind, r.title, r.detail, r.url, r.tag))
                         .collect();
                     tracing::info!(window = self.window_id().0, ?row, ?rows, "test aid: picking a search row");
                     self.open_panel_row(row, crate::search_panel::OpenHow::Here);
@@ -8098,6 +8098,8 @@ impl Browser {
                 }
                 // Capture aid: the toolbar's edit mode (Customize Toolbar).
                 "toolbar-edit" => self.enter_toolbar_edit(),
+                // Test aid: Quit (the whole app, every window), as the menu does.
+                "quit-app" => self.run(Action::Quit),
                 // Capture aids for the updater: Settings › About (and checking), the install
                 // asking for confirmation, and answering it.
                 "about" => self.open_about(false),

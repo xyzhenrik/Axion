@@ -201,6 +201,11 @@ impl Browser {
             let after = Duration::from_millis(env_ms("AXION_INPROC_OPEN_AFTER_MS").unwrap_or(2000));
             browser.open_at = Some((Instant::now() + after, steps));
         }
+        // `AXION_INPROC_FRONT=1`: the new window counts as the one used last (test windows
+        // never get the focus), so launches go to it.
+        if std::env::var_os("AXION_INPROC_FRONT").is_some() {
+            source.process.views.set_front(browser.window_id());
+        }
         if let Some(ms) = env_ms("AXION_INPROC_QUIT_AFTER_MS") {
             browser.quit_at = Some(Instant::now() + Duration::from_millis(ms));
         }
