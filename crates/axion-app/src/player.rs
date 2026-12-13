@@ -455,12 +455,15 @@ fn choose(config: &Config, cx: &Context<'_>) -> (Mode, Option<Player>) {
         return (Mode::Hidden, None);
     }
     // Deliberately the whole list: the page made this element fullscreen, so it is the user's
-    // video whatever the preview heuristic says.
+    // video whatever the preview heuristic says. One that plays comes first: a player with a
+    // pre-roll runs the ad in an element of its own and then plays the content in another one
+    // of the same fullscreen player, and the finished ad (which still covers the window) must
+    // not keep the controls and the takeover.
     let player = media
         .players
         .iter()
         .filter(|p| p.kind == Kind::Video && p.fullscreen && !p.trusted)
-        .max_by(|a, b| a.area().total_cmp(&b.area()));
+        .max_by(|a, b| a.is_playing().cmp(&b.is_playing()).then(a.area().total_cmp(&b.area())));
     match player {
         Some(p) => (Mode::Fullscreen, Some(p.clone())),
         None => (Mode::Hidden, None),
@@ -777,6 +780,32 @@ mod tests {
             page_title: "A video",
             page_url: "https://example.com/watch",
         }
+    }
+
+    #[test]
+    fn after_a_pre_roll_the_controls_and_the_takeover_follow_the_content() {
+        let config = Config::default();
+        let mut model = PlayerModel::default();
+        // The ad plays in its own element over the content's (covering the window once taken
+        // over, so it is the larger one).
+        let mut media = fullscreen_media(true);
+        media.players[0].id = "ad".into();
+        (media.players[0].w, media.players[0].h) = (1280.0, 720.0);
+        let content = Player { id: "content".into(), paused: true, time: 0.0, ..media.players[0].clone() };
+        let content = Player { w: 800.0, h: 450.0, ..content };
+        media.players.push(content);
+        model.update(&config, context(&media, None));
+        let (_, command) = model.takeover_command().expect("the ad is taken over");
+        assert_eq!(command.player, "ad");
+        // The ad ended and the content plays: it gets the controls and the takeover.
+        media.players[0].ended = true;
+        media.players[0].paused = true;
+        media.players[1].paused = false;
+        model.update(&config, context(&media, None));
+        let (_, command) = model.takeover_command().expect("the content is taken over");
+        assert_eq!(command.player, "content");
+        assert_eq!(command.action, Action::Takeover(true));
+        assert!(model.takeover_command().is_none(), "asked once");
     }
 
     #[test]

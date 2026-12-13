@@ -1002,6 +1002,7 @@
   function schedule() { if (!timer) timer = setTimeout(report, 120); }
   function report() {
     timer = 0;
+    try { followTakeover(); } catch (e) {}
     var list = [];
     media.forEach(function (el) {
       if (isCall(el)) return;
@@ -1070,6 +1071,11 @@
   // would trap `position:fixed` freed of transform/contain/filter, in every shadow root on the
   // way up. Everything is restored on exit.
   function setTakeover(el, on) {
+    if (on && takeover && takeover.el === el) return;
+    // Another element of the page is the video now (a player whose ad ran in its own element
+    // hands over to the content's): the cover moves to it, else it would stay on the finished
+    // ad while the content plays hidden underneath.
+    if (on && takeover) setTakeover(null, false);
     if (on && !takeover) {
       takeover = { el: el, style: el.getAttribute('style'), overflow: document.documentElement.style.overflow,
         ancestors: [], styles: [] };
@@ -1110,6 +1116,26 @@
       takeover = null;
       relayout();
     }
+  }
+
+  // Keeps the cover on the video that plays. Players with a pre-roll often run the ad in an
+  // element of its own over the content's and hide or remove it when the ad ends (or is
+  // skipped): once another video of the fullscreen player plays while the covered one has
+  // finished or left the document, the cover moves to it. A covered element that is gone with
+  // nothing to move to gives the page back (the browser asks again for its next video).
+  function followTakeover() {
+    if (!takeover) return;
+    var el = takeover.el;
+    var gone = !el.isConnected;
+    if (!gone && !el.paused && !el.ended) return;
+    var fs = document.fullscreenElement;
+    var next = null;
+    media.forEach(function (m) {
+      if (next || m === el || m.tagName !== 'VIDEO' || !m.isConnected || m.paused || m.ended || isCall(m)) return;
+      if (fs ? (fs === m || fs.contains(m)) : !isPreview(m)) next = m;
+    });
+    if (next) setTakeover(next, true);
+    else if (gone) setTakeover(null, false);
   }
 
   function apply(el, c) {
