@@ -32,7 +32,7 @@
 //! - **Not draggable** (plan §1.6: only things are draggable, never panels).
 
 use axion_anim::MotionToken;
-use axion_glass::{Arrow, ArrowEdge, Rect};
+use axion_glass::{Arrow, ArrowEdge, Rect, continuous_corner};
 use taffy::{Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto};
 
 use crate::controls::menu::{Tagged, ambient_level};
@@ -193,6 +193,14 @@ pub(crate) fn arrow_placement<M>(
     // onto the straight part of the edge if the anchor lies past a corner).
     x = x.min(view[0] - margin - size[0]).max(margin);
     y = y.min(view[1] - margin - size[1]).max(margin);
+    if arrow {
+        // The tip belongs on the anchor's centre: the panel may come closer to the window's
+        // edge than the margin to make the arrow fit on the straight part of its edge.
+        let smoothing = theme.theme.glass.optics.corner_smoothing;
+        let extent = continuous_corner(p.radius, smoothing, 0.5 * size[0].min(size[1])).0;
+        let inset = extent + p.arrow_base_radius + 0.5 * p.arrow_width;
+        x = fit_x(x, size[0], centre, inset, view[0], 0.5 * margin);
+    }
     let tip = if arrow { p.arrow_height } else { 0.0 };
     let origin = match edge {
         ArrowEdge::Top => [centre, y - tip],
@@ -207,6 +215,17 @@ pub(crate) fn arrow_placement<M>(
         base_radius: p.arrow_base_radius,
     });
     ([x, y], arrow, origin)
+}
+
+/// The panel's left edge `x` (already inside the window's margin) moved just far enough that
+/// `centre` lies `inset` or more from both side edges of a panel `width` wide, without coming
+/// closer than `floor` to the sides of a window `view_width` wide. Unchanged when the arrow cannot fit at all (a narrow panel).
+pub(crate) fn fit_x(x: f32, width: f32, centre: f32, inset: f32, view_width: f32, floor: f32) -> f32 {
+    let (lo, hi) = (centre + inset - width, centre - inset);
+    if lo > hi {
+        return x;
+    }
+    x.clamp(lo, hi).min(view_width - floor - width).max(floor)
 }
 
 /// The glass level of a panel opened here: above anything it is opened from.
@@ -289,4 +308,58 @@ pub(crate) fn drive<M>(
 /// A box filling `width` × `height` pt.
 pub(crate) fn sized(style: &mut taffy::Style, width: f32, height: f32) {
     style.size = taffy::Size { width: Dimension::length(width), height: Dimension::length(height) };
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_moves_so_the_tip_stays_on_the_anchor_centre() {
+        // A 280 wide panel in a 1000 wide window, inset 35: anchor centre 42 from the right edge.
+        let (w, view, inset) = (280.0, 1000.0, 35.0);
+        let centre = view - 42.0;
+        let x = fit_x(view - 12.0 - w, w, centre, inset, view, 6.0);
+        // The tip is `inset` from the panel's right edge, and the panel stays inside the window.
+        assert!((x + w - centre - inset).abs() < 1e-3, "{x}");
+        assert!(x + w <= view);
+        // Anchors in the middle do not move the panel.
+        assert_eq!(fit_x(360.0, w, 500.0, inset, view, 6.0), 360.0);
+        // At the far left the window's edge stops the panel.
+        let x = fit_x(12.0, w, 30.0, inset, view, 6.0);
+        assert_eq!(x, 6.0);
+    }
+
+    #[test]
+    fn a_panel_too_narrow_for_its_arrow_stays_put() {
+        assert_eq!(fit_x(10.0, 50.0, 500.0, 35.0, 1000.0, 6.0), 10.0);
+    }
+
+    /// The arrow's tip and its whole base lie on the straight part of the edge, between the
+    /// corners' ends, for any anchor, with circular and continuous corners alike.
+    #[test]
+    fn the_arrow_never_overlaps_a_corner() {
+        let rect = Rect::new(100.0, 50.0, 280.0, 200.0);
+        for smoothing in [0.0, 0.6] {
+            let extent = continuous_corner(16.0, smoothing, 100.0).0;
+            for tip in [-50.0, 100.0, 120.0, 140.0, 240.0, 360.0, 379.0, 500.0] {
+                let arrow = Arrow {
+                    x: tip,
+                    edge: ArrowEdge::Top,
+                    width: 20.0,
+                    height: 10.0,
+                    tip_radius: 2.5,
+                    base_radius: 4.0,
+                };
+                let a = arrow.clamped(rect, extent);
+                let reach = 0.5 * a.width + a.base_radius;
+                assert!(a.x - reach >= rect.x + extent - 1e-3, "{tip}: {}", a.x - reach);
+                assert!(a.x + reach <= rect.right() - extent + 1e-3, "{tip}: {}", a.x + reach);
+                let inset = a.edge_inset(extent);
+                if (rect.x + inset..=rect.right() - inset).contains(&tip) {
+                    assert_eq!(a.x, tip, "it fits: the tip stays on the anchor's centre");
+                }
+            }
+        }
+    }
 }

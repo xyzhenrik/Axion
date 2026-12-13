@@ -80,6 +80,12 @@ pub(crate) enum Msg {
     NoteEnter(usize),
     /// The note's Clear.
     NoteClear,
+    /// A suggestion under the city field was clicked.
+    CityPick(usize),
+    /// Return in the city field.
+    CitySubmit,
+    /// The weather card's "Choose City…": the gear's popover opens.
+    OpenPanel,
 }
 
 /// A registered picture and its size (px).
@@ -125,8 +131,12 @@ pub(crate) struct State {
     pub ground: [f32; 4],
     /// The Notes card's text (the view edits it).
     pub note: NoteEdit,
-    /// What the Weather card shows (`None`: the widget is off).
+    /// What the Weather pill shows (`None`: the widget is off).
     pub weather: Option<crate::home::weather::View>,
+    /// The weather card stays open after a click on the pill.
+    pub weather_pinned: bool,
+    /// The city field of the gear's popover: its text (the view edits it) and the suggestions.
+    pub city: crate::home::city::CityView,
 }
 
 fn send(msg: Msg) -> ScreenMsg {
@@ -288,11 +298,14 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, _window: &WindowView) 
     }
     let area = area_all;
     if model.stats.show {
-        let hide = !wide && start_widgets::stacked(&model, &t, (area.size.x - 2.0 * t.side_margin).max(1.0));
-        stats(ui, &model, &t, area, hide);
+        stats(ui, &model, &t, area, false);
     }
     if !model.private {
         gear(ui, s, &model, &t, area);
+        if model.weather.show {
+            let gear = ui.theme().size(ControlSize::ExtraLarge).height;
+            start_widgets::weather(ui, s, &model, &t, area, gear);
+        }
     }
     editor(ui, s);
 }
@@ -910,7 +923,7 @@ fn gear(ui: &mut Ui<ScreenMsg>, s: &mut State, model: &StartModel, t: &axion_con
 
 /// The gear's popover: compact rows of switches, the clock format, the backgrounds, dim and
 /// blur, and a link to Settings.
-fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::StartPage) {
+fn panel(ui: &mut Ui<ScreenMsg>, s: &mut State, m: &StartModel, t: &axion_config::StartPage) {
     let width = t.panel_width;
     let switch_row = |ui: &mut Ui<ScreenMsg>, key: &'static str, text: &str, widget: HomeWidget, on: bool| {
         ui.row(key, |ui| {
@@ -963,6 +976,9 @@ fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::St
         switch_row(ui, "stats", tr("Shields statistics"), HomeWidget::Stats, m.stats.show);
         switch_row(ui, "notes", tr("Notes"), HomeWidget::Notes, m.notes_show);
         switch_row(ui, "weather", tr("Weather"), HomeWidget::Weather, m.weather.show);
+        if m.weather.show {
+            city_section(ui, s, t);
+        }
         separator(ui, "line");
         backgrounds(ui, s, m, t);
         if let Some(entry) = &m.background.selected {
@@ -1006,6 +1022,20 @@ fn panel(ui: &mut Ui<ScreenMsg>, s: &State, m: &StartModel, t: &axion_config::St
         .align(Align::Center);
     })
     .width(width);
+}
+
+/// The Weather section of the panel: the city field with its suggestions under it. Typing is
+/// read back by the browser (`start_after_kit`), which searches and fills the list.
+fn city_section(ui: &mut Ui<ScreenMsg>, s: &mut State, t: &axion_config::StartPage) {
+    use crate::city_picker;
+    ui.column("city", |ui| {
+        city_picker::field(ui, &mut s.city.text, send(Msg::CitySubmit));
+        city_picker::results(ui, &s.city, |i| send(Msg::CityPick(i)));
+    })
+    .gap(4.0)
+    .padding_y(t.thumb_gap / 2.0)
+    .align(Align::Stretch)
+    .fill_width();
 }
 
 fn separator(ui: &mut Ui<ScreenMsg>, key: &'static str) {
@@ -1477,6 +1507,41 @@ mod tests {
         assert!(ui.key_paths().iter().any(|p| p.ends_with("tile-1/actions/remove")));
     }
 
+    /// The gear panel's Weather section: with the widget on it has the city field, the suggestions
+    /// show under it (name, region and country), and a click on one sends its index.
+    #[test]
+    fn a_suggestion_in_the_gear_panel_can_be_clicked() {
+        use crate::home::city::{CityRow, CityView};
+        let mut ui = kit();
+        let mut s = with_widgets(state(3, 1));
+        s.panel = true;
+        s.city = CityView {
+            text: "kref".into(),
+            rows: vec![
+                CityRow { title: "Krefeld".into(), detail: "North Rhine-Westphalia, Germany".into() },
+                CityRow { title: "Krefeld".into(), detail: "Missouri, United States".into() },
+            ],
+            selected: Some(1),
+            message: None,
+            searching: false,
+        };
+        frames(&mut ui, &mut s, 0.0);
+        let paths = ui.key_paths();
+        let field = paths.iter().find(|p| p.ends_with("/city/city-field")).expect("the field");
+        assert!(ui.rect_of(Ui::<ScreenMsg>::key_for(field)).is_some());
+        let row = paths.iter().find(|p| p.ends_with("/list/row-1")).expect("the second suggestion");
+        let r = ui.rect_of(Ui::<ScreenMsg>::key_for(row)).expect("row");
+        ui.push_input(InputEvent::PointerMoved([r.x + r.w / 2.0, r.y + r.h / 2.0]));
+        ui.push_input(InputEvent::PointerButton { button: axion_kit::PointerButton::Primary, pressed: true });
+        ui.push_input(InputEvent::PointerButton {
+            button: axion_kit::PointerButton::Primary,
+            pressed: false,
+        });
+        frames(&mut ui, &mut s, 2.0);
+        let messages: Vec<ScreenMsg> = ui.drain_messages().collect();
+        assert!(messages.contains(&send(Msg::CityPick(1))), "{messages:?}");
+    }
+
     fn with_bookmarks(mut s: State, n: usize) -> State {
         let model = s.model.as_mut().expect("model");
         model.bookmarks.bookmarks = (0..n)
@@ -1581,61 +1646,115 @@ mod tests {
         s.weather = Some(View::Ready(Forecast {
             place: "Berlin, Germany".into(),
             now: 3.4,
+            feels: 1.0,
+            low: 0.0,
+            high: 5.0,
             kind: Kind::Rain,
             days: vec![day(0, Kind::Cloudy), day(1, Kind::Snow), day(2, Kind::Clear)],
         }));
         s
     }
 
+    /// Lays the page out in a window `width` wide with the given weather placement.
+    fn weather_page(
+        width: f32,
+        position: axion_config::WeatherPosition,
+        weather: bool,
+    ) -> (Ui<ScreenMsg>, State) {
+        let mut ui = kit();
+        let mut s = with_widgets(with_bookmarks(state(5, 0), 5));
+        if let Some(m) = &mut s.model {
+            m.weather.show = weather;
+            m.weather.position = position;
+        }
+        s.area = Some(Frame::new(0.0, 52.0, width, 748.0));
+        let w = window();
+        for k in 0..4 {
+            ui.frame(FrameInfo { viewport: [width, 900.0], scale: 1.0, time: k as f32 * 0.3 }, |ui| {
+                view(ui, &mut s, &w)
+            });
+        }
+        (ui, s)
+    }
+
+    fn overlaps(a: axion_kit::Rect, b: axion_kit::Rect) -> bool {
+        a.x < b.x + b.w - 0.01 && b.x < a.x + a.w - 0.01 && a.y < b.y + b.h - 0.01 && b.y < a.y + a.h - 0.01
+    }
+
+    /// The weather never moves the page's own content: the clock, search field, top sites and
+    /// bookmarks stand exactly where they do without it, in a narrow and a wide window, and the
+    /// pill (and its open card) stays on the page, off the gear, the Notes card and the Shields
+    /// pill. Notes stack below on narrow pages and stand right on wide ones.
     #[test]
-    fn widgets_stack_below_on_narrow_pages_and_stand_right_on_wide_ones() {
+    fn the_weather_never_moves_the_page_and_keeps_clear_of_its_neighbours() {
+        use axion_config::WeatherPosition::*;
         let t = axion_config::StartPage::default();
-        for width in [640.0_f32, 1440.0, 1920.0] {
-            let mut ui = kit();
-            let mut s = with_widgets(with_bookmarks(state(5, 0), 5));
-            s.area = Some(Frame::new(0.0, 52.0, width, 748.0));
-            let w = window();
-            for k in 0..4 {
-                ui.frame(FrameInfo { viewport: [width, 900.0], scale: 1.0, time: k as f32 * 0.3 }, |ui| {
-                    view(ui, &mut s, &w)
-                });
-            }
+        for width in [640.0_f32, 1200.0, 1920.0] {
             let wide = width >= 1100.0;
-            let base = "start/main";
-            let base = if wide { "widgets-column/widgets".to_owned() } else { format!("{base}/widgets") };
-            let (weather, notes) =
-                (rect(&ui, &format!("{base}/weather")), rect(&ui, &format!("{base}/notes")));
-            for (name, r) in [("weather", weather), ("notes", notes)] {
-                assert!(r.x >= -0.5 && r.x + r.w <= width + 0.5, "{width} {name}: {r:?}");
-                assert!(r.w <= t.widget_width + 0.5, "{width} {name}: {r:?}");
-            }
-            // The two cards never overlap.
-            let apart = weather.y + weather.h <= notes.y + 0.01
-                || notes.y + notes.h <= weather.y + 0.01
-                || weather.x + weather.w <= notes.x + 0.01
-                || notes.x + notes.w <= weather.x + 0.01;
-            assert!(apart, "{width}: {weather:?} {notes:?}");
-            let sites = rect(&ui, SITES);
-            // The Shields pill gives way when the stacked cards reach it.
-            let pill = ui.key_paths().iter().any(|p| p == "start-stats");
-            let stacked =
-                !wide && start_widgets::stacked(s.model.as_ref().unwrap(), &t, width - 2.0 * t.side_margin);
-            assert_eq!(pill, !stacked, "{width}: {notes:?}");
-            if wide {
-                // A column at the right edge, clear of the page's own content.
+            let (off, _) = weather_page(width, TopRight, false);
+            let content = ["start/main/clock", SEARCH, SITES, MARKS];
+            for position in [TopRight, TopLeft, BottomLeft, BottomRight] {
+                let (ui, _) = weather_page(width, position, true);
+                for path in content {
+                    assert_eq!(rect(&ui, path), rect(&off, path), "{width} {position:?}: {path} moved");
+                }
+                let pill = rect(&ui, start_widgets::WEATHER_BOX);
                 assert!(
-                    (weather.x + weather.w - (width - t.side_margin)).abs() < 1.0,
-                    "{width}: {weather:?}"
+                    pill.x >= 0.0 && pill.x + pill.w <= width && pill.y >= 52.0 && pill.y + pill.h <= 800.0,
+                    "{width} {position:?}: {pill:?}"
                 );
-                assert!(sites.x + sites.w <= weather.x + 0.5, "{width}: {sites:?} {weather:?}");
-                assert!(weather.x == notes.x, "one column");
+                let gear = rect(&ui, GEAR);
+                assert!(!overlaps(pill, gear), "{width} {position:?}: {pill:?} {gear:?}");
+                let notes_path =
+                    if wide { "widgets-column/widgets/notes" } else { "start/main/widgets/notes" };
+                assert!(!overlaps(pill, rect(&ui, notes_path)), "{width} {position:?}: notes");
+                if let Some(stats) = ui.rect_of(Ui::<ScreenMsg>::key_for("start-stats/pill")) {
+                    assert!(!overlaps(pill, stats), "{width} {position:?}: {pill:?} {stats:?}");
+                }
+                for path in content {
+                    assert!(!overlaps(pill, rect(&ui, path)), "{width} {position:?}: over {path}");
+                }
+            }
+            // Notes: a column at the right edge on wide pages, below the lists on narrow ones.
+            let (ui, _) = weather_page(width, TopRight, true);
+            if wide {
+                let notes = rect(&ui, "widgets-column/widgets/notes");
+                assert!((notes.x + notes.w - (width - t.side_margin)).abs() < 1.0, "{width}: {notes:?}");
+                assert!(rect(&ui, SITES).x + rect(&ui, SITES).w <= notes.x + 0.5);
             } else {
-                // Below the lists, centred.
-                let marks = rect(&ui, MARKS);
-                assert!(weather.y >= marks.y + marks.h - 0.5, "{width}: {marks:?} {weather:?}");
-                assert!((weather.x + weather.w / 2.0 - width / 2.0).abs() < 1.0, "{width}: {weather:?}");
+                let (notes, marks) = (rect(&ui, "start/main/widgets/notes"), rect(&ui, MARKS));
+                assert!(notes.y >= marks.y + marks.h - 0.5, "{width}: {marks:?} {notes:?}");
+                assert!((notes.x + notes.w / 2.0 - width / 2.0).abs() < 1.0, "{width}: {notes:?}");
             }
         }
+    }
+
+    /// The pill keeps its size while the forecast loads, fails or arrives (nothing around it
+    /// shifts), and a small page shows the symbol only.
+    #[test]
+    fn the_pill_keeps_its_size_through_loading_error_and_ready() {
+        use crate::home::weather::View;
+        let t = axion_config::StartPage::default();
+        let mut sizes = Vec::new();
+        for view_state in [Some(View::Loading), Some(View::Error("x".into())), None, Some(View::NeedsCity)] {
+            let (_, mut s) = weather_page(1200.0, axion_config::WeatherPosition::TopRight, true);
+            s.weather = view_state;
+            let mut ui = kit();
+            frames(&mut ui, &mut s, 0.0);
+            sizes.push(rect(&ui, start_widgets::WEATHER_BOX));
+        }
+        let (ready, _) = weather_page(1200.0, axion_config::WeatherPosition::TopRight, true);
+        sizes.push(rect(&ready, start_widgets::WEATHER_BOX));
+        for r in &sizes {
+            assert_eq!(r.h, t.weather_pill_height, "{r:?}");
+            assert!(r.w >= t.weather_pill_width - 0.01, "{r:?}");
+        }
+        // The same right edge whatever it shows.
+        assert!(sizes.windows(2).all(|w| (w[0].x + w[0].w - (w[1].x + w[1].w)).abs() < 0.5), "{sizes:?}");
+        // Small page: the symbol only, a circle.
+        let (small, _) = weather_page(500.0, axion_config::WeatherPosition::TopRight, true);
+        let r = rect(&small, start_widgets::WEATHER_BOX);
+        assert_eq!((r.w, r.h), (t.weather_pill_height, t.weather_pill_height));
     }
 
     #[test]

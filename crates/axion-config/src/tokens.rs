@@ -1600,8 +1600,9 @@ tokens! {
         dot_wide: f32 = 18.0,
         dot_gap: f32 = 6.0,
         dot_hit: f32 = 18.0,
-        /// The gear button's distance from the page's top right corner.
-        gear_margin: f32 = 16.0,
+        /// The gear button's distance from the page's top right corner (far enough in for its
+        /// popover's arrow to point at its centre on the straight part of the panel's edge).
+        gear_margin: f32 = 22.0,
         /// The Shields pill: distance from the bottom, height, side padding, gap between the
         /// stats and between a number and its label. It hides when the content above comes
         /// closer than `stats_clearance`.
@@ -1656,6 +1657,14 @@ tokens! {
         widget_row_gap: f32 = 10.0,
         weather_icon: f32 = 40.0,
         forecast_icon: f32 = 22.0,
+        /// The weather pill (it stands out of the page's flow in a corner and opens to a card on
+        /// hover or click): its height, its least width (so it never changes size while the
+        /// forecast loads), the card's width, the gap to the gear button and the bottom corners'
+        /// distance from the Shields pill.
+        weather_pill_height: f32 = 36.0,
+        weather_pill_width: f32 = 92.0,
+        weather_card_width: f32 = 280.0,
+        weather_gap: f32 = 10.0,
     }
 }
 

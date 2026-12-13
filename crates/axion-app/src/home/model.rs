@@ -136,6 +136,9 @@ pub struct WeatherModel {
     pub show: bool,
     pub city: String,
     pub units: axion_config::WeatherUnits,
+    /// The corner the pill sits in, and the page width under which it shows its symbol only.
+    pub position: axion_config::WeatherPosition,
+    pub compact_width: f32,
 }
 
 /// The library's view for [`StartModel::build`].
@@ -261,6 +264,8 @@ impl StartModel {
                 show: home.show_weather && !private,
                 city: home.weather_city.trim().to_owned(),
                 units: home.weather_units,
+                position: home.weather_position,
+                compact_width: home.weather_compact_width,
             },
             background: BackgroundModel {
                 selected,

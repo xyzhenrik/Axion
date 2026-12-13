@@ -21,12 +21,16 @@ pub(super) struct Widgets {
     /// The note changed this long ago and is not saved yet.
     dirty_since: Option<Instant>,
     weather: Weather,
+    /// The city field (the gear panel's and Settings'): see `browser/city.rs`.
+    pub city: crate::home::city::CityField,
     pub weather_view: Option<weather::View>,
     /// The number of each start tab (the order they were first shown in).
     slots: HashMap<ViewId, u64>,
     next_slot: u64,
     /// Capture aid (`start-widgets`): a forecast shown instead of fetching one.
     seeded: Option<weather::Forecast>,
+    /// Capture aid (`weather-state:…`): a state shown instead of the real one.
+    forced: Option<weather::View>,
 }
 
 impl Widgets {
@@ -65,6 +69,11 @@ impl Widgets {
     pub fn seed(&mut self, forecast: weather::Forecast) {
         self.seeded = Some(forecast);
         self.loaded = false;
+    }
+
+    /// Capture aid: shows `view` whatever the weather is doing.
+    pub fn force(&mut self, view: weather::View) {
+        self.forced = Some(view);
     }
 
     /// The number of `view`'s start page among the tabs (for rotation per new tab).
@@ -118,20 +127,34 @@ impl Browser {
 
         // The weather: nothing is requested unless the widget is on and the page is not private.
         let home = &self.config.home;
+        // Every request goes where the user's network settings send its host.
+        let route = |url: &str| match axion_net::host_of_url(url) {
+            Some(host) => self.net.manager.app_route(&host),
+            None => axion_net::AppRoute::Blocked(format!("{url} has no host")),
+        };
         let request =
             weather::wants_fetch(home.show_weather, private, &home.weather_city).then(|| weather::Request {
                 city: home.weather_city.trim().to_owned(),
+                place: home
+                    .weather_latitude
+                    .zip(home.weather_longitude)
+                    .map(|(lat, lon)| (lat, lon, home.weather_timezone.clone())),
                 days: home.weather_forecast_days.clamp(1, 7),
                 geocoding_url: home.weather_geocoding_url.clone(),
                 forecast_url: home.weather_forecast_url.clone(),
                 timeout: Duration::from_secs(u64::from(home.weather_timeout_seconds.max(1))),
+                geocoding_route: route(&home.weather_geocoding_url),
+                forecast_route: route(&home.weather_forecast_url),
             });
         let ttl = Duration::from_secs(u64::from(home.weather_cache_minutes) * 60);
+        let retry = Duration::from_secs(u64::from(home.weather_retry_seconds.max(1)));
         let shown = home.show_weather && !private;
         let seeded = self.start_ui.widgets.seeded.clone().filter(|_| shown);
-        let new = match seeded {
-            Some(forecast) => Some(weather::View::Ready(forecast)),
-            None => shown.then(|| self.start_ui.widgets.weather.update(request, ttl)),
+        let forced = self.start_ui.widgets.forced.clone().filter(|_| shown);
+        let new = match (forced, seeded) {
+            (Some(view), _) => Some(view),
+            (None, Some(forecast)) => Some(weather::View::Ready(forecast)),
+            (None, None) => shown.then(|| self.start_ui.widgets.weather.update(request, ttl, retry)),
         };
         if new != self.start_ui.widgets.weather_view {
             self.start_ui.widgets.weather_view = new;

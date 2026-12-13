@@ -20,6 +20,7 @@ mod browser;
 mod captions;
 mod chrome;
 mod circuit_popover;
+mod city_picker;
 mod click_probe;
 mod context_menu;
 mod context_registry;

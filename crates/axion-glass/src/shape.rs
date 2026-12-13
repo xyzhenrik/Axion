@@ -134,10 +134,18 @@ impl Arrow {
         Rect::new(self.x - 0.5 * self.width, y, self.width, self.height)
     }
 
-    /// The arrow with its tip moved onto the straight part of `rect`'s edge (`radius`: the
-    /// corner radius, plus the fillet), or as close to the middle as the edge allows.
-    pub fn clamped(mut self, rect: Rect, radius: f32) -> Self {
-        let inset = radius + self.base_radius + 0.5 * self.width;
+    /// How far from a side edge the tip must stay for the whole arrow to sit on the straight
+    /// part of the edge: past the corner's `extent` (where its curve ends: for continuous
+    /// corners longer than the radius, see [`continuous_corner`]), the fillet and half the width.
+    pub fn edge_inset(&self, extent: f32) -> f32 {
+        extent + self.base_radius + 0.5 * self.width
+    }
+
+    /// The arrow with its tip moved onto the straight part of `rect`'s edge (`extent`: where
+    /// the corner's curve ends, see [`Arrow::edge_inset`]), or as close to the middle as the edge
+    /// allows.
+    pub fn clamped(mut self, rect: Rect, extent: f32) -> Self {
+        let inset = self.edge_inset(extent);
         let (lo, hi) = (rect.x + inset, rect.right() - inset);
         self.x = if lo <= hi { self.x.clamp(lo, hi) } else { rect.center()[0] };
         self

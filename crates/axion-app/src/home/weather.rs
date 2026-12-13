@@ -1,14 +1,17 @@
-//! The start page's Weather widget: a city typed in Settings is looked up by name and its
-//! forecast fetched from Open-Meteo (https://open-meteo.com: free, no API key, no location
-//! services), then kept for `home.weather_cache_minutes`.
+//! The start page's Weather widget: a place chosen from the city suggestions (see
+//! [`super::city`]) has its forecast fetched from Open-Meteo (https://open-meteo.com: free, no
+//! API key, no location services), then kept for `home.weather_cache_minutes`.
 //!
 //! Nothing is requested unless the widget is on, a city is set and the page is not private
-//! ([`wants_fetch`]). Temperatures are kept in degrees Celsius and converted when shown.
+//! ([`wants_fetch`]). Every request goes where the user's network settings send that host
+//! (`axion-net`'s [`AppRoute`]: proxy, VPN, Tor), and is refused (nothing sent) when that route
+//! is blocked. Temperatures are kept in degrees Celsius and converted when shown.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use axion_config::WeatherUnits;
+use axion_net::AppRoute;
 use serde_json::Value;
 
 /// What the sky looks like (the icon and the words), from a WMO weather code.
@@ -68,7 +71,12 @@ pub struct Forecast {
     /// The place as the geocoder names it ("Berlin, Germany").
     pub place: String,
     pub now: f32,
+    /// How it feels (apparent temperature).
+    pub feels: f32,
     pub kind: Kind,
+    /// Today's lowest and highest temperature.
+    pub low: f32,
+    pub high: f32,
     /// The days after today.
     pub days: Vec<Day>,
 }
@@ -93,21 +101,54 @@ pub fn degrees(celsius: f32, units: WeatherUnits) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub name: String,
+    /// The region (state, province); empty when the geocoder has none.
+    pub region: String,
+    pub country: String,
     pub latitude: f64,
     pub longitude: f64,
+    /// IANA time zone ("Europe/Berlin"); empty when unknown.
+    pub timezone: String,
+    pub population: u64,
+}
+
+impl Place {
+    /// "Krefeld, North Rhine-Westphalia, Germany": the name, its region (unless it repeats the
+    /// name) and its country.
+    pub fn label(&self) -> String {
+        let mut parts = vec![self.name.as_str()];
+        if !self.region.is_empty() && self.region != self.name {
+            parts.push(&self.region);
+        }
+        if !self.country.is_empty() {
+            parts.push(&self.country);
+        }
+        parts.join(", ")
+    }
+}
+
+/// The places of a geocoding answer (empty: nothing found or not an answer).
+pub fn parse_places(json: &str) -> Vec<Place> {
+    let Ok(reply) = serde_json::from_str::<Value>(json) else { return Vec::new() };
+    let Some(list) = reply.get("results").and_then(Value::as_array) else { return Vec::new() };
+    let text = |p: &Value, key: &str| p.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    list.iter()
+        .filter_map(|p| {
+            Some(Place {
+                name: p.get("name")?.as_str()?.to_owned(),
+                region: text(p, "admin1"),
+                country: text(p, "country"),
+                latitude: p.get("latitude")?.as_f64()?,
+                longitude: p.get("longitude")?.as_f64()?,
+                timezone: text(p, "timezone"),
+                population: p.get("population").and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 /// The first place of a geocoding answer (`None`: nothing found or not an answer).
 pub fn parse_place(json: &str) -> Option<Place> {
-    let reply: Value = serde_json::from_str(json).ok()?;
-    let p = reply.get("results")?.as_array()?.first()?;
-    let name = p.get("name")?.as_str()?;
-    let country = p.get("country").and_then(Value::as_str).unwrap_or_default();
-    Some(Place {
-        name: if country.is_empty() { name.to_owned() } else { format!("{name}, {country}") },
-        latitude: p.get("latitude")?.as_f64()?,
-        longitude: p.get("longitude")?.as_f64()?,
-    })
+    parse_places(json).into_iter().next()
 }
 
 /// A list of numbers in `daily` (`null` entries make the answer unusable).
@@ -121,6 +162,7 @@ pub fn parse_forecast(json: &str, place: &str, days: usize) -> Option<Forecast> 
     let reply: Value = serde_json::from_str(json).ok()?;
     let current = reply.get("current")?;
     let now = current.get("temperature_2m")?.as_f64()? as f32;
+    let feels = current.get("apparent_temperature").and_then(Value::as_f64).map_or(now, |v| v as f32);
     let code = current.get("weather_code")?.as_i64()?;
     let daily = reply.get("daily")?;
     let time: Vec<&str> = daily.get("time")?.as_array()?.iter().filter_map(Value::as_str).collect();
@@ -140,7 +182,8 @@ pub fn parse_forecast(json: &str, place: &str, days: usize) -> Option<Forecast> 
             kind: Kind::from_wmo(codes[i] as i64),
         })
         .collect();
-    Some(Forecast { place: place.to_owned(), now, kind: Kind::from_wmo(code), days })
+    let (low, high) = (min.first().map_or(now, |v| *v as f32), max.first().map_or(now, |v| *v as f32));
+    Some(Forecast { place: place.to_owned(), now, feels, kind: Kind::from_wmo(code), low, high, days })
 }
 
 // ---- fetching ----
@@ -148,49 +191,103 @@ pub fn parse_forecast(json: &str, place: &str, days: usize) -> Option<Forecast> 
 /// What a fetch needs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
+    /// The place as named when it was chosen (or typed into an old config file).
     pub city: String,
+    /// Its coordinates and time zone; `None` (an old config): the name is looked up first.
+    pub place: Option<(f64, f64, String)>,
     pub days: u32,
     pub geocoding_url: String,
     pub forecast_url: String,
     pub timeout: Duration,
+    /// How the two hosts are reached (the user's network settings, see [`AppRoute`]).
+    pub geocoding_route: AppRoute,
+    pub forecast_route: AppRoute,
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+/// A GET of `url` with `query` through `route`, as text. A blocked route sends nothing (the
+/// reason is only logged), so a routed host never leaks past its connection.
+pub fn http_get(
+    url: &str,
+    query: &[(&str, String)],
+    route: &AppRoute,
+    timeout: Duration,
+) -> Result<String, String> {
+    use axion_i18n::tr;
+    let mut config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
-        .user_agent(concat!("Axion/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
+        .user_agent(concat!("Axion/", env!("CARGO_PKG_VERSION")));
+    match route {
+        AppRoute::Blocked(why) => {
+            tracing::info!("weather request not sent: {why}");
+            return Err(tr("Weather unavailable").to_owned());
+        }
+        // Never the environment's proxy (ureq reads it by default): only the user's route.
+        AppRoute::Direct => config = config.proxy(None),
+        AppRoute::Proxy { .. } => {
+            let proxy = route
+                .proxy_url()
+                .and_then(|u| ureq::Proxy::new(&u).ok())
+                .ok_or_else(|| tr("Weather unavailable").to_owned())?;
+            config = config.proxy(Some(proxy));
+        }
+    }
+    let agent: ureq::Agent = config.build().into();
+    let mut request = agent.get(url);
+    for (key, value) in query {
+        request = request.query(*key, value.as_str());
+    }
+    let mut response = request.call().map_err(|e| {
+        tracing::info!("weather request failed: {e}");
+        match e {
+            ureq::Error::StatusCode(_) => tr("The weather service sent something unexpected.").to_owned(),
+            _ => tr("Can't reach the weather service.").to_owned(),
+        }
+    })?;
+    response
+        .body_mut()
+        .read_to_string()
+        .map_err(|_| tr("The weather service sent something unexpected.").to_owned())
 }
 
-/// Looks the city up and fetches its forecast (blocking: run it on a thread).
+/// The part of a typed name the geocoder can match: Open-Meteo matches the place's own name
+/// only, so "Paris, France" finds nothing while "Paris" does.
+pub fn search_name(city: &str) -> &str {
+    city.split(',').next().unwrap_or(city).trim()
+}
+
+/// Looks the city up if needed and fetches its forecast (blocking: run it on a thread).
 pub fn fetch(request: &Request) -> Result<Forecast, String> {
-    let agent = agent(request.timeout);
-    let geo = agent
-        .get(&request.geocoding_url)
-        .query("name", request.city.as_str())
-        .query("count", "1")
-        .query("format", "json")
-        .call()
-        .map_err(|e| e.to_string())?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
-    let place = parse_place(&geo).ok_or_else(|| axion_i18n::tr("City not found.").to_owned())?;
-    let json = agent
-        .get(&request.forecast_url)
-        .query("latitude", place.latitude.to_string())
-        .query("longitude", place.longitude.to_string())
-        .query("current", "temperature_2m,weather_code")
-        .query("daily", "weather_code,temperature_2m_max,temperature_2m_min")
-        .query("timezone", "auto")
-        .query("forecast_days", (request.days + 1).to_string())
-        .call()
-        .map_err(|e| e.to_string())?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
-    parse_forecast(&json, &place.name, request.days as usize)
+    let (latitude, longitude, timezone) = match &request.place {
+        Some(p) => p.clone(),
+        None => {
+            let geo = http_get(
+                &request.geocoding_url,
+                &[
+                    ("name", search_name(&request.city).to_owned()),
+                    ("count", "1".to_owned()),
+                    ("format", "json".to_owned()),
+                ],
+                &request.geocoding_route,
+                request.timeout,
+            )?;
+            let p = parse_place(&geo).ok_or_else(|| axion_i18n::tr("City not found.").to_owned())?;
+            (p.latitude, p.longitude, p.timezone)
+        }
+    };
+    let json = http_get(
+        &request.forecast_url,
+        &[
+            ("latitude", latitude.to_string()),
+            ("longitude", longitude.to_string()),
+            ("current", "temperature_2m,apparent_temperature,weather_code".to_owned()),
+            ("daily", "weather_code,temperature_2m_max,temperature_2m_min".to_owned()),
+            ("timezone", if timezone.is_empty() { "auto".to_owned() } else { timezone }),
+            ("forecast_days", (request.days + 1).to_string()),
+        ],
+        &request.forecast_route,
+        request.timeout,
+    )?;
+    parse_forecast(&json, &request.city, request.days as usize)
         .ok_or_else(|| axion_i18n::tr("The weather service sent something unexpected.").to_owned())
 }
 
@@ -243,12 +340,14 @@ impl Weather {
     }
 
     /// Called every frame the page shows: starts a fetch when the answer is missing or older
-    /// than `ttl` (a failure is retried after the same time), and says what to show. `request`
+    /// than `ttl` (a failure is retried after `retry`), and says what to show. `request`
     /// is `None` while nothing may be requested (see [`wants_fetch`]).
-    pub fn update(&mut self, request: Option<Request>, ttl: Duration) -> View {
+    pub fn update(&mut self, request: Option<Request>, ttl: Duration, retry: Duration) -> View {
         self.poll();
         let Some(request) = request else { return View::NeedsCity };
-        let fresh = self.cached.as_ref().is_some_and(|c| c.request == request && c.at.elapsed() < ttl);
+        let fresh = self.cached.as_ref().is_some_and(|c| {
+            c.request == request && c.at.elapsed() < if c.result.is_ok() { ttl } else { retry }
+        });
         if !fresh && self.pending.as_ref() != Some(&request) {
             self.pending = Some(request.clone());
             let tx = self.tx.clone();
@@ -298,7 +397,7 @@ mod tests {
     #[test]
     fn the_geocoder_answer_gives_the_first_place() {
         let p = parse_place(GEO).unwrap();
-        assert_eq!(p.name, "Berlin, Germany");
+        assert_eq!(p.label(), "Berlin, Germany", "the region repeats the name");
         assert!((p.latitude - 52.52437).abs() < 1e-9 && (p.longitude - 13.41053).abs() < 1e-9);
         assert_eq!(parse_place(r#"{"generationtime_ms":0.2}"#), None);
         assert_eq!(parse_place(r#"{"results":[]}"#), None);
@@ -310,6 +409,8 @@ mod tests {
         let f = parse_forecast(FORECAST, "Berlin, Germany", 3).unwrap();
         assert_eq!(f.place, "Berlin, Germany");
         assert_eq!((f.now, f.kind), (3.4, Kind::Rain));
+        assert_eq!((f.low, f.high), (1.0, 4.1), "today's range");
+        assert_eq!(f.feels, 3.4, "no apparent temperature: the temperature itself");
         assert_eq!(f.days.len(), 3);
         assert_eq!(f.days[0], Day { date: "2026-12-14".into(), min: 2.2, max: 5.0, kind: Kind::Cloudy });
         assert_eq!(f.days[1].kind, Kind::Snow);
@@ -368,18 +469,21 @@ mod tests {
     fn request(city: &str) -> Request {
         Request {
             city: city.into(),
+            place: None,
             days: 3,
             // Nothing listens here: a fetch that starts fails at once.
             geocoding_url: "http://127.0.0.1:9/geo".into(),
             forecast_url: "http://127.0.0.1:9/forecast".into(),
             timeout: Duration::from_secs(2),
+            geocoding_route: AppRoute::Direct,
+            forecast_route: AppRoute::Direct,
         }
     }
 
     #[test]
     fn without_a_request_no_thread_starts() {
         let mut w = Weather::default();
-        assert_eq!(w.update(None, Duration::from_secs(60)), View::NeedsCity);
+        assert_eq!(w.update(None, Duration::from_secs(60), Duration::from_secs(60)), View::NeedsCity);
         assert!(!w.fetching());
     }
 
@@ -388,15 +492,80 @@ mod tests {
         let mut w = Weather::default();
         let f = parse_forecast(FORECAST, "Berlin, Germany", 3).unwrap();
         w.seed(request("Berlin"), Ok(f.clone()));
-        assert_eq!(w.update(Some(request("Berlin")), Duration::from_secs(1800)), View::Ready(f));
+        assert_eq!(
+            w.update(Some(request("Berlin")), Duration::from_secs(1800), Duration::from_secs(60)),
+            View::Ready(f)
+        );
         assert!(!w.fetching(), "the cache serves it");
         // Another city: nothing cached for it, a fetch starts.
-        assert_eq!(w.update(Some(request("Paris")), Duration::from_secs(1800)), View::Loading);
+        assert_eq!(
+            w.update(Some(request("Paris")), Duration::from_secs(1800), Duration::from_secs(60)),
+            View::Loading
+        );
         assert!(w.fetching());
         // A zero lifetime makes every answer stale.
         let mut w = Weather::default();
         w.seed(request("Berlin"), Err("x".into()));
-        let _ = w.update(Some(request("Berlin")), Duration::ZERO);
+        let _ = w.update(Some(request("Berlin")), Duration::ZERO, Duration::ZERO);
         assert!(w.fetching());
+        // A failure is tried again sooner than a good answer is refreshed.
+        let mut w = Weather::default();
+        let f = parse_forecast(FORECAST, "Berlin, Germany", 3).unwrap();
+        w.seed(request("Berlin"), Ok(f));
+        let _ = w.update(Some(request("Berlin")), Duration::from_secs(1800), Duration::ZERO);
+        assert!(!w.fetching(), "a good answer waits for its lifetime");
+        let mut w = Weather::default();
+        w.seed(request("Berlin"), Err("x".into()));
+        let _ = w.update(Some(request("Berlin")), Duration::from_secs(1800), Duration::ZERO);
+        assert!(w.fetching(), "a failure is retried after its own, shorter time");
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn the_apparent_temperature_is_read_when_there_is_one() {
+        let json = r#"{"current":{"temperature_2m":3.4,"apparent_temperature":-1.2,"weather_code":0},
+            "daily":{"time":["2026-12-13","2026-12-14"],"weather_code":[0,1],
+            "temperature_2m_max":[4.0,5.0],"temperature_2m_min":[1.0,2.0]}}"#;
+        let f = parse_forecast(json, "x", 3).unwrap();
+        assert_eq!((f.feels, f.low, f.high), (-1.2, 1.0, 4.0));
+    }
+
+    #[test]
+    fn only_the_name_part_of_a_typed_city_is_searched() {
+        assert_eq!(search_name("Paris, France"), "Paris");
+        assert_eq!(search_name("  Krefeld "), "Krefeld");
+        assert_eq!(search_name("Springfield, Illinois, United States"), "Springfield");
+    }
+
+    /// A request to a routed host goes through the connection's proxy (here a mock SOCKS5
+    /// proxy that sends everything to a local web server), name resolution included: the proxy
+    /// is asked for the host name, this machine never resolves it.
+    #[test]
+    fn a_routed_request_goes_through_the_proxy() {
+        use axion_net::ProxyScheme;
+        use axion_net::testing::{Upstream, http_server, mock_socks5};
+        let web = http_server("{\"results\":[]}", "127.0.0.1:0".parse().unwrap()).unwrap();
+        let proxy = mock_socks5(None, Upstream { connect_all_to: Some(web.addr()) }).unwrap();
+        let route =
+            AppRoute::Proxy { scheme: ProxyScheme::Socks5, host_port: proxy.addr().to_string(), login: None };
+        let body = http_get(
+            "http://geocoding.invalid/v1/search",
+            &[("name", "kref".into())],
+            &route,
+            Duration::from_secs(5),
+        );
+        assert_eq!(body.as_deref(), Ok("{\"results\":[]}"));
+        assert_eq!(*proxy.requests.lock().unwrap(), ["geocoding.invalid:80"]);
+    }
+
+    #[test]
+    fn a_blocked_route_sends_nothing() {
+        let route = AppRoute::Blocked("The connection is not up.".into());
+        let r = http_get("http://127.0.0.1:9/", &[], &route, Duration::from_secs(1));
+        assert_eq!(r, Err(axion_i18n::tr("Weather unavailable").to_owned()));
     }
 }

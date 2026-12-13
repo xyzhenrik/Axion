@@ -743,8 +743,15 @@ impl Emitter<'_> {
         // scale), on the straight part of the edge.
         let arrow_px = node.arrow.filter(Arrow::is_visible).map(|a| {
             let x = xf.k * (target.x + a.x) + xf.t[0];
-            let rest = node.corner.radius(target.w, target.h) * xf.k;
-            Arrow { x: x * s, ..a.scaled(xf.k * s) }.clamped(rect_px, rest * s)
+            let rest = node.corner.radius(target.w, target.h) * xf.k * s;
+            // Where the corner's curve ends (continuous corners reach past the radius).
+            let extent = axion_glass::continuous_corner(
+                rest,
+                self.theme.theme.glass.optics.corner_smoothing,
+                0.5 * rect_px.w.min(rect_px.h),
+            )
+            .0;
+            Arrow { x: x * s, ..a.scaled(xf.k * s) }.clamped(rect_px, extent)
         });
 
         // The surface: glass, or its flat stand-in.
