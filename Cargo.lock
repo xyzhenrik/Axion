@@ -657,6 +657,7 @@ dependencies = [
  "axion-mediadl",
  "axion-net",
  "axion-reader",
+ "axion-safebrowsing",
  "axion-shields",
  "axion-store",
  "axion-sync",
@@ -876,6 +877,18 @@ dependencies = [
  "axion-config",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "axion-safebrowsing"
+version = "0.4.1"
+dependencies = [
+ "addr",
+ "idna",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+ "url",
 ]
 
 [[package]]

@@ -28,6 +28,7 @@ axion-mediadl.workspace = true
 axion-net.workspace = true
 axion-reader.workspace = true
 axion-translate.workspace = true
+axion-safebrowsing.workspace = true
 axion-shields.workspace = true
 axion-tabs.workspace = true
 axion-store.workspace = true

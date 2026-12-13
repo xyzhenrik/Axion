@@ -38,6 +38,10 @@ const SAFE_EXTENSIONS: [&str; 22] = [
     "m4a", "ogg", "opus", "flac", "wav", "pdf", "txt", "md",
 ];
 
+/// Starts the note of a download that was refused before it began: the note then is the
+/// whole status line ("Blocked: known malware source"), not the reason after "Failed:".
+pub const BLOCKED_MARK: &str = "\u{1}blocked\u{1}";
+
 /// Which download an entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EntryId {
@@ -328,6 +332,7 @@ impl Downloads {
                 Status::Missing => tr("Moved or deleted").to_owned(),
                 Status::Cancelled => tr("Cancelled").to_owned(),
                 // Why it failed, when the download knows (DRM, an expired address, a 403 …).
+                _ if note.starts_with(BLOCKED_MARK) => note[BLOCKED_MARK.len()..].to_owned(),
                 _ if !note.is_empty() => tr_fmt!("Failed: {reason}", reason = note),
                 _ => tr("Failed").to_owned(),
             };

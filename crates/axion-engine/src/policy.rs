@@ -88,6 +88,14 @@ pub trait RequestPolicy: Send + Sync {
         let _ = (opener_url, opener_frame, url, user_gesture);
         true
     }
+    /// Whether a download of `url` may start (main thread). `page_url` is the page it was
+    /// started from. `Some(reason)` cancels it before a byte is saved
+    /// ([`EngineEvent::DownloadBlocked`](crate::EngineEvent::DownloadBlocked) carries the reason,
+    /// in the words the Downloads sheet shows).
+    fn check_download(&self, url: &str, page_url: &str) -> Option<String> {
+        let _ = (url, page_url);
+        None
+    }
 }
 
 /// How a *media view* (a view that only plays one captured video source, Axion's Playlist)

@@ -4,6 +4,19 @@
 
 ### Added
 
+- Safe Browsing: a warning page before sites on a list of known phishing, malware or
+  unwanted-software hosts ("Deceptive site ahead", "Malware site ahead", "Unwanted software ahead"),
+  with Back to safety, Details, a confirmed "Visit this site anyway" (this run, or for good with
+  "Always allow this site"; private tabs keep it in memory only) and "Report a false positive"
+  (a link to the list's issue tracker). Known-bad hosts are also kept out of frames, downloads from
+  them are cancelled ("Blocked: known malware source" in the Downloads sheet) and the page-info
+  popover says "Blocked by Safe Browsing" while an exception is in force. Lists are downloaded
+  (Phishing.Database by default, editable in Settings › Privacy & Shields › Safe Browsing and
+  `[safe_browsing]`) and matched **on this computer**: no address ever leaves it, no API key is
+  needed. A conservative heuristic adds a gentle warning for addresses like
+  `https://paypal.com@evil.example` and look-alike names (mixed scripts, Cyrillic or accented twins
+  of well-known sites). `docs/features/safe-browsing.md` has the design, sizes and licences.
+
 - Touchpad gestures: a two-finger (or three-finger) sideways swipe goes back and forward with the
   page sliding along, an arrow and a spring back or out; pinch zooms the page (Wayland), Ctrl and
   the wheel zoom in steps. Settings › Keyboard › Trackpad, `[input]` and `[input.gestures]`.

@@ -69,6 +69,10 @@ System Settings for the settings).
   auto-updating, user-addable lists), plus Axion's own popup blocking, redirect and tab-under
   protection, and tracking-parameter stripping. Per-site levels (Off / Standard / Aggressive) from a
   popover on the shield in the address bar; per-site exceptions instead of weakening defaults.
+- **Safe Browsing** - a warning page before known phishing, malware and unwanted-software sites,
+  and cancelled downloads from them, matched **locally** against downloaded lists (no URL ever
+  leaves the device, no API key), with conservative lookalike and deceptive-address checks, per-site
+  exceptions and editable lists.
 - **Private browsing** - private tabs live in a separate in-memory profile and can be **locked
   behind your account password**.
 - **Password manager** - logins, cards, addresses and secure notes in an encrypted vault
@@ -147,7 +151,7 @@ User documentation lives in [`docs/`](docs/README.md):
 - [Settings reference](docs/settings.md) - every setting, with defaults and config keys.
 - [Keyboard shortcuts](docs/keyboard-shortcuts.md) - defaults and how to remap them.
 - [Network & VPN](docs/network.md) - proxies, WireGuard, Tor, the kill switch and the threat model.
-- [Features](docs/README.md#features) - [Shields](docs/features/shields.md),
+- [Features](docs/README.md#features) - [Shields](docs/features/shields.md), [Safe Browsing](docs/features/safe-browsing.md),
   [tabs and memory](docs/features/tabs-and-memory.md) (including tab groups),
   [accounts and privacy](docs/features/accounts-and-privacy.md), [passwords](docs/features/passwords.md),
   [media and Playlist](docs/features/media-and-playlist.md),

@@ -14,6 +14,12 @@ use crate::download::{DownloadInfo, DownloadOptions, DownloadState, unique_path}
 #[derive(Default)]
 pub(super) struct Downloads {
     pub options: RefCell<Option<DownloadOptions>>,
+    /// May a download start? (Safe Browsing's say; see `RequestPolicy::check_download`.)
+    pub policy: RefCell<Option<std::sync::Arc<dyn crate::RequestPolicy>>>,
+    /// Downloads the policy refused, by id (url, reason): cancelled at their first update.
+    pub refused: RefCell<HashMap<u32, (String, String)>>,
+    /// Refusals not yet reported (url, reason).
+    pub blocked_events: RefCell<Vec<(String, String)>>,
     /// Folders for downloads started with `start_download`, by address: the file goes there
     /// without asking.
     pub targets: RefCell<HashMap<String, std::path::PathBuf>>,
@@ -94,12 +100,35 @@ wrap_download_handler! {
 
         fn on_before_download(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> ::std::os::raw::c_int {
             let (Some(item), Some(callback)) = (download_item, callback) else { return 0 };
+            let policy = self.downloads.policy.borrow().clone();
+            if let Some(policy) = policy {
+                // The page the file was linked from, and the address before and after redirects.
+                let page = browser
+                    .as_deref()
+                    .and_then(|b| b.main_frame())
+                    .map(|f| string(&f.url()))
+                    .unwrap_or_default();
+                let (original, current) = (string(&item.original_url()), string(&item.url()));
+                let reason = policy.check_download(&original, &page).or_else(|| {
+                    if current != original { policy.check_download(&current, &page) } else { None }
+                });
+                if let Some(reason) = reason {
+                    tracing::info!(%current, "download refused by the policy");
+                    self.downloads.refused.borrow_mut().insert(item.id(), (current, reason));
+                    // Cancelled at its first update; nothing is saved under this name.
+                    let options = self.downloads.options.borrow().clone();
+                    let dir = options.map_or_else(std::env::temp_dir, |o| o.directory);
+                    let path: CefString = dir.join("refused-download").to_string_lossy().as_ref().into();
+                    callback.cont(Some(&path), 0);
+                    return 1;
+                }
+            }
             let mut options = self.downloads.options.borrow().clone();
             // Started by the browser for a folder of its own (the Playlist): no dialog.
             let target = {
@@ -133,6 +162,13 @@ wrap_download_handler! {
         ) {
             let Some(item) = download_item else { return };
             if item.is_valid() == 0 {
+                return;
+            }
+            if let Some((url, reason)) = self.downloads.refused.borrow_mut().remove(&item.id()) {
+                if let Some(callback) = callback {
+                    callback.cancel();
+                }
+                self.downloads.blocked_events.borrow_mut().push((url, reason));
                 return;
             }
             let info = info(item);

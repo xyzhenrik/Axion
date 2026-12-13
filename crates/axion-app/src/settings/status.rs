@@ -67,6 +67,30 @@ pub struct FilterListsView {
     pub resources: axion_shields::ResourceInfo,
 }
 
+/// What the Safe Browsing rows know: the update's state, when the lists were last downloaded
+/// and what is loaded of each list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SafeListsView {
+    pub status: axion_safebrowsing::UpdateStatus,
+    pub updated_at: Option<u64>,
+    pub lists: Vec<axion_safebrowsing::ListInfo>,
+}
+
+/// The update row's text and whether it is an error, for `now`.
+pub fn safe_status_text(view: &SafeListsView, now: u64) -> (String, bool) {
+    use axion_safebrowsing::UpdateStatus as S;
+    match &view.status {
+        S::Running => (tr("Updating…").to_owned(), false),
+        S::Failed { failed } => (could_not_reach(failed), true),
+        S::Done { failed, .. } if !failed.is_empty() => (could_not_reach(failed), true),
+        S::Done { at, .. } => (ago(now, *at).updated(), false),
+        S::Idle => match view.updated_at {
+            Some(at) => (ago(now, at).updated(), false),
+            None => (tr("Not updated yet").to_owned(), false),
+        },
+    }
+}
+
 /// "Resources: 51 scriptlets, 49 redirect resources (uBlock Origin 1.77.4)" (nothing before
 /// the resources are loaded).
 pub fn resources_status_text(info: &axion_shields::ResourceInfo) -> Option<String> {

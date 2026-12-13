@@ -120,3 +120,19 @@ dl.facts dd { overflow-wrap: anywhere; }
 .split nav .row { border: 0; border-radius: 10px; margin: 2px 6px; padding: 7px 10px; min-height: 0; }
 @media (max-width: 720px) { .split { grid-template-columns: 1fr; } main { padding: 16px 12px 40px; }
 }
+
+/* The Safe Browsing warning (axion://warning/): a full page, red for known bad sites and a
+   gentler amber for addresses that only look deceptive. */
+body.warn-hard { --warn: var(--red); background: color-mix(in srgb, var(--red) 12%, var(--bg)); }
+body.warn-soft { --warn: #c77700; background: color-mix(in srgb, #c77700 10%, var(--bg)); }
+@media (prefers-color-scheme: dark) { body.warn-soft { --warn: #ffb340; } }
+main.warn-page { max-width: 38em; margin: 0 auto; padding: 12vh 24px 48px; }
+.warn-glyph { width: 64px; height: 64px; fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+main.warn-page h1 { font-size: 30px; font-weight: 650; margin: 12px 0 8px; color: var(--warn); letter-spacing: -0.01em; }
+.warn-body { font-size: 15px; margin: 0 0 22px; }
+.warn-actions { margin-bottom: 18px; }
+.warn-small { display: flex; gap: 18px; flex-wrap: wrap; margin: 8px 0 16px; }
+button.link { border: 0; background: none; padding: 0; color: var(--sec); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+.warn-details[hidden], .warn-confirm[hidden] { display: none; }
+.warn-confirm { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+body.warn-hard button.btn.primary { background: var(--warn); border-color: var(--warn); }

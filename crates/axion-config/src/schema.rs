@@ -57,6 +57,7 @@ pub struct Config {
     pub updates: Updates,
     pub extensions: Extensions,
     pub security: crate::Security,
+    pub safe_browsing: crate::SafeBrowsing,
     pub preferences: crate::Preferences,
     pub spellcheck: crate::Spellcheck,
     pub internal: crate::Internal,
