@@ -6,6 +6,8 @@
 
 mod memory;
 mod processes;
+#[cfg(windows)]
+pub mod win;
 
 use std::time::{Duration, Instant};
 

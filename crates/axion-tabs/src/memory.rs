@@ -5,6 +5,7 @@
 //! Reading `smaps_rollup` walks page tables, which takes milliseconds for big renderers, so
 //! measuring happens on a background thread.
 
+#[cfg(not(windows))]
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,17 +47,33 @@ impl MemoryMonitor {
 }
 
 /// Total physical memory in bytes.
+#[cfg(windows)]
+pub fn system_memory() -> Option<u64> {
+    crate::win::system_memory()
+}
+
+/// Total physical memory in bytes.
+#[cfg(not(windows))]
 pub fn system_memory() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     kilobytes(&text, "MemTotal:").map(|kb| kb * 1024)
 }
 
+#[cfg_attr(windows, allow(dead_code, reason = "Linux (/proc) only"))]
 pub(crate) fn kilobytes(text: &str, key: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.starts_with(key))?;
     line[key.len()..].split_whitespace().next()?.parse().ok()
 }
 
+/// Windows has no PSS: the sum of the private working sets (see `crate::win`).
+#[cfg(windows)]
+fn process_tree_pss(root: u32) -> Option<u64> {
+    let total: u64 = crate::win::tree(root).iter().map(|p| p.memory).sum();
+    (total > 0).then_some(total)
+}
+
 /// Sum of PSS over `root` and its descendants, from `/proc` (Linux).
+#[cfg(not(windows))]
 fn process_tree_pss(root: u32) -> Option<u64> {
     let mut parents: HashMap<u32, u32> = HashMap::new();
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
@@ -91,6 +108,7 @@ fn process_tree_pss(root: u32) -> Option<u64> {
 
 /// The parent pid from `/proc/<pid>/stat` ("pid (comm) state ppid …"; comm may contain spaces
 /// and parentheses, so parse after the last ')').
+#[cfg_attr(windows, allow(dead_code, reason = "Linux (/proc) only"))]
 pub(crate) fn parent_of(stat: &str) -> Option<u32> {
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(1)?.parse().ok()
@@ -108,7 +126,7 @@ mod tests {
 
     #[test]
     fn measures_this_process() {
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", windows)) {
             assert!(process_tree_pss(std::process::id()).is_some_and(|b| b > 0));
             assert!(system_memory().is_some_and(|b| b > 0));
         }
