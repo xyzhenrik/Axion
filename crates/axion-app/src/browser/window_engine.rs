@@ -149,6 +149,9 @@ impl Engine for WindowEngine {
     fn set_hidden(&mut self, view: ViewId, hidden: bool) {
         self.engine.borrow_mut().set_hidden(view, hidden);
     }
+    fn repaint(&mut self, view: ViewId) {
+        self.engine.borrow_mut().repaint(view);
+    }
     fn set_page_script(&mut self, script: Option<String>) {
         self.engine.borrow_mut().set_page_script(script);
     }

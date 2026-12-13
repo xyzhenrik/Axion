@@ -580,6 +580,9 @@ pub trait Engine {
     fn resize(&mut self, view: ViewId, size: ViewSize);
     /// Hidden views stop rendering and get throttled (background tabs).
     fn set_hidden(&mut self, view: ViewId, hidden: bool);
+    /// Asks Chromium to paint the view's page again (after its GPU process was replaced, so
+    /// no tab keeps a stale or blank frame).
+    fn repaint(&mut self, view: ViewId);
     /// JavaScript run in every frame of every view as it starts loading (`None`: nothing);
     /// not in Axion's own pages. It can talk back with console messages starting with
     /// [`PAGE_MESSAGE_PREFIX`].

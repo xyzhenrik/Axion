@@ -299,6 +299,92 @@ impl ProcessMonitor {
     }
 }
 
+/// The process id of Chromium's GPU process below `root`, read from `/proc` without the
+/// memory counters (`None` where there is none, or no `/proc`).
+pub fn gpu_process(root: u32) -> Option<u32> {
+    let dir = std::fs::read_dir("/proc").ok()?;
+    let mut stats: HashMap<u32, Stat> = HashMap::new();
+    for entry in dir.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if let Some(stat) =
+            std::fs::read_to_string(entry.path().join("stat")).ok().and_then(|s| parse_stat(&s))
+        {
+            stats.insert(pid, stat);
+        }
+    }
+    let kind_of = |pid: u32| {
+        let line = std::fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        classify(&line, false).0
+    };
+    for (&pid, &stat) in &stats {
+        if pid == root || !in_tree(&stats, pid, root) {
+            continue;
+        }
+        match kind_of(pid) {
+            ProcessKind::Gpu => return Some(pid),
+            ProcessKind::Zygote
+                if stat.threads > 1
+                    && stats.contains_key(&stat.parent)
+                    && kind_of(stat.parent) == ProcessKind::Zygote
+                    && classify_forked(&thread_names(pid), true) == ProcessKind::Gpu =>
+            {
+                return Some(pid);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Watches that Chromium's GPU process keeps running. Chromium starts a new one itself after a
+/// crash (and falls back to software after too many); this notices the change so the browser
+/// can repaint every page. Reads `/proc` every `interval` on a background thread.
+pub struct GpuWatch {
+    restarts: Arc<AtomicU32>,
+}
+
+impl GpuWatch {
+    /// Starts watching every `interval`; nothing runs for a zero interval.
+    pub fn start(interval: Duration) -> Self {
+        let restarts = Arc::new(AtomicU32::new(0));
+        if interval.is_zero() {
+            return Self { restarts };
+        }
+        let shared = Arc::clone(&restarts);
+        let spawned = std::thread::Builder::new().name("gpu-watch".into()).spawn(move || {
+            let mut known: Option<u32> = None;
+            loop {
+                // Stops with the browser.
+                if Arc::strong_count(&shared) == 1 {
+                    return;
+                }
+                std::thread::sleep(interval);
+                let now = gpu_process(std::process::id());
+                if let Some(before) = known
+                    && now.is_some_and(|n| n != before)
+                {
+                    tracing::warn!(before, ?now, "Chromium's GPU process ended and was replaced");
+                    shared.fetch_add(1, Ordering::Relaxed);
+                }
+                // A missing process (between the crash and its replacement) keeps the last id,
+                // so the replacement counts once.
+                if now.is_some() {
+                    known = now;
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::warn!("GPU process watching unavailable: {e}");
+        }
+        Self { restarts }
+    }
+
+    /// How many times the GPU process was replaced since the start.
+    pub fn restarts(&self) -> u32 {
+        self.restarts.load(Ordering::Relaxed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

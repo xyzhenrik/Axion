@@ -10,7 +10,7 @@ mod processes;
 use std::time::{Duration, Instant};
 
 pub use memory::{MemoryMonitor, system_memory};
-pub use processes::{ProcessInfo, ProcessKind, ProcessMonitor, ProcessSampler};
+pub use processes::{GpuWatch, ProcessInfo, ProcessKind, ProcessMonitor, ProcessSampler};
 
 /// Where a tab is in its life.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

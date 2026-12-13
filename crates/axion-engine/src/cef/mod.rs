@@ -1260,6 +1260,12 @@ impl Engine for CefEngine {
         host.was_hidden(hidden as _);
     }
 
+    fn repaint(&mut self, view: ViewId) {
+        if let Some(host) = self.host(view) {
+            host.invalidate(PaintElementType::default());
+        }
+    }
+
     fn set_focus(&mut self, view: ViewId, focused: bool) {
         if let Some(host) = self.host(view) {
             host.set_focus(focused as _);
