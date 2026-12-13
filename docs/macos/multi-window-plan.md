@@ -530,6 +530,161 @@ What step 3 needs:
   (the `FirstWindow` part), `process.config_hub.config()` as its copy, `load_keymap`, no
   `restore_session`, no driver role.
 
+## Step 3 done: windows in the process, behind `window.in_process` (2026-12-13)
+
+Plan steps 3 and 4 and the core of 5 in one go, behind a switch that is **off by default**
+(`[window] in_process = false`): with it off every window is still a process of its own and the
+behaviour is the old one (same code path, same log lines; checked against a start-page run of the
+main binary: the INFO/WARN sequence matches up to the step 1 log-target change and the
+background threads' order). Step 5 flips the default. Code: `crates/axion-app/src/main.rs`
+(`App`), `browser/windows.rs` (module docs: the whole flow), `browser/shared.rs` (`ViewOwners`
+routing), `browser/window_engine.rs` (`pump`), `browser/process.rs` (`Process::open_window`),
+`worker_port.rs`. Commits: event routing; windows in the process; last-tab fix and test aids.
+
+What changed:
+
+- **Engine events are routed by owner.** `EngineEvent::view()` (axion-engine) names the view
+  an event is about (the opener for `NewViewRequested`/`PopupOpened`, none for downloads,
+  `ProfileCookies`, `SiteData`). The driver window drains the engine once per loop iteration
+  (`WindowEngine::pump`; the `App` pumps the driver first) and `ViewOwners::route` sorts every
+  event into its owner window's queue; view-less events and views without an owner (DevTools,
+  closed views) go to the driver; a popup is registered for its opener's window; a closed view
+  leaves the table with its `Closed` event (which still reaches the window that had it). Each
+  window's existing event loop (`pump_engine`) now takes its queue instead of the whole drain.
+  This is the plan's `Process::pump` in effect (one drain per iteration, one place), kept inside
+  the driver's pump so one window behaves exactly as before. Unit tests for the table.
+- **`App` holds the windows** (`Vec<Browser>`): window events by winit `WindowId` (main window,
+  PiP, Document PiP), `about_to_wait` ticks every window (driver first) and sleeps until the
+  earliest wakeup of all (any window that wants to run at once makes the loop poll). Exit rules:
+  the last window closing, Quit (`quit_app`), an account switch or update relaunch quit the
+  process (every window hides, the driver quits as before: `flush_for_exit` once, CEF shuts
+  down once); any other window close (its close button, Close Window, its last tab moved or
+  closed, `--quit-after`) closes only that window (`Browser::close_window`): its settings are
+  published, its playlist positions flushed, every view it owns closed, its `ViewOwners`
+  entries and worker answers forgotten, and the window dropped (surface, compositor, UI). When
+  the driver closes, the next window takes the role with the session bookkeeping
+  (`saved_session`, the session guard, the late read in flight, retries, recovery dump state,
+  the link window, the download notice, lifecycle tick, `window.toml` state).
+- **New windows in the process** (`window.in_process = true`): Open Tab in New Window, New
+  Window, New Private Window and launches that ask for a window (`launch_new_window`,
+  `launch_empty_new_window` through the instance inbox) push a `WindowRequest`; the loop opens
+  it in the same iteration (`Browser::open_requested`): `Process::open_window` makes the winit
+  window (same attributes, app id `axion`, custom decorations, transparency, icon; size and
+  place from the source as the process path did: `new_window_size`, `offset_place`, maximized
+  where it was) and its surface on the process's instance/adapter/device (format and alpha
+  picked as for the first window, `AutoVsync`), then `Browser::open` builds the window on the
+  shared process with a settings copy from the `ConfigHub`, its own keymap, its own UI trees,
+  compositor and kit host; it is not the driver and restores no session.
+- **Moving a tab (`adopt_view`)**: `detach_tab` in the source takes the `Tab` out
+  (`Tabs::take`: no "reopen closed tab" entry), ends PiP / page fullscreen / Find for it, moves
+  the per-view state (page colour, page IME, autofill forms, reader tools, dialogs' clicked
+  through certificates and flood guard, history replay, start page URL, renderer reload stamp,
+  playlist pending/sniffed/tracked) to the target and fixes the source's selection without
+  hiding the moved view; `adopt_moved_tab` in the target registers the view for it, inserts
+  the tab and runs the usual "active tab changed" path, which unhides the view, resizes it to
+  the new window's page rect and scale (`WasResized` + `NotifyScreenInfoChanged`) and focuses
+  it, then asks for a frame. No reload: the renderer, video position, form contents, scroll and
+  JS state stay. The source closes when the tab was its only one. Private tabs move into a
+  private window. **Page textures are not copied:** a page frame is a `wgpu::Texture` on the
+  process's one device (dmabuf import and software upload alike), the engine hands it out per
+  view (`engine.frame(view)`), and every window's compositor makes its own view/bind group of
+  it, so the new window draws the tab's last frame in its first present (stretched for the one
+  or two frames until Chromium sends one at the new size). The grow-from-the-tab spring is not
+  done (step 5).
+- **Shared polls**: the list and suggestion workers answer the window that asked: each window
+  holds a port (`ListPort`/`SuggestPort`), its requests carry the window in the top bits of the
+  generation (`worker_port::tag`; window 0's generations are unchanged), the workers keep the
+  newest request per window (and channel), and the polling port keeps other windows' answers for
+  them. Services whose answers belong to a user action (downloads' events, extensions, importer,
+  export, folder sync, updater, default-browser check, passkeys) are polled by one window per
+  iteration: the one the user focused last, else the driver (`Browser::polls_services`); their
+  settings changes reach the other windows through the hub. The driver alone hands the engine
+  the preferences, sites' choices and remembered permissions, polls the network route and the
+  window-process cookie sync, and runs the vault's clipboard timer.
+- **Account caches** (the minimal safe set): **site permissions** (`SitePermissions`: decisions
+  and per-view permission state, so it follows a moved view by itself) and **site zoom** are
+  process handles (`Process::site_permissions`, `site_zoom`); the sites' own settings rows are
+  re-read when another window changed them (`Process::site_rows` generation); the lock state
+  already followed the shared vault (`sync_account_lock`). Per window and fine that way: pure
+  caches that fill themselves (favicons from disk, avatars, svg icons, now-playing art), the
+  desktop theme watcher, the clipboard, translation helper views and the start page's weather
+  and thumbnail workers. A second window's playlist only reads the list (the driver owns the
+  running downloads' reset at the start).
+- **Test aids** (for windows opened in the process): `AXION_INPROC_CAPTURE=png`
+  (+`_AFTER_MS`, the process keeps running), `AXION_INPROC_OPEN=steps` (+`_AFTER_MS`, the
+  `--open` steps, plus `toggle-background-links` which flips a setting as its switch does),
+  `AXION_INPROC_QUIT_AFTER_MS`, `AXION_INPROC_TYPE_PROBE`. New nwtrace marks: `inproc.requested`,
+  `inproc.open`, `inproc.window_created`, `inproc.surface_configured`, `inproc.window_built`,
+  `inproc.adopted`; "done" is `adopt.first_frame_after_reveal` (the new window's first present).
+
+### Measurements (release, switch on, median of 5, ms since the click)
+
+Throwaway profile/config/device key/`XDG_DATA_HOME`, private `XDG_RUNTIME_DIR`,
+`desktop_integration = false`, `AXION_NO_FOCUS=1`, mute-audio; a local video page (two tabs, the
+playing video moves).
+
+| Stage (since click) | X11 NVIDIA | Wayland NVIDIA (GPU frames) | Wayland Radeon |
+|---|---:|---:|---:|
+| winit window created | 0.6 | 10.6 | 11.0 |
+| surface configured | 41.7 | 15.1 | 13.4 |
+| UI + fonts (`new.ui`) | 49.9 | 23.2 | 21.7 |
+| compositor | 54.3 | 28.0 | 25.4 |
+| chrome, sheets, kit host | 79.7 | 54.0 | 51.8 |
+| window built + tab adopted | 80.6 | 54.9 | 52.8 |
+| **first frame with the page** | **100.8** | **75.3** | **74.2** |
+| runs | 92.7-105.8 | 67.5-76.0 | 65.7-76.3 |
+
+Old process path in the same setup (switch off): 623 ms (one run, X11 NVIDIA). Target 100 ms:
+met on Wayland with ~25 ms margin, at the line on X11 (the X11 swapchain costs ~40 ms there;
+the process path measured 25 ms for it on an idle machine). What is left of the time: ~26 ms to
+build the chrome, sheets and kit host per window (fonts, glass pipelines, chrome tree: shared
+pipelines/fonts would save ~15-20), and ~20 ms from the adoption to the first present (one loop
+iteration with layout of a fresh UI).
+
+### Test evidence (switch on, X11 NVIDIA unless noted)
+
+- Video moved while playing: the page's title (`currentTime`, a per-load counter in
+  `sessionStorage`, an input's value) went `t=4.4 ... t=4.9 ... t=18.9` across the move, always
+  `loads=1` (no reload); also on Wayland NVIDIA with GPU frames (dmabuf path).
+- Typing in the second window: the typing probe typed `hello` into the moved page's field; the
+  title showed `f=hello` and the capture shows it.
+- Settings in the second window (`toggle-background-links`) -> the first window logged
+  `applying settings changed in another window window=0 generation=1` 250 ms later.
+- First window closed (`--quit-after`) while the second stayed: `closing a window window=0`,
+  `the process's work moves to another window from=0 to=1`, the process went on (video still
+  advancing); the last window closed -> `shut down ms=38` (limit 450); restart restored the
+  moved tab (`session restored tabs=1`: the new driver's session).
+- `kill -9` with both windows open, after the session debounce: restart restored the driver's
+  tab (the other window's tab is lost: step 6).
+- Captures of both windows (`--capture` for the first, `AXION_INPROC_CAPTURE` for the second):
+  layouts correct, no overlap, the second shows the moved video page at full size.
+- Switch off: Open Tab in New Window still spawns the window process and hands the tab off
+  (623 ms), tests: axion-app 1028 passed (3 ignored), axion-kit 139 + integration, axion-config
+  105; clippy `-D warnings` and fmt clean.
+
+### Known gaps and risks (for steps 4-7)
+
+- **Frame pacing**: every surface is `AutoVsync` (Fifo); a window's acquire can block the loop
+  for up to a refresh when its swapchain is full. With both windows on one monitor this paces
+  the loop at the refresh as before; windows on monitors with different rates, or a hidden
+  window whose present blocks, are not handled yet (Mailbox per window, or acquire with a
+  timeout).
+- **Session**: the driver's tabs only (a non-driver window never writes it); a crash loses the
+  other windows' tabs. Step 6: a window list.
+- **Memory budget / lifecycle planner**: the driver's tabs only. Step 6: one planner.
+- The engine-wide frame rate follows the last window that set it (monitor refresh, Energy
+  Saver); `set_color_scheme` likewise.
+- Not moved with a tab: pending page dialogs, page clipboard reads, an open autofill popup or
+  permission prompt (they stay with/close in the source), private tabs' favicons (not on disk).
+- Search Everything's open-tabs source is replaced by each window's own list (last writer
+  wins). Two windows with unsaved settings edits at once: the later one's copy wins (the earlier
+  window's unsaved edit is overwritten when it applies the other's). The shared "link window"
+  for fullscreen links, focus raise of a window opened for a launch, and the X11 offset/Wayland
+  spring placement are step 6. Window state (`window.toml`) is the driver's.
+- Captures of a minimized second window on native Wayland are not taken (no frame callbacks
+  for a minimized surface); captures work on X11.
+- One process for all windows: a panic takes every window down (as planned).
+
 ## Implemented now
 
 - `AXION_TRACE_NEWWINDOW` instrumentation (above), kept.
