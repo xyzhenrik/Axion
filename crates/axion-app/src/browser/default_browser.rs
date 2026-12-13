@@ -25,42 +25,47 @@ impl Browser {
     /// Asks the desktop who the default browser is (the answer arrives through `pump`).
     pub(super) fn start_default_browser_check(&mut self) {
         if cfg!(target_os = "linux") {
-            self.default_browser.service.refresh();
+            self.default_browser.borrow_mut().service.refresh();
         }
     }
 
     /// What the General page and the first-run step show.
     pub(super) fn default_browser_view(&self) -> DefaultBrowserView {
         DefaultBrowserView {
-            state: self.default_browser.state.clone(),
-            busy: self.default_browser.service.is_busy(),
-            error: self.default_browser.error.clone(),
+            state: self.default_browser.borrow().state.clone(),
+            busy: self.default_browser.borrow().service.is_busy(),
+            error: self.default_browser.borrow().error.clone(),
         }
     }
 
     /// Makes Axion the default browser (Settings, the first-run step).
     pub(super) fn make_default_browser(&mut self) {
-        self.default_browser.error = None;
-        self.default_browser.service.make_default();
+        let mut default_browser = self.default_browser.borrow_mut();
+        default_browser.error = None;
+        default_browser.service.make_default();
+        drop(default_browser);
         self.sync_default_browser_views();
     }
 
     /// Takes the answers of finished jobs.
     pub(super) fn poll_default_browser(&mut self) {
-        while let Some(done) = self.default_browser.service.poll() {
+        loop {
+            let Some(done) = self.default_browser.borrow_mut().service.poll() else { break };
+            let mut default_browser = self.default_browser.borrow_mut();
             match done {
-                Done::State(state) => self.default_browser.state = Some(state),
+                Done::State(state) => default_browser.state = Some(state),
                 Done::Made(Ok(state)) => {
-                    self.default_browser.state = Some(state);
-                    self.default_browser.error = None;
+                    default_browser.state = Some(state);
+                    default_browser.error = None;
                 }
                 Done::Made(Err(reason)) => {
                     tracing::warn!(%reason, "could not make Axion the default browser");
-                    self.default_browser.error = Some(reason);
+                    default_browser.error = Some(reason);
                     // Ask again: the desktop may have changed it after all.
-                    self.default_browser.service.refresh();
+                    default_browser.service.refresh();
                 }
             }
+            drop(default_browser);
             self.sync_default_browser_views();
         }
     }

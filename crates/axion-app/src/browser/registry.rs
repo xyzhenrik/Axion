@@ -75,7 +75,7 @@ impl Browser {
                 .store
                 .as_ref()
                 .is_some_and(|s| s.downloads(1).is_ok_and(|d| !d.is_empty())),
-            has_password: self.passwords.has_password(),
+            has_password: self.passwords.borrow().has_password(),
             playlist_ok: self.store.is_some() && self.tabs.active().is_some_and(|t| !t.private),
             toolbar_customised: self.config.toolbar != axion_config::Toolbar::default(),
             playback_speeds: self.config.media.playback_speeds.clone(),
@@ -97,7 +97,7 @@ impl Browser {
                 facts.setting_is_default = self.settings.is_default(*setting, &self.config);
             }
             MenuTarget::Extension(i) => {
-                facts.extension_enabled = self.extensions.views().get(*i).is_some_and(|e| e.enabled);
+                facts.extension_enabled = self.extensions.borrow().views().get(*i).is_some_and(|e| e.enabled);
             }
             MenuTarget::Field(node) => {
                 let state = self.ui.field_edit_state(*node);

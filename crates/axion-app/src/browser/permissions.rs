@@ -280,7 +280,7 @@ impl Browser {
         match request {
             Some(request) if self.permissions.prompt.shown() != Some((request.view, request.id)) => {
                 // One prompt under the address field at a time.
-                self.passwords.hide_prompt(Some(request.view), true);
+                self.passwords.borrow_mut().hide_prompt(Some(request.view), true);
                 let picker = self.engine.screen_share_has_picker();
                 let sources = self.permissions.picks.get(&request.id).map(|p| p.data.clone());
                 self.permissions.prompt.show(&request, picker, sources);

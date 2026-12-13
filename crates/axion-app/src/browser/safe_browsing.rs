@@ -93,6 +93,13 @@ impl Browser {
             state: axion_engine::DownloadState::Failed,
         };
         let note = format!("{}{reason}", crate::downloads::BLOCKED_MARK);
-        self.downloads.update_noted(info, &note, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().update_noted(
+            info,
+            &note,
+            self.store.as_ref(),
+            &self.config,
+            unix_now(),
+            false,
+        );
     }
 }

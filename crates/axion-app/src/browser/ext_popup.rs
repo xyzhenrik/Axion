@@ -90,7 +90,7 @@ impl Browser {
             return;
         }
         self.close_extension_popup();
-        let Some(ext) = self.extensions.get(id).cloned() else { return };
+        let Some(ext) = self.extensions.borrow().get(id).cloned() else { return };
         if ext.broken || !ext.enabled {
             return;
         }
@@ -448,7 +448,8 @@ impl Browser {
         if aid == "extension-popup" {
             self.ui.layout();
             let anchor = self.extensions_anchor();
-            if let Some(id) = self.extensions.views().iter().find(|e| e.has_popup()).map(|e| e.id.clone()) {
+            let got = self.extensions.borrow().views().iter().find(|e| e.has_popup()).map(|e| e.id.clone());
+            if let Some(id) = got {
                 self.extension_clicked(&id, anchor);
             }
         } else if let Some(at) = aid.strip_prefix("ext-click:") {

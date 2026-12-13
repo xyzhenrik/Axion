@@ -103,7 +103,7 @@ impl Browser {
     /// Refreshes whatever list shows history or downloads (the sheets, the sidebar panel).
     pub(super) fn refresh_lists(&mut self) {
         self.refresh_sheet(SheetKind::History, true);
-        self.downloads.touch();
+        self.downloads.borrow_mut().touch();
         self.refresh_download_rows();
         if let Some((panel, _)) = self.panel {
             self.show_panel_with(panel, true);
@@ -364,7 +364,7 @@ impl Browser {
         // A blue square as example.org's icon.
         let rgba: Vec<u8> = (0..32 * 32).flat_map(|_| [0x2D, 0x7B, 0xF0, 0xFF]).collect();
         self.favicons.insert("https://example.org/", "https://example.org/favicon.png", 32, 32, &rgba, false);
-        self.downloads.mark_seen();
+        self.downloads.borrow_mut().mark_seen();
         self.refresh_lists();
         self.home.icons_changed();
         self.update_home();

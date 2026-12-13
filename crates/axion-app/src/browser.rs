@@ -405,7 +405,7 @@ pub struct Browser {
     /// The toolbar's popovers on the kit (`screens::popovers`): which one is open.
     popovers: screens::popovers::PopoverUi,
     /// The privacy network: connections, routes, the kill switch (see `crate::network`).
-    net: crate::network::NetworkState,
+    net: Shared<crate::network::NetworkState>,
     /// The Tor circuit of the page, from the circuit button.
     /// The Tor circuit popover is open (`browser/screens/circuit.rs`).
     circuit_open: bool,
@@ -416,7 +416,7 @@ pub struct Browser {
     conf_chooser: crate::network::ConfChooser,
     downloads_ui: screens::downloads::DownloadsUi,
     /// Chrome extensions: the installed list, and the popover of the toolbar's puzzle piece.
-    extensions: Extensions,
+    extensions: Shared<Extensions>,
     /// The open extension popup (its own off-screen view) and the card it is drawn in.
     ext_popup: Option<ext_popup::ExtPopup>,
     ext_popup_card: ExtensionPopupCard,
@@ -432,7 +432,7 @@ pub struct Browser {
     select_list: Dropdown,
     web_select: Option<(ViewId, crate::web_select::Open)>,
     autofill: crate::autofill::Autofill,
-    updater: Updater,
+    updater: Shared<Updater>,
     update_alert: UpdateAlert,
     print_dialog: PrintDialog,
     shot: ShotTool,
@@ -442,7 +442,7 @@ pub struct Browser {
     /// The list sheet whose "Delete N entries?" confirmation the alert shows.
     sheet_delete_confirm: Option<crate::list_sheet::SheetKind>,
     /// What the GPU session actually uses (Settings › Hardware, diagnostics).
-    hardware_status: crate::hardware::Status,
+    hardware_status: Shared<crate::hardware::Status>,
     /// When the first automatic update check runs (a moment after start; none when not due).
     update_check_at: Option<Instant>,
     /// The running update's progress lines are refreshed on this schedule (and the bar moves).
@@ -538,12 +538,12 @@ pub struct Browser {
     now_playing: Option<ViewId>,
     /// The Now Playing card's artwork.
     now_art: ArtStore,
-    mpris: Option<Mpris>,
+    mpris: Option<Shared<Mpris>>,
     /// The desktop notification for failed media downloads (started with the first failure).
     download_notice: Option<crate::download_notice::Notifier>,
-    memory: MemoryMonitor,
+    memory: Handle<MemoryMonitor>,
     /// Axion's own pages (task manager, bookmark manager, flags ...), see `internal_pages.rs`.
-    internal: crate::internal::State,
+    internal: Shared<crate::internal::State>,
     lifecycle_checked: Instant,
     /// What the profile holds of the session now (`None` before the first write): the session is
     /// written when what is open differs from it, so no change of tabs or groups can be missed.
@@ -561,9 +561,9 @@ pub struct Browser {
     /// The unsaved state the last recovery dump held (so a stuck session dumps it once).
     session_dumped: Option<SessionSnapshot>,
     settings: SettingsPanel,
-    passwords: Passwords,
+    passwords: Shared<Passwords>,
     /// Passkeys: WebAuthn ceremonies of the tabs (their credentials live in `passwords`).
-    passkeys: crate::passkeys::Passkeys,
+    passkeys: Shared<crate::passkeys::Passkeys>,
     /// The Passwords panel (in the window's kit; the vault is `passwords`).
     passwords_panel: PasswordsPanel,
     /// History and Downloads as sheets (`general.list_sheets`).
@@ -595,13 +595,13 @@ pub struct Browser {
     /// The open sidebar panel, and whether its clear button asks for confirmation.
     panel: Option<(Panel, bool)>,
     favicons: Favicons,
-    downloads: Downloads,
+    downloads: Shared<Downloads>,
     /// Importing from other browsers into this account's store.
-    importer: Importer,
+    importer: Shared<Importer>,
     /// Exporting and importing bookmarks and history as files.
-    exchanger: crate::exchange::Exchanger,
+    exchanger: Shared<crate::exchange::Exchanger>,
     /// Optional encrypted sync through a folder.
-    sync: crate::sync::SyncRunner,
+    sync: Shared<crate::sync::SyncRunner>,
     /// History and bookmarks; `None` if the database couldn't be opened (browsing still works).
     store: StoreHandle,
     /// Sites' remembered page zoom (see `zoom`).
@@ -612,7 +612,7 @@ pub struct Browser {
     parked: Tabs,
     private_mode: bool,
     /// The accounts file and the account this window shows.
-    accounts: Accounts,
+    accounts: Shared<Accounts>,
     account_id: String,
     add_account: AddAccountSheet,
     /// The sheet that names a tab group.
@@ -669,7 +669,7 @@ pub struct Browser {
     /// Set in an extra window (`--new-window`): its Chromium data directory, removed at quit.
     window_profile: Option<PathBuf>,
     /// Shares the logins (cookies) with the account's other windows (see `crate::cookie_sync`).
-    window_sync: Option<window_sync::WindowSync>,
+    window_sync: Option<Shared<window_sync::WindowSync>>,
     /// An extra window opens its first pages unloaded and loads them once it has the account's
     /// cookies, or at this time at the latest (`general.window_cookie_wait_ms`).
     load_hold: Option<Instant>,
@@ -699,7 +699,7 @@ pub struct Browser {
     /// Wakes the event loop when a drag out of the window ends (`Options::waker`).
     drag_waker: Option<axion_engine::cef::Waker>,
     /// Who the system's default browser is, and the hint to change it.
-    default_browser: default_browser::DefaultBrowser,
+    default_browser: Shared<default_browser::DefaultBrowser>,
     /// What `window.toml` holds (or will hold once `window_state_dirty` is due).
     window_state: axion_config::WindowState,
     window_state_dirty: Option<Instant>,
@@ -847,7 +847,6 @@ impl Browser {
         let process::Startup {
             accounts_file,
             config_file,
-            accounts,
             account_id,
             paths,
             mut config,
@@ -870,26 +869,10 @@ impl Browser {
             adapter,
             device,
             queue,
-            hardware_status,
             profile,
             window_profile,
-            downloads,
-            extensions,
             https_state,
-            net,
-            passwords,
-            media_service,
-            internal,
-            window_sync,
             update_check_at,
-            updater,
-            mpris,
-            memory,
-            passkeys,
-            exchanger,
-            sync,
-            importer,
-            default_browser,
         } = startup;
         let mut engine = process.window_engine();
         let desktop_theme = DesktopTheme::start();
@@ -917,7 +900,7 @@ impl Browser {
         let palette = CommandPalette::default();
         let lock_screen = LockScreen::default();
         let mut settings = SettingsPanel::new();
-        settings.set_hardware(hardware_status.clone());
+        settings.set_hardware(process.hardware_status.borrow().clone());
         let history_sheet = crate::list_sheet::ListSheet::new();
         let lock = PrivateLock::new();
         let mut favicons = Favicons::new(device.clone(), queue.clone(), Some(profile.join("favicons")));
@@ -930,9 +913,9 @@ impl Browser {
         let migrated = home.migrate(&mut config);
         crate::nwtrace::mark("new.home");
         engine.set_internal_pages(Some(Arc::new(crate::media_view::Chain(vec![
-            internal.hub.clone(),
+            process.internal.borrow().hub.clone(),
             home.service(),
-            media_service.clone(),
+            process.media_service.clone(),
             Arc::new(crate::network::NetworkPages),
             reading.engine_pages(),
         ]))));
@@ -1004,14 +987,14 @@ impl Browser {
             safe_status: axion_safebrowsing::UpdateStatus::Idle,
             next_blocked_download: 0,
             popovers: screens::popovers::PopoverUi::default(),
-            net,
+            net: process.net.clone(),
             circuit_open: false,
             circuit_refreshed: Instant::now(),
             chip_shown: None,
             conf_chooser: crate::network::ConfChooser::default(),
             reading,
             downloads_ui: Default::default(),
-            extensions,
+            extensions: process.extensions.clone(),
             ext_popup: None,
             ext_popup_card,
             extensions_details: None,
@@ -1021,14 +1004,14 @@ impl Browser {
             select_list,
             web_select: None,
             autofill: crate::autofill::Autofill::new(),
-            updater,
+            updater: process.updater.clone(),
             update_alert,
             print_dialog,
             shot,
             snap: capture::CaptureState::default(),
             gpu_confirm: false,
             sheet_delete_confirm: None,
-            hardware_status,
+            hardware_status: process.hardware_status.clone(),
             update_check_at,
             update_progress_at: Instant::now(),
             update_progress_tick: 0,
@@ -1084,10 +1067,10 @@ impl Browser {
             frame_stats: FrameStats::default(),
             now_playing: None,
             now_art: ArtStore::default(),
-            mpris,
+            mpris: process.mpris.clone(),
             download_notice: None,
-            internal,
-            memory,
+            internal: process.internal.clone(),
+            memory: process.memory.clone(),
             lifecycle_checked: Instant::now(),
             saved_session: None,
             session_checked: Instant::now(),
@@ -1098,8 +1081,8 @@ impl Browser {
             session_waker: options.waker.clone(),
             session_dumped: None,
             settings,
-            passwords,
-            passkeys,
+            passwords: process.passwords.clone(),
+            passkeys: process.passkeys.clone(),
             passwords_panel: PasswordsPanel::new(),
             history_sheet,
             list_worker: process.list_worker.clone(),
@@ -1117,22 +1100,22 @@ impl Browser {
             site_zoom: SiteZoom::load(process.store.as_ref()),
             store: process.store.clone(),
             favicons,
-            downloads,
-            exchanger,
-            sync,
-            importer,
+            downloads: process.downloads.clone(),
+            exchanger: process.exchanger.clone(),
+            sync: process.sync.clone(),
+            importer: process.importer.clone(),
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
             bar_tint: BarTint::new(),
             home,
-            media_service,
+            media_service: Arc::clone(&process.media_service),
             home_thumbnails: false,
             backgrounds_listed: None,
             tabs: Tabs::default(),
             parked: Tabs::default(),
             private_mode: false,
-            accounts,
+            accounts: process.accounts.clone(),
             account_id,
             add_account,
             group_sheet,
@@ -1162,7 +1145,7 @@ impl Browser {
             keymap,
             paths,
             profile_dir: profile.clone(),
-            window_sync,
+            window_sync: process.window_sync.clone(),
             load_hold: None,
             launches: single,
             link_window: None,
@@ -1185,7 +1168,7 @@ impl Browser {
             replays: std::collections::HashMap::new(),
             last_adopted: None,
             drag_waker: options.waker.clone(),
-            default_browser,
+            default_browser: process.default_browser.clone(),
             window_state: saved_window.clone(),
             window_state_dirty: None,
             shutdown_guard: None,
@@ -1529,7 +1512,7 @@ impl Browser {
         }
         let previous = self.tabs.active().map(|t| t.view);
         let Some(tab) = self.tabs.remove(index) else { return };
-        self.passkeys.view_gone(tab.view);
+        self.passkeys.borrow_mut().view_gone(tab.view);
         self.engine.close_view(tab.view);
         self.tabs_changed = true;
         if self.tabs.is_empty() && self.private_mode && self.private_window {
@@ -1589,7 +1572,7 @@ impl Browser {
         self.close_playlist();
         // Find on Page belongs to the page it was opened on.
         self.close_find();
-        self.passwords.hide_prompt(None, false);
+        self.passwords.borrow_mut().hide_prompt(None, false);
         if let Some(tab) = self.tabs.active_mut() {
             tab.last_viewed = unix_now();
         }
@@ -1857,7 +1840,7 @@ impl Browser {
             }
             // The account menu's Lock: only accounts with a password have something to lock.
             Action::Lock => {
-                if self.passwords.has_password() {
+                if self.passwords.borrow().has_password() {
                     self.lock_account();
                 }
             }
@@ -1974,7 +1957,7 @@ impl Browser {
 
     /// Private tabs have a lock: the setting is on and the account has a password.
     fn lock_enabled(&self) -> bool {
-        self.config.privacy.lock_private_tabs && self.passwords.has_password()
+        self.config.privacy.lock_private_tabs && self.passwords.borrow().has_password()
     }
 
     /// The unlock alert, over the locked view or (from the normal tabs) on its own.
@@ -1987,30 +1970,31 @@ impl Browser {
 
     // ---- accounts ----
 
-    fn account(&self) -> Option<&axion_accounts::Account> {
-        self.accounts.get(&self.account_id)
+    fn account(&self) -> Option<std::cell::Ref<'_, axion_accounts::Account>> {
+        std::cell::Ref::filter_map(self.accounts.borrow(), |a| a.get(&self.account_id)).ok()
     }
 
     /// The texture of account `id`'s profile picture (decoded once; none: the initials show).
     fn picture_of(&self, id: &str) -> Option<crate::home::Image> {
-        self.avatars.get(id, || self.accounts.avatar_path(id))
+        self.avatars.get(id, || self.accounts.borrow().avatar_path(id))
     }
 
     fn account_info(&self) -> AccountInfo {
         let account = self.account();
         AccountInfo {
-            name: account.map(|a| a.name.clone()).unwrap_or_default(),
-            initials: account.map(|a| a.initials()).unwrap_or_default(),
-            color: account.map_or(axion_config::ACCENT_SWATCHES[0], |a| a.color),
-            has_password: self.passwords.has_password(),
+            name: account.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+            initials: account.as_ref().map(|a| a.initials()).unwrap_or_default(),
+            color: account.as_ref().map_or(axion_config::ACCENT_SWATCHES[0], |a| a.color),
+            has_password: self.passwords.borrow().has_password(),
             picture: self.picture_of(&self.account_id),
-            count: self.accounts.all().len(),
+            count: self.accounts.borrow().all().len(),
         }
     }
 
     /// Every account, for Settings › Account.
     fn account_entries(&self) -> Vec<AccountEntry> {
         self.accounts
+            .borrow()
             .all()
             .iter()
             .map(|a| AccountEntry {
@@ -2028,7 +2012,7 @@ impl Browser {
         let info = self.account_info();
         self.chrome.set_account(&mut self.ui, &info.name, &info.initials, info.color, info.picture.as_ref());
         self.lock_screen.set_account(&info.name);
-        self.passwords.set_account_name(&info.name);
+        self.passwords.borrow_mut().set_account_name(&info.name);
         self.settings.set_account(info);
         let accounts = self.account_entries();
         self.settings.set_accounts(accounts);
@@ -2045,6 +2029,7 @@ impl Browser {
         self.close_popover(PopoverKind::Extensions);
         let mut items: Vec<MenuItem> = self
             .accounts
+            .borrow()
             .all()
             .iter()
             .enumerate()
@@ -2055,7 +2040,7 @@ impl Browser {
             .collect();
         items.push(MenuItem::new(Icon::PersonAdd, tr("Add Account…"), MenuAction::AddAccount).separated());
         items.push(MenuItem::new(Icon::Settings, tr("Account Settings…"), MenuAction::AccountSettings));
-        if self.passwords.has_password() {
+        if self.passwords.borrow().has_password() {
             let chord = self.keymap.chords_for(Action::Lock).first().cloned();
             items.push(MenuItem::new(Icon::Lock, tr("Lock"), MenuAction::LockAccount).with_shortcut(chord));
         }
@@ -2087,11 +2072,12 @@ impl Browser {
             }
             SheetAction::Create => {
                 let Some(name) = self.add_account.name() else { return };
-                match self.accounts.add(&name, unix_now()) {
+                let got = self.accounts.borrow_mut().add(&name, unix_now());
+                match got {
                     Ok(id) => {
                         tracing::info!(account = %id, "account added");
                         if let Some(photo) = self.new_account_photo.take()
-                            && let Err(e) = self.accounts.set_avatar(&id, &photo)
+                            && let Err(e) = self.accounts.borrow_mut().set_avatar(&id, &photo)
                         {
                             tracing::warn!("saving the new account's picture failed: {e}");
                         }
@@ -2120,7 +2106,7 @@ impl Browser {
     /// process): the window closes, the session is saved and Chromium shuts down, then the
     /// new process starts where this window was (see `crate::accounts`).
     pub fn switch_account(&mut self, id: &str) {
-        if id == self.account_id || self.accounts.get(id).is_none() {
+        if id == self.account_id || self.accounts.borrow().get(id).is_none() {
             return;
         }
         self.relaunch_into(id);
@@ -2142,12 +2128,13 @@ impl Browser {
             maximized: self.window.is_maximized(),
             capture,
             exe: None,
-            swap: self.updater.pending_swap(),
+            swap: self.updater.borrow().pending_swap(),
             urls: Vec::new(),
         });
         self.capture = None;
         // The next start of a plain `axion` opens it too.
-        if let Err(e) = self.accounts.select(Some(id)) {
+        let got = self.accounts.borrow_mut().select(Some(id));
+        if let Err(e) = got {
             tracing::warn!("remembering the account failed: {e}");
         }
         tracing::info!(from = %self.account_id, to = %id, "restarting Axion");
@@ -2174,7 +2161,7 @@ impl Browser {
 
     /// A tarball update waiting to be swapped in (applied when Axion quits without relaunching).
     pub fn pending_swap(&self) -> Option<axion_update::Staged> {
-        self.updater.pending_swap()
+        self.updater.borrow().pending_swap()
     }
 
     /// The Chromium data directory of an extra window, to remove once Chromium has shut down.
@@ -2232,7 +2219,7 @@ impl Browser {
     /// Locks private tabs and Passwords now: the account menu's Lock, or the Passwords
     /// sheet's lock button. Nothing else locks during a session.
     fn lock_account(&mut self) {
-        self.passwords.lock();
+        self.passwords.borrow_mut().lock();
         self.autofill_locked();
         self.passwords_panel.locked();
         self.lock.lock_now();
@@ -2264,7 +2251,7 @@ impl Browser {
 
     /// Private tabs follow the vault: it was unlocked elsewhere (Passwords, a fill prompt).
     fn sync_account_lock(&mut self) {
-        let unlocked = self.passwords.is_unlocked();
+        let unlocked = self.passwords.borrow().is_unlocked();
         if unlocked == self.account_unlocked {
             return;
         }
@@ -2521,9 +2508,9 @@ impl Browser {
             return;
         }
         let Some(url) = self.tabs.active().map(|t| t.url.clone()) else { return };
-        let stored = self.passwords.stored_usernames(&url);
+        let stored = self.passwords.borrow().stored_usernames(&url);
         let Some(event) = axion_vault::autofill::parse(message, &stored) else { return };
-        self.passwords.page_event(&self.config, view, &url, event);
+        self.passwords.borrow_mut().page_event(&self.config, view, &url, event);
     }
 
     fn passwords_outcome(&mut self, outcome: PasswordsOutcome) {
@@ -2537,7 +2524,9 @@ impl Browser {
     /// What the Passwords panel asks of the browser.
     fn passwords_panel_outcome(&mut self, outcome: WindowOutcome) {
         match outcome {
-            WindowOutcome::Copy(text) => self.passwords.copy(&self.config, &mut self.clipboard, &text),
+            WindowOutcome::Copy(text) => {
+                self.passwords.borrow_mut().copy(&self.config, &mut self.clipboard, &text)
+            }
             WindowOutcome::LockAccount => self.lock_account(),
             WindowOutcome::ConfigChanged => {
                 self.config_dirty_since.get_or_insert(Instant::now());
@@ -2555,15 +2544,15 @@ impl Browser {
                 }
             }
             WindowOutcome::ImportCsv(path) => {
-                let status = self.passwords.import_csv(&path);
+                let status = self.passwords.borrow_mut().import_csv(&path);
                 tracing::info!(%status, "password import or export finished");
             }
             WindowOutcome::Restore { path, password } => {
-                let (status, _) = self.passwords.restore(&self.config, &path, &password);
+                let (status, _) = self.passwords.borrow_mut().restore(&self.config, &path, &password);
                 tracing::info!(%status, "password import or export finished");
             }
             WindowOutcome::Export { path, password } => {
-                let status = self.passwords.export(&path, &password);
+                let status = self.passwords.borrow().export(&path, &password);
                 tracing::info!(%status, "password import or export finished");
             }
         }
@@ -2574,7 +2563,7 @@ impl Browser {
     fn open_passwords(&mut self) {
         self.close_popover(PopoverKind::Shields);
         self.close_popover(PopoverKind::PageMenu);
-        self.passwords.hide_prompt(None, true);
+        self.passwords.borrow_mut().hide_prompt(None, true);
         self.close_settings();
         if !self.passwords_panel.is_open() {
             self.kit_focus_after_build = Some(crate::passwords_panel::UNLOCK_FIELD.to_owned());
@@ -2836,7 +2825,7 @@ impl Browser {
             };
             self.chrome.set_now_playing_art(art);
         }
-        if let Some(mpris) = &mut self.mpris {
+        if let Some(mpris) = &self.mpris {
             let track = info.filter(|i| !i.private).map(|i| Track {
                 playing: i.player.is_playing(),
                 title: i.title,
@@ -2850,12 +2839,12 @@ impl Browser {
                 can_next: i.can_next,
                 can_previous: i.can_prev,
             });
-            mpris.update(track);
+            mpris.borrow_mut().update(track);
         }
     }
 
     fn handle_mpris(&mut self) {
-        let Some(commands) = self.mpris.as_ref().map(Mpris::commands) else { return };
+        let Some(commands) = self.mpris.as_ref().map(|m| m.borrow().commands()) else { return };
         for command in commands {
             use axion_media::Action as A;
             let action = match command {
@@ -3922,7 +3911,8 @@ impl Browser {
     /// The lock screen's password: unlocks the account (private tabs and Passwords).
     fn try_unlock(&mut self) {
         let password = zeroize::Zeroizing::new(self.lock_screen.password().to_owned());
-        match self.passwords.unlock_with(&self.config, &password) {
+        let got = self.passwords.borrow_mut().unlock_with(&self.config, &password);
+        match got {
             Ok(()) => {
                 self.lock.unlock();
                 self.account_unlocked = true;
@@ -4184,7 +4174,8 @@ impl Browser {
     fn menu_action(&mut self, action: MenuAction) {
         match action {
             MenuAction::SwitchAccount(i) => {
-                if let Some(id) = self.accounts.all().get(i).map(|a| a.id.clone()) {
+                let got = self.accounts.borrow().all().get(i).map(|a| a.id.clone());
+                if let Some(id) = got {
                     self.switch_account(&id);
                 }
                 return;
@@ -4291,7 +4282,7 @@ impl Browser {
         self.close_popover(PopoverKind::Extensions);
         self.permissions.capture.close();
         self.end_address_editing();
-        self.passwords.hide_prompt(None, false);
+        self.passwords.borrow_mut().hide_prompt(None, false);
         if self.history_sheet.is_open() {
             self.close_list_sheet(crate::list_sheet::SheetKind::History);
         }
@@ -4431,7 +4422,7 @@ impl Browser {
         self.shields.apply_config(&self.config);
         self.safe.set_settings(crate::safe_browsing::settings(&self.config));
         // Pages loaded from now on get the media bridge with the current setting.
-        self.engine.set_page_script(Some(page_script(&self.config, &self.extensions.ids())));
+        self.engine.set_page_script(Some(page_script(&self.config, &self.extensions.borrow().ids())));
     }
 
     /// Fetches the icons of the search engines the start page offers that aren't cached yet,
@@ -4976,10 +4967,10 @@ impl Browser {
             }
             match event {
                 EngineEvent::AddressChanged { view, url } => {
-                    self.passkeys.navigated(view, &url);
+                    self.passkeys.borrow_mut().navigated(view, &url);
                     // The fill offer was for the page that was there (a save offer stays).
-                    self.passwords.hide_prompt(Some(view), true);
-                    self.passwords.navigated(view, &url);
+                    self.passwords.borrow_mut().hide_prompt(Some(view), true);
+                    self.passwords.borrow_mut().navigated(view, &url);
                     self.autofill_navigated(view, &url);
                     self.permissions_navigated(view, &url);
                     self.dialogs_navigated(view, &url);
@@ -5271,7 +5262,13 @@ impl Browser {
                     self.reading_view_closed(view);
                 }
                 EngineEvent::DownloadUpdated(info) => {
-                    self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), true);
+                    self.downloads.borrow_mut().update(
+                        info,
+                        self.store.as_ref(),
+                        &self.config,
+                        unix_now(),
+                        true,
+                    );
                     downloads_changed = true;
                 }
                 EngineEvent::DownloadBlocked { url, reason } => {
@@ -5306,7 +5303,7 @@ impl Browser {
             stats.events_total += took;
             stats.events_worst = stats.events_worst.max(took);
         }
-        self.passwords.tick(&mut self.clipboard);
+        self.passwords.borrow_mut().tick(&mut self.clipboard);
         self.passkeys_tick();
         self.reload_config_if_changed();
         self.track_window_state(false);
@@ -5343,33 +5340,34 @@ impl Browser {
             Outcome::ShowWelcomeTour => self.open_onboarding(0),
             Outcome::MakeDefaultBrowser => self.make_default_browser(),
             Outcome::CheckForUpdates => {
-                self.updater.check(&self.config, true);
+                self.updater.borrow_mut().check(&self.config, true);
                 self.refresh_about();
             }
             Outcome::InstallUpdate => self.request_update_install(),
             Outcome::OpenReleasePage => self.open_release_page(),
             Outcome::RelaunchNow => self.relaunch_for_update(),
             Outcome::CancelUpdate => {
-                self.updater.cancel();
+                self.updater.borrow_mut().cancel();
             }
             Outcome::DismissUpdate => {
-                if self.updater.phase() == Phase::Done {
-                    self.updater.defer();
+                if self.updater.borrow().phase() == Phase::Done {
+                    self.updater.borrow_mut().defer();
                 } else {
-                    self.updater.dismiss();
+                    self.updater.borrow_mut().dismiss();
                 }
                 self.refresh_about();
             }
             Outcome::RetryUpdate => {
-                self.updater.retry(&self.config);
+                self.updater.borrow_mut().retry(&self.config);
                 self.refresh_about();
             }
             Outcome::CopyDiagnostics => self.copy_gpu_diagnostics(),
             Outcome::RestartAxion => self.restart_to_apply_settings(),
             Outcome::ConfirmGpuFrames => self.confirm_gpu_frames(),
             Outcome::SkipUpdate => {
-                if let Some(release) = self.updater.available() {
-                    axion_update::skip(&mut self.config.updates, &release.version);
+                let got = self.updater.borrow().available().map(|release| release.version.clone());
+                if let Some(version) = got {
+                    axion_update::skip(&mut self.config.updates, &version);
                     self.config_dirty_since.get_or_insert(Instant::now());
                 }
                 self.refresh_about();
@@ -5381,15 +5379,18 @@ impl Browser {
             }
             Outcome::SourceChanged => {
                 self.config_dirty_since.get_or_insert(Instant::now());
-                self.updater.reset();
-                self.updater.check(&self.config, true);
+                self.updater.borrow_mut().reset();
+                self.updater.borrow_mut().check(&self.config, true);
                 self.refresh_about();
             }
             Outcome::SetAccountPassword { current, new } => {
                 let config = &self.config;
                 let (result, done) = match &current {
-                    Some(old) => (self.passwords.change_password(config, old, &new), tr("Password changed.")),
-                    None => (self.passwords.set_up_password(config, &new), tr("Password set.")),
+                    Some(old) => (
+                        self.passwords.borrow_mut().change_password(config, old, &new),
+                        tr("Password changed."),
+                    ),
+                    None => (self.passwords.borrow_mut().set_up_password(config, &new), tr("Password set.")),
                 };
                 let status = match result {
                     Ok(()) => {
@@ -5416,26 +5417,35 @@ impl Browser {
                 self.refresh_settings();
             }
             Outcome::RenameAccount(name) => {
-                match self.accounts.rename(&self.account_id, &name) {
+                let got = self.accounts.borrow_mut().rename(&self.account_id, &name);
+                match got {
                     Ok(_) => self.show_account(),
                     Err(e) => tracing::error!("renaming the account failed: {e}"),
                 }
                 self.refresh_settings();
             }
             Outcome::AccountColor(color) => {
-                if let Err(e) = self.accounts.set_color(&self.account_id, color) {
+                let got = self.accounts.borrow_mut().set_color(&self.account_id, color);
+                if let Err(e) = got {
                     tracing::error!("saving the account colour failed: {e}");
                 }
                 self.show_account();
                 self.refresh_settings();
             }
             Outcome::DeleteAccount => {
-                let next = self.accounts.all().iter().find(|a| a.id != self.account_id).map(|a| a.id.clone());
+                let next = self
+                    .accounts
+                    .borrow()
+                    .all()
+                    .iter()
+                    .find(|a| a.id != self.account_id)
+                    .map(|a| a.id.clone());
                 let Some(next) = next else { return };
                 let id = self.account_id.clone();
                 self.close_settings();
                 self.switch_account(&next);
-                match self.accounts.remove(&id) {
+                let got = self.accounts.borrow_mut().remove(&id);
+                match got {
                     Ok(()) => {
                         tracing::info!(account = %id, "account deleted; its data goes at the next start")
                     }
@@ -5443,13 +5453,16 @@ impl Browser {
                 }
             }
             Outcome::SwitchAccount(id) => self.switch_account(&id),
-            Outcome::AddAccount(name) => match self.accounts.add(&name, unix_now()) {
-                Ok(id) => {
-                    tracing::info!(account = %id, "account added");
-                    self.switch_account(&id);
+            Outcome::AddAccount(name) => {
+                let got = self.accounts.borrow_mut().add(&name, unix_now());
+                match got {
+                    Ok(id) => {
+                        tracing::info!(account = %id, "account added");
+                        self.switch_account(&id);
+                    }
+                    Err(e) => tracing::error!("adding the account failed: {e}"),
                 }
-                Err(e) => tracing::error!("adding the account failed: {e}"),
-            },
+            }
             Outcome::UpdateFilterLists => {
                 self.shields.update_lists();
                 self.sync_filter_lists();
@@ -5461,17 +5474,18 @@ impl Browser {
             Outcome::RefreshFilterLists => self.sync_filter_lists(),
             Outcome::OpenPasswords => self.open_passwords(),
             Outcome::ImportPasswords(path) => {
-                let status = self.passwords.import_csv(&path);
+                let status = self.passwords.borrow_mut().import_csv(&path);
                 self.settings.set_passwords_status(status);
                 self.settings.invalidate();
             }
             Outcome::ExportPasswords { path, password } => {
-                let status = self.passwords.export(&path, &password);
+                let status = self.passwords.borrow().export(&path, &password);
                 self.settings.set_passwords_status(status);
                 self.settings.invalidate();
             }
             Outcome::RestorePasswords { path, password } => {
-                let (status, now_has_password) = self.passwords.restore(&self.config, &path, &password);
+                let (status, now_has_password) =
+                    self.passwords.borrow_mut().restore(&self.config, &path, &password);
                 if now_has_password {
                     // The export's password became the account password, entered just now.
                     self.lock.unlock();
@@ -5491,7 +5505,7 @@ impl Browser {
                 }
             }
             Outcome::DataPage => {
-                self.downloads.measure_cache();
+                self.downloads.borrow().measure_cache();
                 self.engine.request_site_data();
                 self.import_page_opened();
             }
@@ -5500,15 +5514,16 @@ impl Browser {
             Outcome::Sync(request) => self.sync_request(request),
             Outcome::Network(request) => self.network_request(request),
             Outcome::Prefs(request) => self.prefs_request(request),
-            Outcome::ChooseDownloadFolder => self.downloads.choose_folder(),
-            Outcome::ChoosePlaylistFolder => self.downloads.choose_playlist_folder(),
+            Outcome::ChooseDownloadFolder => self.downloads.borrow().choose_folder(),
+            Outcome::ChoosePlaylistFolder => self.downloads.borrow().choose_playlist_folder(),
             Outcome::ChooseBackground => self.home.choose_background(),
             Outcome::ChooseAccountPhoto => {
                 self.settings.set_photo_status(None);
                 self.photo_chooser.choose(PhotoFor::Current);
             }
             Outcome::RemoveAccountPhoto => {
-                if let Err(e) = self.accounts.remove_avatar(&self.account_id) {
+                let got = self.accounts.borrow_mut().remove_avatar(&self.account_id);
+                if let Err(e) = got {
                     tracing::error!("removing the profile picture failed: {e}");
                 }
                 self.avatars.forget(&self.account_id);
@@ -5568,9 +5583,10 @@ impl Browser {
     /// Downloads: the toolbar indicator, the open list, and background results (cache size,
     /// chosen folder, files sent to the trash).
     fn downloads_pump(&mut self, _changed: bool) {
-        let (shown, progress) = self.downloads.indicator();
+        let (shown, progress) = self.downloads.borrow().indicator();
         self.toolbar_ui.downloads = shown.then_some(progress);
-        for event in self.downloads.poll() {
+        let events = self.downloads.borrow_mut().poll();
+        for event in events {
             match event {
                 downloads::Event::CacheSize(size) => self.settings.set_cache_size(Some(size)),
                 downloads::Event::FolderChosen(folder) => {
@@ -5635,17 +5651,22 @@ impl Browser {
 
     pub(crate) fn extensions_action(&mut self, action: ExtensionsAction) {
         let current = self.extensions_details.clone();
-        let nth = |this: &Self, i: usize| this.extensions.views().get(i).map(|e| e.id.clone());
+        let nth = |this: &Self, i: usize| this.extensions.borrow().views().get(i).map(|e| e.id.clone());
         match action {
-            ExtensionsAction::InstallFolder => self.extensions.choose(crate::extensions::Pick::Folder),
-            ExtensionsAction::InstallPackage => self.extensions.choose(crate::extensions::Pick::Package),
+            ExtensionsAction::InstallFolder => {
+                self.extensions.borrow().choose(crate::extensions::Pick::Folder)
+            }
+            ExtensionsAction::InstallPackage => {
+                self.extensions.borrow().choose(crate::extensions::Pick::Package)
+            }
             ExtensionsAction::Relaunch => {
                 let id = self.account_id.clone();
                 self.relaunch_into(&id);
             }
             ExtensionsAction::Activate(i) => {
                 // The popup opens under the puzzle piece; without one the details show.
-                match nth(self, i).and_then(|id| self.extensions.get(&id).cloned()) {
+                let got = nth(self, i).and_then(|id| self.extensions.borrow().get(&id).cloned());
+                match got {
                     Some(ext) if ext.has_popup() => {
                         let anchor = self.extensions_anchor();
                         self.extension_clicked(&ext.id, anchor);
@@ -5666,21 +5687,23 @@ impl Browser {
             }
             ExtensionsAction::Toggle(i) => {
                 if let Some(id) = nth(self, i) {
-                    let on = self.extensions.get(&id).is_some_and(|e| !e.enabled);
-                    self.extensions.set_enabled(&id, on, self.store.as_ref());
+                    let on = self.extensions.borrow().get(&id).is_some_and(|e| !e.enabled);
+                    self.extensions.borrow_mut().set_enabled(&id, on, self.store.as_ref());
                 }
             }
             ExtensionsAction::DetailToggle => {
                 if let Some(id) = current {
-                    let on = self.extensions.get(&id).is_some_and(|e| !e.enabled);
-                    self.extensions.set_enabled(&id, on, self.store.as_ref());
+                    let on = self.extensions.borrow().get(&id).is_some_and(|e| !e.enabled);
+                    self.extensions.borrow_mut().set_enabled(&id, on, self.store.as_ref());
                 }
             }
             ExtensionsAction::OpenPopup | ExtensionsAction::OpenOptions => {
-                let page = current.as_deref().and_then(|id| self.extensions.get(id)).and_then(|e| {
+                let extensions = self.extensions.borrow();
+                let page = current.as_deref().and_then(|id| extensions.get(id)).and_then(|e| {
                     let page = if action == ExtensionsAction::OpenPopup { &e.popup } else { &e.options_page };
                     page.as_ref().map(|p| crate::extensions::page_url(&e.id, p))
                 });
+                drop(extensions);
                 if let Some(url) = page {
                     self.close_popover(PopoverKind::Extensions);
                     if let Err(e) = self.open_tab(&url, true) {
@@ -5690,18 +5713,19 @@ impl Browser {
                 }
             }
             ExtensionsAction::ConfirmInstall => {
-                if let Some(event) = self.extensions.confirm_pending(self.store.as_ref()) {
+                let got = self.extensions.borrow_mut().confirm_pending(self.store.as_ref());
+                if let Some(event) = got {
                     self.extension_event(event);
                 }
             }
-            ExtensionsAction::CancelInstall => self.extensions.cancel_pending(),
+            ExtensionsAction::CancelInstall => self.extensions.borrow_mut().cancel_pending(),
             ExtensionsAction::RowMenu(i, p) => {
                 let at = Vec2::new(p[0] as f32, p[1] as f32);
                 self.open_registry_menu(crate::context_registry::Target::Extension(i), at);
                 return;
             }
             ExtensionsAction::CheckUpdates => {
-                let started = self.extensions.check_updates(
+                let started = self.extensions.borrow_mut().check_updates(
                     self.store.as_ref(),
                     &self.config.extensions,
                     &axion_engine::cef::cef_version(),
@@ -5713,7 +5737,7 @@ impl Browser {
                 if !self.extensions_confirm_remove {
                     self.extensions_confirm_remove = true;
                 } else if let Some(id) = current {
-                    self.extensions.remove(&id, self.store.as_ref());
+                    self.extensions.borrow_mut().remove(&id, self.store.as_ref());
                     self.extensions_details = None;
                     self.extensions_confirm_remove = false;
                     self.web_store_configure_all();
@@ -5725,13 +5749,13 @@ impl Browser {
 
     /// Results of extension installs and updates; keeps an open popover current.
     fn extensions_pump(&mut self) {
-        self.extensions.tick_updates(
+        self.extensions.borrow_mut().tick_updates(
             self.store.as_ref(),
             &self.config.extensions,
             &axion_engine::cef::cef_version(),
             unix_now(),
         );
-        let events = self.extensions.poll(self.store.as_ref());
+        let events = self.extensions.borrow_mut().poll(self.store.as_ref());
         if events.is_empty() {
             return;
         }
@@ -5758,7 +5782,8 @@ impl Browser {
             Event::StoreReady if std::env::var_os("AXION_AUTO_CONFIRM_STORE_INSTALL").is_some() => {
                 // Test aid: automated runs cannot click the dialog.
                 tracing::warn!("AXION_AUTO_CONFIRM_STORE_INSTALL: the install question is answered with yes");
-                if let Some(event) = self.extensions.confirm_pending(self.store.as_ref()) {
+                let got = self.extensions.borrow_mut().confirm_pending(self.store.as_ref());
+                if let Some(event) = got {
                     self.extension_event(event);
                 }
             }
@@ -5792,7 +5817,7 @@ impl Browser {
             PageMessage::Ready => self.web_store_configure(view),
             PageMessage::Probe(found) => tracing::info!(%found, "Web Store page script"),
             PageMessage::Install(id) => {
-                match self.extensions.request_store_install(
+                match self.extensions.borrow_mut().request_store_install(
                     &id,
                     &axion_engine::cef::cef_version(),
                     &self.config.extensions,
@@ -5803,7 +5828,7 @@ impl Browser {
             }
             PageMessage::Remove(id) => {
                 // Removing goes through the popover's details, with its own second click.
-                if self.extensions.get(&id).is_some() {
+                if self.extensions.borrow().get(&id).is_some() {
                     self.extensions_details = Some(id);
                     self.extensions_confirm_remove = false;
                     self.close_popover(PopoverKind::Shields);
@@ -5818,7 +5843,7 @@ impl Browser {
     /// Tells a Web Store page which extensions are installed (its button reads "Remove" then).
     fn web_store_configure(&mut self, view: ViewId) {
         let script = axion_extensions::configure_script(
-            &self.extensions.ids(),
+            &self.extensions.borrow().ids(),
             tr("Add to Axion"),
             tr("Remove from Axion"),
         );
@@ -5827,7 +5852,7 @@ impl Browser {
 
     fn web_store_configure_all(&mut self) {
         // Store pages opened from now on know the installed extensions from the start.
-        self.engine.set_page_script(Some(page_script(&self.config, &self.extensions.ids())));
+        self.engine.set_page_script(Some(page_script(&self.config, &self.extensions.borrow().ids())));
         let views: Vec<ViewId> = self
             .tabs
             .all()
@@ -5847,10 +5872,10 @@ impl Browser {
         if self.about_icon.is_none() {
             self.about_icon = crate::app_icon::image(self.app_icon).map(|icon| self.avatars.upload(&icon));
         }
-        let info = self.updater.about(&self.config, self.about_icon.clone());
+        let info = self.updater.borrow().about(&self.config, self.about_icon.clone());
         self.settings.set_about(info);
-        self.update_phase = self.updater.phase();
-        let badge = self.updater.should_badge(&self.config);
+        self.update_phase = self.updater.borrow().phase();
+        let badge = self.updater.borrow().should_badge(&self.config);
         self.chrome.set_update_badge(&mut self.ui, badge);
     }
 
@@ -5866,7 +5891,7 @@ impl Browser {
     fn open_about(&mut self, check: bool) {
         self.settings.set_category(Category::About);
         if check {
-            self.updater.check(&self.config, true);
+            self.updater.borrow_mut().check(&self.config, true);
         }
         if self.settings.is_open() {
             self.refresh_about();
@@ -5879,12 +5904,12 @@ impl Browser {
     fn poll_updates(&mut self) {
         if self.update_check_at.is_some_and(|at| Instant::now() >= at) {
             self.update_check_at = None;
-            self.updater.check(&self.config, false);
+            self.updater.borrow_mut().check(&self.config, false);
             self.refresh_about();
         }
         self.tick_update_progress();
         self.tick_filter_lists();
-        let notices = self.updater.poll();
+        let notices = self.updater.borrow_mut().poll();
         if notices.is_empty() {
             return;
         }
@@ -5902,7 +5927,7 @@ impl Browser {
             }
         }
         // The page redraws when the install starts or ends, not for every progress line.
-        if checked || self.updater.phase() != self.update_phase {
+        if checked || self.updater.borrow().phase() != self.update_phase {
             self.refresh_about();
         }
     }
@@ -5943,7 +5968,7 @@ impl Browser {
     /// While an update runs: the page's step, last output line and bar are changed in place a
     /// few times a second (rebuilding the page for every line would be wasteful).
     fn tick_update_progress(&mut self) {
-        if self.updater.phase() != Phase::Running
+        if self.updater.borrow().phase() != Phase::Running
             || !(self.settings.is_open() && self.settings.pane() == PaneId::About)
         {
             return;
@@ -5954,14 +5979,16 @@ impl Browser {
         }
         self.update_progress_at = Instant::now();
         self.update_progress_tick = self.update_progress_tick.wrapping_add(1);
-        if let Some(run) = self.updater.run_info() {
+        let got = self.updater.borrow().run_info();
+        if let Some(run) = got {
             self.settings.update_run(&run, self.update_progress_tick);
         }
     }
 
     /// Shows the alert for the install's current state (or closes it).
     fn sync_update_alert(&mut self) {
-        match self.updater.current_alert() {
+        let got = self.updater.borrow().current_alert();
+        match got {
             Some(view) => {
                 self.update_alert.show(view);
             }
@@ -5973,18 +6000,19 @@ impl Browser {
 
     /// "Update": asks first (alert); a package-managed install just opens the page.
     fn request_update_install(&mut self) {
-        if self.updater.mode() == InstallMode::Other {
+        if self.updater.borrow().mode() == InstallMode::Other {
             self.open_release_page();
             return;
         }
-        if let Some(view) = self.updater.prepare_install() {
+        let got = self.updater.borrow_mut().prepare_install();
+        if let Some(view) = got {
             self.update_alert.show(view);
         }
     }
 
     /// The available release's page in a new tab.
     fn open_release_page(&mut self) {
-        let Some(url) = self.updater.release_page() else { return };
+        let Some(url) = self.updater.borrow().release_page() else { return };
         if let Err(e) = self.open_tab(&url, true) {
             tracing::error!("opening the release page failed: {e:#}");
         }
@@ -5992,7 +6020,7 @@ impl Browser {
 
     /// Settings › Hardware: copies the GPU summary (adapter, driver, frame mode, VA-API, CEF).
     fn copy_gpu_diagnostics(&mut self) {
-        let text = self.hardware_status.diagnostics();
+        let text = self.hardware_status.borrow().diagnostics();
         let Some(clipboard) = &mut self.clipboard else { return };
         if clipboard.set_text(text).is_ok() {}
     }
@@ -6061,15 +6089,16 @@ impl Browser {
             }
             return;
         }
-        match self.updater.phase() {
+        let got = self.updater.borrow().phase();
+        match got {
             Phase::Confirm => {
                 self.update_alert.close();
                 if action == AlertAction::Primary {
                     // The sheet is gone at once; progress, result and errors are on the page.
-                    self.updater.start_install(&self.config);
+                    self.updater.borrow_mut().start_install(&self.config);
                     self.show_update_progress();
                 } else {
-                    self.updater.dismiss();
+                    self.updater.borrow_mut().dismiss();
                 }
             }
             // Only the confirmation is a sheet.
@@ -6090,7 +6119,7 @@ impl Browser {
     /// Starts the updated Axion in this one's place (the window closes, the session is saved
     /// and Chromium shuts down first, as for an account switch).
     fn relaunch_for_update(&mut self) {
-        let Some(exe) = self.updater.relaunch_exe() else { return };
+        let Some(exe) = self.updater.borrow().relaunch_exe() else { return };
         let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         self.relaunch = Some(Relaunch {
             account: self.account_id.clone(),
@@ -6099,7 +6128,7 @@ impl Browser {
             maximized: self.window.is_maximized(),
             capture: None,
             exe: Some(exe),
-            swap: self.updater.pending_swap(),
+            swap: self.updater.borrow().pending_swap(),
             urls: Vec::new(),
         });
         tracing::info!("relaunching into the updated Axion");
@@ -6481,7 +6510,8 @@ impl Browser {
                 self.new_account_photo = Some(picture);
             }
             PhotoFor::Current => {
-                match self.accounts.set_avatar(&self.account_id, &picture) {
+                let got = self.accounts.borrow_mut().set_avatar(&self.account_id, &picture);
+                match got {
                     Ok(()) => {
                         self.settings.set_photo_status(None);
                     }
@@ -7727,7 +7757,8 @@ impl Browser {
                 "zoom-menu" | "page-menu" => self.open_popover(PopoverKind::PageMenu),
                 // Capture aid: pretends a setting waits for a restart (raises the restart notice).
                 "restart-pending" => {
-                    self.hardware_status.startup.video_decoding = !self.config.media.hardware_decoding;
+                    self.hardware_status.borrow_mut().startup.video_decoding =
+                        !self.config.media.hardware_decoding;
                     self.settings.invalidate();
                 }
                 "zoom-in" => self.menu_action(MenuAction::ZoomIn),
@@ -7848,7 +7879,7 @@ impl Browser {
                     self.ext_popup_aid(aid);
                 }
                 "extensions-details" => {
-                    self.extensions_details = self.extensions.views().first().map(|e| e.id.clone());
+                    self.extensions_details = self.extensions.borrow().views().first().map(|e| e.id.clone());
                     self.toggle_extensions_popover();
                 }
                 // Test aids: the Share button, and the sidebar list's search text
@@ -7902,13 +7933,13 @@ impl Browser {
                 "update-confirm" => self.update_alert_action(AlertAction::Primary),
                 "update-cancel" => self.update_alert_action(AlertAction::Secondary),
                 // Capture aids for the page's buttons: Cancel, Later / Close, Try again, Restart.
-                "update-stop" => self.updater.cancel(),
+                "update-stop" => self.updater.borrow_mut().cancel(),
                 "update-later" => {
-                    self.updater.defer();
+                    self.updater.borrow_mut().defer();
                     self.refresh_about();
                 }
                 "update-retry" => {
-                    self.updater.retry(&self.config);
+                    self.updater.borrow_mut().retry(&self.config);
                     self.refresh_about();
                 }
                 "update-restart" => self.relaunch_for_update(),
@@ -8531,30 +8562,33 @@ impl Browser {
                 }
                 // Capture aids: fake entries in a throwaway profile's vault, then views of them.
                 "passwords-test" if std::env::var_os("AXION_PROFILE_DIR").is_some() => {
-                    self.passwords.seed_test_data();
+                    self.passwords.borrow_mut().seed_test_data();
                     self.open_passwords();
                 }
                 // Capture aid (throwaway profiles only): "wg-test:PATH" sets up the test vault,
                 // imports the WireGuard config at PATH like the Settings form does, and makes
                 // that connection the account's route.
                 wg if wg.starts_with("wg-test:") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
-                    self.passwords.seed_test_data();
+                    self.passwords.borrow_mut().seed_test_data();
                     self.capture_wireguard(std::path::Path::new(&wg["wg-test:".len()..]));
                 }
                 step if step.starts_with("passwords-") && self.passwords_panel.is_open() => {
                     let step = &step["passwords-".len()..];
-                    let outcomes =
-                        self.passwords_panel.capture_step(step, &mut self.passwords, &mut self.config);
+                    let outcomes = self.passwords_panel.capture_step(
+                        step,
+                        &mut self.passwords.borrow_mut(),
+                        &mut self.config,
+                    );
                     for outcome in outcomes {
                         self.passwords_panel_outcome(outcome);
                     }
                 }
                 "prompt-unlock" => {
-                    let outcome = self.passwords.capture_step(&self.config, "unlock");
+                    let outcome = self.passwords.borrow_mut().capture_step(&self.config, "unlock");
                     self.passwords_outcome(outcome);
                 }
                 "prompt-fill" => {
-                    let outcome = self.passwords.capture_step(&self.config, "fill");
+                    let outcome = self.passwords.borrow_mut().capture_step(&self.config, "fill");
                     self.passwords_outcome(outcome);
                 }
                 "save-prompt"
@@ -8570,17 +8604,17 @@ impl Browser {
                         if matches!(what, "fill-prompt" | "save-unlocked-prompt" | "update-prompt")
                             && std::env::var_os("AXION_PROFILE_DIR").is_some()
                         {
-                            self.passwords.seed_test_data();
+                            self.passwords.borrow_mut().seed_test_data();
                         }
                         if what == "fill-prompt" {
                             let event = axion_vault::autofill::PageEvent::Form {
                                 targets: Default::default(),
                                 fillable: true,
                             };
-                            self.passwords.page_event(&self.config, view, &url, event);
+                            self.passwords.borrow_mut().page_event(&self.config, view, &url, event);
                         } else {
                             let what = what.trim_end_matches("-prompt").trim_end_matches("-unlocked");
-                            self.passwords.show_prompt_for_test(what, view, &url);
+                            self.passwords.borrow_mut().show_prompt_for_test(what, view, &url);
                         }
                     }
                 }
@@ -8744,7 +8778,8 @@ impl Browser {
                 // Capture aid: switch to the account at index N of the list (relaunches).
                 switch if switch.starts_with("switch-account:") => {
                     let index = switch["switch-account:".len()..].parse::<usize>().ok();
-                    if let Some(id) = index.and_then(|i| self.accounts.all().get(i)).map(|a| a.id.clone()) {
+                    let got = index.and_then(|i| self.accounts.borrow().all().get(i).map(|a| a.id.clone()));
+                    if let Some(id) = got {
                         self.switch_account(&id);
                     }
                 }
@@ -8789,7 +8824,7 @@ impl Browser {
         self.dialogs_tick();
         self.ext_popup_tick();
 
-        self.passwords.update(&self.config);
+        self.passwords.borrow_mut().update(&self.config);
         self.update_list_sheets();
         self.update_permissions();
         self.update_player();
@@ -9205,8 +9240,9 @@ impl Browser {
 
     /// Capture aid (throwaway profiles only): the account gets the vault's test password.
     fn set_test_password(&mut self) {
-        if !self.passwords.has_password() {
-            let _ = self.passwords.set_up_password(&self.config, crate::passwords::TEST_PASSWORD);
+        if !self.passwords.borrow().has_password() {
+            let _ =
+                self.passwords.borrow_mut().set_up_password(&self.config, crate::passwords::TEST_PASSWORD);
             let account = self.account_info();
             self.settings.set_account(account);
             self.sync_account_lock();

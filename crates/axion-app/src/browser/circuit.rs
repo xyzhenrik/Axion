@@ -29,7 +29,9 @@ impl Browser {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return None;
         }
-        let Target::Connection(id) = self.net.route_of(&self.config, url, private) else { return None };
+        let Target::Connection(id) = self.net.borrow().route_of(&self.config, url, private) else {
+            return None;
+        };
         let is_tor =
             self.config.network.connection(&id).is_some_and(|c| matches!(c.kind, ConnectionKind::Tor(_)));
         let host = axion_net::host_of_url(url)?;
@@ -49,7 +51,7 @@ impl Browser {
     /// What the popover shows now.
     pub(super) fn circuit_view(&self) -> Option<CircuitView> {
         let target = self.circuit_target()?;
-        let status = self.net.manager.status(&target.connection)?;
+        let status = self.net.borrow().manager.status(&target.connection)?;
         let host = site_label(&target.host);
         let title = tr_fmt!("Circuit for {host}", host = host);
         let mut rows = vec![CircuitRow {
@@ -59,8 +61,10 @@ impl Browser {
             detail: String::new(),
         }];
         let mut note = None;
-        let circuit =
-            status.is_up().then(|| self.net.manager.circuit_for(&target.connection, &target.host)).flatten();
+        let circuit = status
+            .is_up()
+            .then(|| self.net.borrow().manager.circuit_for(&target.connection, &target.host))
+            .flatten();
         match circuit {
             Some(circuit) => {
                 for hop in &circuit.hops {
@@ -91,7 +95,7 @@ impl Browser {
     fn connecting_text(&self, id: &str, status: &axion_net::ConnectionStatus) -> String {
         match status {
             axion_net::ConnectionStatus::Failed(r) | axion_net::ConnectionStatus::Blocked(r) => r.clone(),
-            _ => net::bootstrap_text(self.net.manager.progress(id)),
+            _ => net::bootstrap_text(self.net.borrow().manager.progress(id)),
         }
     }
 
@@ -127,13 +131,13 @@ impl Browser {
         self.kit.invalidate();
         match action {
             CircuitAction::NewCircuit => {
-                self.net.manager.new_circuit(&target.connection, &target.host);
+                self.net.borrow().manager.new_circuit(&target.connection, &target.host);
                 if let Some(view) = self.active_view() {
                     self.engine.reload(view, true);
                 }
             }
             CircuitAction::NewIdentity => {
-                self.net.manager.new_identity(&target.connection);
+                self.net.borrow().manager.new_identity(&target.connection);
                 let views: Vec<ViewId> = self
                     .tabs
                     .all()

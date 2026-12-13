@@ -35,7 +35,7 @@ impl Browser {
             home.weather_suggest_count.clamp(1, 20),
         );
         let route = match axion_net::host_of_url(&url) {
-            Some(host) => self.net.manager.app_route(&host),
+            Some(host) => self.net.borrow().manager.app_route(&host),
             None => axion_net::AppRoute::Blocked(format!("{url} has no host")),
         };
         let field = &mut self.start_ui.widgets.city;

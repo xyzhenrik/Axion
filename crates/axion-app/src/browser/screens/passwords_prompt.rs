@@ -36,11 +36,11 @@ pub(crate) struct State {
 }
 
 pub(crate) fn state(b: &Browser) -> State {
-    let content = b.passwords.prompt_view();
+    let content = b.passwords.borrow().prompt_view();
     let unlock = matches!(content, Some(PromptView::Unlock { .. }));
     State {
-        password: if unlock { b.passwords.prompt_password().to_owned() } else { String::new() },
-        focus: unlock && b.passwords.prompt_wants_focus(),
+        password: if unlock { b.passwords.borrow().prompt_password().to_owned() } else { String::new() },
+        focus: unlock && b.passwords.borrow().prompt_wants_focus(),
         content,
     }
 }
@@ -175,16 +175,16 @@ impl Browser {
     /// The password field after a kit frame: what was typed, and that it took the keyboard.
     pub(super) fn passwords_prompt_after_kit(&mut self, s: &State) {
         if matches!(s.content, Some(PromptView::Unlock { .. })) {
-            self.passwords.set_prompt_password(&s.password);
+            self.passwords.borrow_mut().set_prompt_password(&s.password);
             if !s.focus {
-                self.passwords.prompt_focused();
+                self.passwords.borrow_mut().prompt_focused();
             }
         }
     }
 
     pub(super) fn passwords_prompt_message(&mut self, msg: Msg) {
         match msg {
-            Msg::Reveal => self.passwords.toggle_prompt_reveal(),
+            Msg::Reveal => self.passwords.borrow_mut().toggle_prompt_reveal(),
             Msg::Close => self.passwords_prompt_action(PromptAction::Close),
             Msg::Save => self.passwords_prompt_action(PromptAction::Save),
             Msg::Unlock => self.passwords_prompt_action(PromptAction::Unlock),
@@ -195,7 +195,7 @@ impl Browser {
     }
 
     fn passwords_prompt_action(&mut self, action: PromptAction) {
-        let outcome = self.passwords.prompt_action(&self.config, action);
+        let outcome = self.passwords.borrow_mut().prompt_action(&self.config, action);
         self.passwords_outcome(outcome);
     }
 }

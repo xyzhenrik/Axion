@@ -507,7 +507,9 @@ impl Browser {
         let missing: Vec<String> = self
             .sites_without_icon()
             .into_iter()
-            .filter(|host| self.net.route_of(&self.config, &format!("https://{host}/"), false).is_direct())
+            .filter(|host| {
+                self.net.borrow().route_of(&self.config, &format!("https://{host}/"), false).is_direct()
+            })
             .collect();
         let retry = Duration::from_secs(u64::from(cfg.site_icon_retry_hours) * 3600);
         let hosts = crate::tile_icons::hosts_to_fetch(

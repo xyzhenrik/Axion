@@ -825,8 +825,8 @@ impl Browser {
         self.media_command(view, &axion_media::Command::record(true));
         tracing::info!(id, ?view, "recording a stream while it plays");
         let info = self.job_info(&item, entry, &item.page_url, None);
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(entry, tr("Recording while playing").to_owned());
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(entry, tr("Recording while playing").to_owned());
         self.set_item_download(id, dl::RECORDING, "", 0, "");
     }
 
@@ -855,8 +855,14 @@ impl Browser {
             if let Some(item) = self.playlist.item(id).cloned() {
                 let mut info = self.job_info(&item, entry, &item.page_url, None);
                 info.received_bytes = bytes as i64;
-                self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-                self.downloads.set_status(
+                self.downloads.borrow_mut().update(
+                    info,
+                    self.store.as_ref(),
+                    &self.config,
+                    unix_now(),
+                    false,
+                );
+                self.downloads.borrow_mut().set_status(
                     entry,
                     tr_fmt!("Recording while playing - {size}", size = downloads::human_size(bytes as i64)),
                 );
@@ -893,11 +899,11 @@ impl Browser {
         // The recording's list entry hands over to the joining job's.
         let mut gone = self.job_info(&item, entry, &item.page_url, None);
         gone.state = DownloadState::Cancelled;
-        self.downloads.clear_status(entry);
-        self.downloads.update(gone, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().clear_status(entry);
+        self.downloads.borrow_mut().update(gone, self.store.as_ref(), &self.config, unix_now(), false);
         let info = self.job_info(&item, started, &item.page_url, None);
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(started, tr("Merging…").to_owned());
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(started, tr("Merging…").to_owned());
         self.set_item_download(id, dl::MERGING, "", 0, "");
     }
 
@@ -998,8 +1004,8 @@ impl Browser {
         let url = request.url.clone();
         let entry = self.playlist.jobs.start(id, request);
         let info = self.job_info(&item, entry, &url, None);
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(entry, tr("Preparing…").to_owned());
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(entry, tr("Preparing…").to_owned());
     }
 
     /// The Downloads list's view of a job: the list shows running downloads from engine-style
@@ -1097,8 +1103,8 @@ impl Browser {
         };
         let url = item_source_url(&item);
         let info = self.job_info(&item, entry, &url, Some(p));
-        self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
-        self.downloads.set_status(entry, status);
+        self.downloads.borrow_mut().update(info, self.store.as_ref(), &self.config, unix_now(), false);
+        self.downloads.borrow_mut().set_status(entry, status);
         if item.dl_state != state {
             self.playlist.progress.insert(id, p.fraction);
             self.set_item_download(id, state, "", 0, "");
@@ -1132,7 +1138,7 @@ impl Browser {
         };
         let url = item_source_url(&item);
         let mut info = self.job_info(&item, entry, &url, None);
-        self.downloads.clear_status(entry);
+        self.downloads.borrow_mut().clear_status(entry);
         match result {
             Ok(out) => {
                 info.state = DownloadState::Complete;
@@ -1141,7 +1147,7 @@ impl Browser {
                 info.path = out.path.clone();
                 info.received_bytes = out.size as i64;
                 info.total_bytes = out.size as i64;
-                self.downloads.update_noted(
+                self.downloads.borrow_mut().update_noted(
                     info,
                     &out.note,
                     self.store.as_ref(),
@@ -1153,14 +1159,20 @@ impl Browser {
             }
             Err(F::Cancelled) => {
                 info.state = DownloadState::Cancelled;
-                self.downloads.update(info, self.store.as_ref(), &self.config, unix_now(), false);
+                self.downloads.borrow_mut().update(
+                    info,
+                    self.store.as_ref(),
+                    &self.config,
+                    unix_now(),
+                    false,
+                );
                 self.set_item_download(id, dl::NONE, "", 0, "");
             }
             Err(failure) => {
                 tracing::info!(id, "a Playlist download failed: {failure}");
                 let text = failure.text();
                 info.state = DownloadState::Failed;
-                self.downloads.update_noted(
+                self.downloads.borrow_mut().update_noted(
                     info,
                     &text,
                     self.store.as_ref(),

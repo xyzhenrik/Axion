@@ -129,7 +129,7 @@ impl Browser {
         let home = &self.config.home;
         // Every request goes where the user's network settings send its host.
         let route = |url: &str| match axion_net::host_of_url(url) {
-            Some(host) => self.net.manager.app_route(&host),
+            Some(host) => self.net.borrow().manager.app_route(&host),
             None => axion_net::AppRoute::Blocked(format!("{url} has no host")),
         };
         let request =

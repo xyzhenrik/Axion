@@ -100,12 +100,31 @@ pub(crate) struct Process {
     pub(super) engine: Shared<CefEngine>,
     /// Which window owns each view.
     pub(super) views: Rc<ViewOwners>,
+    // The services every window uses, under the names of the `Browser` fields that hold the
+    // window's handles to them (their docs are there).
     pub(super) store: StoreHandle,
     pub(super) list_worker: Option<Handle<crate::list_worker::ListWorker>>,
     pub(super) suggest_worker: Option<Handle<crate::suggest_worker::SuggestWorker>>,
     pub(super) muted_sites: Shared<std::collections::HashSet<String>>,
     pub(super) shields: Handle<ShieldsState>,
     pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
+    pub(super) downloads: Shared<Downloads>,
+    pub(super) extensions: Shared<Extensions>,
+    pub(super) net: Shared<crate::network::NetworkState>,
+    pub(super) passwords: Shared<Passwords>,
+    pub(super) passkeys: Shared<crate::passkeys::Passkeys>,
+    pub(super) updater: Shared<Updater>,
+    pub(super) importer: Shared<Importer>,
+    pub(super) exchanger: Shared<crate::exchange::Exchanger>,
+    pub(super) sync: Shared<crate::sync::SyncRunner>,
+    pub(super) default_browser: Shared<default_browser::DefaultBrowser>,
+    pub(super) accounts: Shared<Accounts>,
+    pub(super) mpris: Option<Shared<Mpris>>,
+    pub(super) memory: Handle<MemoryMonitor>,
+    pub(super) internal: Shared<crate::internal::State>,
+    pub(super) hardware_status: Shared<crate::hardware::Status>,
+    pub(super) window_sync: Option<Shared<window_sync::WindowSync>>,
+    pub(super) media_service: Arc<crate::media_view::MediaService>,
 }
 
 /// What a process start hands to its first window once (`Browser::open` takes it apart):
@@ -117,7 +136,6 @@ pub(super) struct Startup {
     /// (the welcome tour shows on a first start).
     pub(super) accounts_file: bool,
     pub(super) config_file: bool,
-    pub(super) accounts: Accounts,
     pub(super) account_id: String,
     pub(super) paths: ConfigPaths,
     pub(super) config: Config,
@@ -130,27 +148,11 @@ pub(super) struct Startup {
     pub(super) adapter: wgpu::Adapter,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) hardware_status: crate::hardware::Status,
     /// The account's profile directory.
     pub(super) profile: PathBuf,
     pub(super) window_profile: Option<PathBuf>,
-    pub(super) downloads: Downloads,
-    pub(super) extensions: Extensions,
     pub(super) https_state: crate::interstitial::HttpsState,
-    pub(super) net: crate::network::NetworkState,
-    pub(super) passwords: Passwords,
-    pub(super) media_service: Arc<crate::media_view::MediaService>,
-    pub(super) internal: crate::internal::State,
-    pub(super) window_sync: Option<window_sync::WindowSync>,
     pub(super) update_check_at: Option<Instant>,
-    pub(super) updater: Updater,
-    pub(super) mpris: Option<Mpris>,
-    pub(super) memory: MemoryMonitor,
-    pub(super) passkeys: crate::passkeys::Passkeys,
-    pub(super) exchanger: crate::exchange::Exchanger,
-    pub(super) sync: crate::sync::SyncRunner,
-    pub(super) importer: Importer,
-    pub(super) default_browser: default_browser::DefaultBrowser,
 }
 
 impl Process {
@@ -584,11 +586,27 @@ impl Process {
             muted_sites: Shared::new("muted_sites", muted_sites),
             shields: Handle::new(shields),
             safe,
+            downloads: Shared::new("downloads", downloads),
+            extensions: Shared::new("extensions", extensions),
+            net: Shared::new("net", net),
+            passwords: Shared::new("passwords", passwords),
+            passkeys: Shared::new("passkeys", passkeys),
+            updater: Shared::new("updater", updater),
+            importer: Shared::new("importer", importer),
+            exchanger: Shared::new("exchanger", exchanger),
+            sync: Shared::new("sync", sync),
+            default_browser: Shared::new("default_browser", default_browser),
+            accounts: Shared::new("accounts", accounts),
+            mpris: mpris.map(|m| Shared::new("mpris", m)),
+            memory: Handle::new(memory),
+            internal: Shared::new("internal", internal),
+            hardware_status: Shared::new("hardware_status", hardware_status),
+            window_sync: window_sync.map(|w| Shared::new("window_sync", w)),
+            media_service,
         };
         let startup = Startup {
             accounts_file,
             config_file,
-            accounts,
             account_id,
             paths,
             config,
@@ -610,26 +628,10 @@ impl Process {
             adapter,
             device,
             queue,
-            hardware_status,
             profile,
             window_profile,
-            downloads,
-            extensions,
             https_state,
-            net,
-            passwords,
-            media_service,
-            internal,
-            window_sync,
             update_check_at,
-            updater,
-            mpris,
-            memory,
-            passkeys,
-            exchanger,
-            sync,
-            importer,
-            default_browser,
         };
         Ok((process, startup))
     }
@@ -637,6 +639,22 @@ impl Process {
     /// Whether no window borrows the process's shared state now (debug assertions).
     pub(super) fn is_free(&self) -> bool {
         self.engine.is_free()
+            && self.muted_sites.is_free()
+            && self.downloads.is_free()
+            && self.extensions.is_free()
+            && self.net.is_free()
+            && self.passwords.is_free()
+            && self.passkeys.is_free()
+            && self.updater.is_free()
+            && self.importer.is_free()
+            && self.exchanger.is_free()
+            && self.sync.is_free()
+            && self.default_browser.is_free()
+            && self.accounts.is_free()
+            && self.mpris.as_ref().is_none_or(Shared::is_free)
+            && self.internal.is_free()
+            && self.hardware_status.is_free()
+            && self.window_sync.as_ref().is_none_or(Shared::is_free)
     }
 
     /// A new window's handle to the engine.

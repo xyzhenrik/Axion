@@ -47,7 +47,8 @@ impl Browser {
         if !self.config.general.window_cookie_sync {
             return;
         }
-        let Some(ws) = &mut self.window_sync else { return };
+        let Some(ws) = self.window_sync.clone() else { return };
+        let mut ws = ws.borrow_mut();
         ws.sync.set_interval(interval(self.config.general.window_cookie_sync_ms));
         let arrived = self.launches.as_ref().map(crate::instance::Inbox::drain_sync).unwrap_or_default();
         let mut out = Vec::new();
@@ -71,6 +72,7 @@ impl Browser {
         if read {
             self.engine.request_profile_cookies();
         }
+        drop(ws);
         self.send_window_sync(out);
     }
 
@@ -94,7 +96,7 @@ impl Browser {
     /// Loads the shown page once the cookies are here (or the wait is over).
     fn release_load_hold(&mut self) {
         let Some(deadline) = self.load_hold else { return };
-        let settled = self.window_sync.as_ref().is_some_and(|ws| ws.sync.settled());
+        let settled = self.window_sync.as_ref().is_some_and(|ws| ws.borrow().sync.settled());
         let now = Instant::now();
         if !settled && now < deadline && self.config.general.window_cookie_sync {
             return;
@@ -111,13 +113,14 @@ impl Browser {
 
     /// The engine read the account's cookies (asked for by `pump_window_sync`).
     pub(super) fn window_sync_read(&mut self, cookies: Vec<CookieData>) {
-        let Some(ws) = &mut self.window_sync else { return };
-        let out = ws.sync.read(cookies);
+        let Some(ws) = &self.window_sync else { return };
+        let out = ws.borrow_mut().sync.read(cookies);
         self.send_window_sync(out);
     }
 
     fn send_window_sync(&self, out: Vec<Outgoing>) {
         let Some(ws) = &self.window_sync else { return };
+        let ws = ws.borrow();
         for batch in out {
             let (socket, text) = match batch {
                 Outgoing::Hub(text) => (crate::instance::socket_path(&self.profile_dir), text),
