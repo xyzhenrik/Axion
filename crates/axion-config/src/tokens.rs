@@ -260,6 +260,19 @@ tokens! {
         /// Seconds of the plain cross-fade that replaces the zoom under Reduce Motion.
         overview_reduced: f32 = 0.12,
         layout: SpringToken = SpringToken::new(0.5, 0.0),
+        /// The sidebar sliding in and out (docked or floating): the one spring that carries the
+        /// panel's edge, the toolbar's left end (its items shift with the edge) and the page.
+        sidebar: SpringToken = SpringToken::new(0.5, 0.0),
+        /// The toolbar's sidebar-closed items (the sidebar toggle's capsule) fading in and out
+        /// while the sidebar slides; they also grow in width with the slide. Faster than
+        /// `motion.sidebar`, so they are seen before the sidebar has gone and never pop.
+        sidebar_chrome: SpringToken = SpringToken::new(0.22, 0.0),
+        /// Share of its width at which the toggle's capsule is fully opaque while it grows with
+        /// the sidebar's slide (below it, it is a sliver and still fading in).
+        sidebar_chrome_grow: f32 = 0.5,
+        /// The sidebar header's buttons (New Tab Group, the toggle) fade in over this many pt
+        /// of travel once they are clear of the window buttons they slide past.
+        sidebar_chrome_clear: f32 = 40.0,
         /// Items making room for a dragged one and settling after the drop (tabs): fast, no
         /// overshoot.
         reorder: SpringToken = SpringToken::new(0.28, 0.0),

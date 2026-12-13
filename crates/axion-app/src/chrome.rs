@@ -355,7 +355,7 @@ impl Default for AccountLook {
 }
 
 /// Which kit controls the chrome's layout wants shown (set by `Chrome::apply_layout`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KitBar {
     /// The window buttons at the toolbar's left end (custom decorations, sidebar closed).
     pub lights: bool,
@@ -373,6 +373,12 @@ pub struct KitBar {
     pub playlist_page: bool,
     /// A narrow window (`layout.narrow_below`): the compact bar shows only the selected tab.
     pub narrow: bool,
+    /// How far the sidebar is in (0 out, 1 in place; follows its slide, 0 in fullscreen). The
+    /// toolbar's sidebar-closed items (`lights`, `sidebar_toggle`) are there while this is
+    /// below 1 and grow and fade with `1 - sidebar_reveal`, so they never pop.
+    pub sidebar_reveal: f32,
+    /// The sidebar is wanted in (its slide heads there).
+    pub sidebar_in: bool,
 }
 
 pub struct Chrome {
@@ -1472,16 +1478,23 @@ impl Chrome {
         // left; buttons at the right stay at the toolbar's right end).
         let lights = crate::window_frame::lights_wanted(config, self.is_fullscreen());
         let right = config.window.controls_side == axion_config::ControlsSide::Right;
+        // The window buttons and the toggle belong to the toolbar while the sidebar is not fully
+        // in: while it slides they stay (the buttons pinned to the window's corner, in the
+        // sidebar's header as long as it shows, so they never move), and the toolbar's toggle
+        // grows and fades with the slide (`browser::screens::toolbar`).
+        let moving = reveal < 1.0;
         self.kit_bar = KitBar {
-            lights: lights && (right || !show_sidebar),
-            sidebar_toggle: !show_sidebar,
+            lights: lights && (right || moving || !show_sidebar),
+            sidebar_toggle: moving || !show_sidebar,
             back: !bare,
             forward: !bare,
             bare,
             playlist_page: self.playlist_page,
             narrow: self.mode == Mode::Narrow,
-            sidebar_lights: lights && show_sidebar && !right,
-            sidebar_floating: show_sidebar && !self.docked,
+            sidebar_lights: lights && !right && reveal > 0.0,
+            sidebar_floating: reveal > 0.0 && !self.docked,
+            sidebar_reveal: reveal,
+            sidebar_in: show_sidebar,
         };
         ui.set_visible(self.toolbar_slot, true);
         // The bar and tab row: where F11 fullscreen has them now, and which
@@ -2296,6 +2309,57 @@ mod tests {
         let sidebar = ui.frame(chrome.sidebar_node());
         assert!((slot.origin.x - (sidebar.origin.x + sidebar.size.x)).abs() < 0.5, "{slot:?}");
         assert!((slot.origin.x + slot.size.x - 1400.0).abs() < 0.5);
+    }
+
+    /// While the sidebar slides, the window buttons stay in the corner and are drawn by exactly
+    /// one of the sidebar's header (as long as it shows) and the toolbar (once it is gone); the
+    /// toolbar's toggle belongs to every frame of the slide (it grows and fades there), and a
+    /// floating sidebar keeps its card until it is all the way out.
+    #[test]
+    fn the_buttons_have_one_owner_through_the_slide() {
+        let config = Config::default();
+        let window = Vec2::new(1400.0, 900.0);
+        let (mut ui, mut chrome) = laid_out_chrome(&config, true, false);
+        chrome.toggle_sidebar();
+        for k in [1.0, 0.8, 0.5, 0.2, 0.01, 0.0] {
+            chrome.set_sidebar_reveal(k);
+            chrome.apply_layout(&mut ui, &config, window);
+            ui.layout();
+            let kit = chrome.kit_bar();
+            let drawn_by_toolbar = kit.lights && !kit.sidebar_lights;
+            assert_eq!(drawn_by_toolbar, k == 0.0, "reveal {k}: toolbar draws the buttons only at the end");
+            assert_eq!(kit.sidebar_lights, k > 0.0, "reveal {k}: the header draws them while it shows");
+            assert!(kit.sidebar_toggle, "reveal {k}: the toolbar's toggle belongs to the slide");
+            assert!(!kit.sidebar_in && (kit.sidebar_reveal - k).abs() < 1e-6);
+        }
+        // Opening again: the toggle stays until the sidebar is all the way in.
+        chrome.toggle_sidebar();
+        for k in [0.0, 0.3, 0.9, 1.0] {
+            chrome.set_sidebar_reveal(k);
+            chrome.apply_layout(&mut ui, &config, window);
+            ui.layout();
+            let kit = chrome.kit_bar();
+            assert_eq!(kit.sidebar_toggle, k < 1.0, "reveal {k}");
+            assert_eq!(kit.lights, k < 1.0, "reveal {k}");
+        }
+        // Floating (a narrow window): the card stays through the slide out.
+        let narrow = Vec2::new(1000.0, 700.0);
+        let mut ui = Ui::new(axion_ui::Theme::new(&config, false), 1.0);
+        let mut chrome = Chrome::build(&mut ui, &config);
+        chrome.toggle_sidebar();
+        ui.set_viewport(narrow, 1.0);
+        for k in [1.0, 0.4, 0.05] {
+            chrome.set_sidebar_reveal(k);
+            chrome.apply_layout(&mut ui, &config, narrow);
+            ui.layout();
+        }
+        chrome.toggle_sidebar();
+        chrome.set_sidebar_reveal(0.3);
+        chrome.apply_layout(&mut ui, &config, narrow);
+        assert!(chrome.kit_bar().sidebar_floating, "the card stays while it slides out");
+        chrome.set_sidebar_reveal(0.0);
+        chrome.apply_layout(&mut ui, &config, narrow);
+        assert!(!chrome.kit_bar().sidebar_floating);
     }
 
     /// The kit's spring slides the docked sidebar: the page and the toolbar follow its edge,

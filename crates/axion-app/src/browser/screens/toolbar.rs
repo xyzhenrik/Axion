@@ -50,7 +50,9 @@ use axion_compositor::Rect as Frame;
 use axion_config::{Action, Color, Config, TabBarStyle, Toolbar, ToolbarEntry, ToolbarItem, ToolbarZone};
 use axion_i18n::{tr, tr_n};
 use axion_kit::controls::editor;
-use axion_kit::{Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Sense, TextRole, Ui, Weight, rgba};
+use axion_kit::{
+    Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Sense, TextRole, Transition, Ui, Weight, rgba,
+};
 use glam::Vec2;
 
 use super::results::{Row, rows_view};
@@ -191,6 +193,14 @@ pub(crate) struct State {
     pub slot: Option<Frame>,
     pub lights: bool,
     pub sidebar_toggle: bool,
+    /// How far the sidebar is in (0 out, 1 in place; follows its slide). The sidebar-closed
+    /// items (the window buttons' room, the toggle's capsule) grow and fade with `1 - this`;
+    /// the default 0 is the sidebar out.
+    pub sidebar_reveal: f32,
+    /// The sidebar is wanted in (its slide heads there).
+    pub sidebar_in: bool,
+    /// The window buttons are drawn by the sidebar's header (the toolbar keeps their room).
+    pub lights_in_sidebar: bool,
     pub back: bool,
     pub forward: bool,
     pub can_go_back: bool,
@@ -232,6 +242,10 @@ pub(crate) struct Metrics {
     /// Room before the window buttons (the first centre sits at
     /// `layout.traffic_light_center_x` from the window's edge), their width, the room after.
     pub lights_lead: f32,
+    /// Where the window buttons' room ends, from the slot's left edge (the buttons stay at the
+    /// window's corner while the slot's edge moves with the sidebar): the first item after
+    /// them starts here when the sidebar is out.
+    pub lights_end: f32,
     pub lights_width: f32,
     pub lights_margin: f32,
     /// The window buttons sit at the bar's right end (`window.controls_side`), mirrored: as far
@@ -330,6 +344,9 @@ impl State {
             slot,
             lights: bar.lights,
             sidebar_toggle: bar.sidebar_toggle,
+            sidebar_reveal: bar.sidebar_reveal,
+            sidebar_in: bar.sidebar_in,
+            lights_in_sidebar: bar.sidebar_lights,
             back: bar.back,
             forward: bar.forward,
             can_go_back: history.0,
@@ -343,6 +360,11 @@ impl State {
                 inset: layout.margin,
                 cell: layout.toolbar_cell_width,
                 lights_lead: slot.map_or(0.0, |s| (first_left - s.origin.x).max(0.0)),
+                lights_end: first_left
+                    + 3.0 * layout.traffic_light_size
+                    + 2.0 * layout.traffic_light_gap
+                    + layout.traffic_light_margin
+                    - slot.map_or(0.0, |s| s.origin.x),
                 lights_right: config.window.controls_side == axion_config::ControlsSide::Right,
                 // The slot ends at the window's right edge.
                 lights_trail: first_left.max(0.0),
@@ -382,6 +404,18 @@ pub(crate) enum Indicator {
 }
 
 impl Overflow {
+    fn hash_into(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.group_name.hash(h);
+        self.group.hash(h);
+        for i in &self.items {
+            i.hash(h);
+        }
+        for i in &self.indicators {
+            (*i as u32).hash(h);
+        }
+    }
+
     pub(crate) fn any(&self) -> bool {
         self.group || !self.items.is_empty() || !self.indicators.is_empty()
     }
@@ -641,12 +675,14 @@ impl State {
     /// A block's width with the gap that goes with it (none for a flexible space).
     fn block_width(&self, block: &Block, overflow: &Overflow) -> f32 {
         let m = &self.metrics;
-        match block {
-            Block::Pill { cells, .. } => cells.len() as f32 * m.cell + m.gap,
-            Block::Single(_) | Block::Fixed => m.cell + m.gap,
-            Block::Group => self.group_width(!overflow.group_name) + m.gap,
-            Block::Flex => 0.0,
-        }
+        let share = if is_cluster(block) { self.closed_share() } else { 1.0 };
+        share
+            * match block {
+                Block::Pill { cells, .. } => cells.len() as f32 * m.cell + m.gap,
+                Block::Single(_) | Block::Fixed => m.cell + m.gap,
+                Block::Group => self.group_width(!overflow.group_name) + m.gap,
+                Block::Flex => 0.0,
+            }
     }
 
     /// The cells at the idle field's right end: its indicators (less those in the menu), the
@@ -664,15 +700,31 @@ impl State {
             + shown(!a.url.is_empty())
     }
 
-    fn left_width(&self, overflow: &Overflow) -> f32 {
+    /// How much of the sidebar-closed items shows: 0 with the sidebar in place, 1 with it out.
+    /// They grow (and the items after them move) with the sidebar's slide, so nothing jumps.
+    pub(crate) fn closed_share(&self) -> f32 {
+        (1.0 - self.sidebar_reveal).clamp(0.0, 1.0)
+    }
+
+    /// The room before the first block: the inset, and with the window buttons at the left the
+    /// room that holds them (they are pinned to the window's corner, the room grows with the
+    /// sidebar's slide).
+    pub(crate) fn lead_width(&self) -> f32 {
         let m = &self.metrics;
-        let left_lights = self.lights && !m.lights_right;
-        let lead = if left_lights { m.lights_lead + m.lights_width + m.lights_margin } else { m.inset };
-        lead + self
-            .blocks(ToolbarZone::Left, overflow)
-            .iter()
-            .map(|b| self.block_width(b, overflow))
-            .sum::<f32>()
+        if self.lights && !m.lights_right {
+            m.inset + self.closed_share() * (m.lights_end - m.inset).max(0.0)
+        } else {
+            m.inset
+        }
+    }
+
+    fn left_width(&self, overflow: &Overflow) -> f32 {
+        self.lead_width()
+            + self
+                .blocks(ToolbarZone::Left, overflow)
+                .iter()
+                .map(|b| self.block_width(b, overflow))
+                .sum::<f32>()
     }
 
     fn right_width(&self, overflow: &Overflow) -> f32 {
@@ -785,6 +837,43 @@ impl State {
     }
 }
 
+/// The blocks that exist only with the sidebar out: the sidebar toggle's capsule and the lone
+/// New Tab Group chevron. They grow and fade with the sidebar's slide (see
+/// [`State::closed_share`]).
+fn is_cluster(block: &Block) -> bool {
+    use ToolbarItem as I;
+    match block {
+        Block::Pill { cells, .. } => cells.contains(&I::Sidebar),
+        Block::Single(item) => matches!(item, I::Sidebar | I::TabGroups),
+        _ => false,
+    }
+}
+
+/// How the sidebar-closed blocks look right now.
+#[derive(Clone, Copy, Debug)]
+struct ClusterLook {
+    /// Share of their width (follows the sidebar's slide).
+    share: f32,
+    /// Opacity (`motion.sidebar_chrome`).
+    fade: f32,
+}
+
+/// The key of the spring that fades the sidebar-closed blocks.
+const CLUSTER_FADE: &str = "cluster-fade";
+
+impl ClusterLook {
+    /// From the share of the width, the fade spring's value and `motion.sidebar_chrome_grow`: a
+    /// sliver of a capsule is not shown, it comes in as it grows.
+    fn of(share: f32, fade: f32, grow: f32) -> Self {
+        let gate = (share / grow.max(1e-3)).clamp(0.0, 1.0);
+        Self { share, fade: snap_unit(fade * gate * gate * (3.0 - 2.0 * gate)) }
+    }
+
+    fn settled(self) -> bool {
+        self.share >= 1.0 && self.fade >= 1.0
+    }
+}
+
 /// A spring value within a hair of 0 or 1 is that (the rest state is exact).
 fn snap_unit(k: f32) -> f32 {
     if k < 1e-3 {
@@ -839,6 +928,13 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     };
     let (k, fade) = (snap_unit(k), snap_unit(fade));
     let mid = k > 0.0 && k < 1.0;
+    // The sidebar's slide: the toggle's capsule grows with it (`State::closed_share`) and fades
+    // on its own spring, so the items never pop in or out.
+    let cluster = {
+        let fade = super::sidebar_chrome_fade(ui, CLUSTER_FADE, if s.sidebar_in { 0.0 } else { 1.0 });
+        let grow = ui.theme().theme.motion.sidebar_chrome_grow;
+        ClusterLook::of(s.closed_share(), fade, grow)
+    };
     if mid {
         let (sep, comp) = (s.plan_as(false, slot.size.x, centre), s.plan_as(true, slot.size.x, centre));
         plan.field_x = sep.field_x + (comp.field_x - sep.field_x) * k;
@@ -846,6 +942,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
         let flexes = plan.left_blocks.iter().filter(|b| **b == Block::Flex).count().max(1);
         plan.left_flex = (plan.field_x - plan.left).max(0.0) / flexes as f32;
     }
+    // Items that move into or out of the "»" menu change the room at once: the field eases
+    // from where it was instead of jumping.
+    ease_field(ui, &mut plan);
     let pills: Vec<String> = plan
         .left_blocks
         .iter()
@@ -859,14 +958,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
         // Free space is the window's: a press there moves it (`Chrome::is_drag_region`).
         ui.row("content", |ui| {
             // ---- left ----
-            if s.lights && !m.lights_right {
-                if m.lights_lead > 0.0 {
-                    ui.element("lights-lead").width(m.lights_lead).height(0.0);
-                }
-                window_buttons(ui, window);
-                ui.element("lights-gap").width(m.lights_margin).height(0.0);
-            } else {
-                ui.element("lead").width(m.inset).height(0.0);
+            // The room before the first block. The window buttons are pinned to the window's
+            // corner (the sidebar's header draws them while it shows), so they never move.
+            ui.element("lead").width(s.lead_width()).height(0.0);
+            if s.lights && !m.lights_right && !s.lights_in_sidebar {
+                window_buttons(ui, window, true);
             }
             let has_flex = plan.left_blocks.contains(&Block::Flex);
             for (i, block) in plan.left_blocks.iter().enumerate() {
@@ -874,8 +970,9 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                     ui.element(("flex-left", i as u64)).width(plan.left_flex).height(0.0);
                     continue;
                 }
-                build_block(ui, s, block, &plan.overflow, i);
-                ui.element(("gap-left", i as u64)).width(m.gap).height(0.0);
+                build_block(ui, s, block, &plan.overflow, i, cluster, false);
+                let share = if is_cluster(block) { cluster.share } else { 1.0 };
+                ui.element(("gap-left", i as u64)).width(m.gap * share).height(0.0);
             }
             // ---- the field (or the compact tabs) ----
             if !has_flex {
@@ -898,7 +995,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                     continue;
                 }
                 ui.element(("gap-right", i as u64)).width(m.gap).height(0.0);
-                build_block(ui, s, block, &plan.overflow, i);
+                build_block(ui, s, block, &plan.overflow, i, cluster, true);
             }
             if plan.overflow.any() && !s.bare {
                 ui.element("overflow-gap").width(m.gap).height(0.0);
@@ -906,7 +1003,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
             }
             if s.lights && m.lights_right {
                 ui.element("lights-gap").width(m.lights_margin).height(0.0);
-                window_buttons(ui, window);
+                window_buttons(ui, window, false);
                 if m.lights_trail > 0.0 {
                     ui.element("lights-trail").width(m.lights_trail).height(0.0);
                 }
@@ -919,23 +1016,122 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
     });
 }
 
-/// One block of a zone (`i`: its index, for the keys of fixed spaces).
-fn build_block(ui: &mut Ui<ScreenMsg>, s: &State, block: &Block, overflow: &Overflow, i: usize) {
+/// What the field was drawn as, to ease it when the plan changes in a step.
+#[derive(Clone, Copy, Debug, Default)]
+struct FieldMemo {
+    /// What decides the step: the items in the menu and the blocks shown.
+    signature: u64,
+    /// The field (left edge, width) as drawn last.
+    drawn: Option<(f32, f32)>,
+    /// How far it was from the new plan when the step came (left edge, width).
+    offset: (f32, f32),
+    /// Counts the steps: each has its own spring.
+    epoch: u64,
+    /// The step's spring has not been started yet (it starts at 0 this frame).
+    fresh: bool,
+}
+
+thread_local! {
+    static FIELD: std::cell::Cell<FieldMemo> = const { std::cell::Cell::new(FieldMemo {
+        signature: 0,
+        drawn: None,
+        offset: (0.0, 0.0),
+        epoch: 0,
+        fresh: false,
+    }) };
+}
+
+/// Smooths the field's place and width across a step of the plan (an item went into or came
+/// out of the "»" menu, the tab group capsule lost its name): the offset to where it was
+/// decays on `motion.tab_bar_layout`, while the plan keeps following the room continuously.
+fn ease_field(ui: &mut Ui<ScreenMsg>, plan: &mut Plan) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    plan.overflow.hash_into(&mut h);
+    plan.left_blocks.len().hash(&mut h);
+    plan.right_blocks.len().hash(&mut h);
+    let signature = h.finish();
+    let mut memo = FIELD.get();
+    if let Some((x, w)) = memo.drawn
+        && memo.signature != signature
+        && ui.theme().motion.moves()
+    {
+        memo.epoch += 1;
+        memo.offset = (x - plan.field_x, w - plan.field_w);
+        memo.fresh = true;
+    }
+    memo.signature = signature;
+    let rest = memo.epoch == 0 || memo.offset == (0.0, 0.0);
+    let t = if rest {
+        1.0
+    } else {
+        let key = format!("field-ease-{}", memo.epoch);
+        let t = ui.animated(key, if memo.fresh { 0.0 } else { 1.0 }, axion_kit::MotionToken::TabBarLayout);
+        memo.fresh = false;
+        t
+    };
+    if t < 1.0 - 1e-3 {
+        let left = plan.left;
+        let right = plan.right;
+        let x = (plan.field_x + memo.offset.0 * (1.0 - t)).max(left);
+        let w = (plan.field_w + memo.offset.1 * (1.0 - t)).clamp(0.0, (right - x).max(0.0));
+        let flexes = plan.left_blocks.iter().filter(|b| **b == Block::Flex).count().max(1);
+        plan.field_x = x;
+        plan.field_w = w;
+        plan.left_flex = (x - left).max(0.0) / flexes as f32;
+    } else {
+        memo.offset = (0.0, 0.0);
+    }
+    memo.drawn = Some((plan.field_x, plan.field_w));
+    FIELD.set(memo);
+}
+
+/// One block of a zone (`i`: its index, for the keys of fixed spaces). `cluster`: how the
+/// sidebar-closed blocks look while the sidebar slides (they are plain at rest).
+fn build_block(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    block: &Block,
+    overflow: &Overflow,
+    i: usize,
+    cluster: ClusterLook,
+    right: bool,
+) {
     use ToolbarItem as I;
     let m = &s.metrics;
+    let sliding = is_cluster(block) && !cluster.settled();
     match block {
         Block::Pill { key, cells } => {
             let dividers = cells.iter().any(|c| matches!(c, I::Back | I::Forward | I::ZoomOut | I::ZoomIn));
-            let group = ui.glass_group(key, |ui| {
+            let mut group = ui.glass_group(key, |ui| {
                 for &item in cells {
-                    cell(ui, s, item);
+                    cell(ui, s, item, false);
                 }
             });
-            if dividers {
-                drop(group.dividers());
+            if right {
+                // Items on the right going into or out of the "»" menu as the room changes fade
+                // (the left ones move with the sidebar's slide, a fading copy would stay behind).
+                group = group.transition(Transition::Fade);
             }
+            if sliding {
+                // The capsule grows (its cells are cut at its edge) and fades with the slide.
+                let natural = cells.len() as f32 * m.cell;
+                group = group.width(natural * cluster.share).clip().opacity(cluster.fade);
+            }
+            if dividers {
+                group = group.dividers();
+            }
+            drop(group);
         }
-        Block::Single(item) => cell(ui, s, *item),
+        Block::Single(item) if sliding => {
+            // A lone button: its cell has a fixed size, so a clipped row of the growing width
+            // holds it (only while it slides).
+            ui.row(format!("cluster-{}", key(*item)), |ui| cell(ui, s, *item, false))
+                .width(m.cell * cluster.share)
+                .clip()
+                .opacity(cluster.fade);
+        }
+        Block::Single(item) => cell(ui, s, *item, right),
         Block::Group => {
             if let Some(g) = &s.group {
                 group_button(ui, g, m, !overflow.group_name);
@@ -952,7 +1148,7 @@ fn shield_green() -> [f32; 4] {
 }
 
 /// One item's button (a cell of a pill, or alone its own round button).
-fn cell(ui: &mut Ui<ScreenMsg>, s: &State, item: ToolbarItem) {
+fn cell(ui: &mut Ui<ScreenMsg>, s: &State, item: ToolbarItem, fades: bool) {
     use ToolbarItem as I;
     let info = crate::toolbar_items::info(item);
     let (icon, tooltip) = match item {
@@ -974,6 +1170,10 @@ fn cell(ui: &mut Ui<ScreenMsg>, s: &State, item: ToolbarItem) {
         I::Downloads => b.progress(s.downloads.flatten()),
         _ => b,
     };
+    if fades {
+        // A lone button comes and goes with a fade (the "»" menu takes it when room is short).
+        b = b.transition(Transition::Fade);
+    }
     let r = b.response();
     if let Some(p) = r.context_click() {
         ui.send(ScreenMsg::Toolbar(Msg::ButtonMenu(item, p)));
@@ -1036,8 +1236,11 @@ fn group_button(ui: &mut Ui<ScreenMsg>, g: &GroupButton, m: &Metrics, with_name:
 
 /// The "»" button and its menu: the items that did not fit.
 fn overflow_menu(ui: &mut Ui<ScreenMsg>, s: &State, overflow: &Overflow) {
-    let r =
-        ui.toolbar_button("overflow", Icon::ChevronDoubleRight).tooltip(tr("More Toolbar Items")).response();
+    let r = ui
+        .toolbar_button("overflow", Icon::ChevronDoubleRight)
+        .tooltip(tr("More Toolbar Items"))
+        .transition(Transition::Fade)
+        .response();
     ui.menu_for("overflow-menu", &r, |m| {
         if overflow.group
             && let Some(g) = &s.group
@@ -1666,6 +1869,7 @@ mod tests {
                 inset: 8.0,
                 cell: 36.0,
                 lights_lead: 19.0,
+                lights_end: 93.0,
                 lights_width: 60.0,
                 lights_margin: 14.0,
                 lights_right: false,
@@ -2080,6 +2284,10 @@ mod tests {
                 inset: l.margin,
                 cell: l.toolbar_cell_width,
                 lights_lead: l.traffic_light_center_x - l.traffic_light_size / 2.0,
+                lights_end: l.traffic_light_center_x - l.traffic_light_size / 2.0
+                    + 3.0 * l.traffic_light_size
+                    + 2.0 * l.traffic_light_gap
+                    + l.traffic_light_margin,
                 lights_width: 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap,
                 lights_margin: l.traffic_light_margin,
                 lights_right: false,
@@ -2264,6 +2472,10 @@ mod tests {
                 inset: l.margin,
                 cell: l.toolbar_cell_width,
                 lights_lead: l.traffic_light_center_x - l.traffic_light_size / 2.0,
+                lights_end: l.traffic_light_center_x - l.traffic_light_size / 2.0
+                    + 3.0 * l.traffic_light_size
+                    + 2.0 * l.traffic_light_gap
+                    + l.traffic_light_margin,
                 lights_width: 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap,
                 lights_margin: l.traffic_light_margin,
                 lights_right: false,
@@ -2426,6 +2638,120 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The sidebar closing and opening in a simulated frame loop (a spring-like slide of the
+    /// slot's edge): the toggle's capsule grows and fades without a jump, the items after it
+    /// and the field move by small steps, and the nodes keep their identity.
+    #[test]
+    fn the_sidebar_slide_moves_everything_continuously() {
+        use axion_kit::{FrameInfo, KitTheme};
+        let config = Config::default();
+        let l = &config.layout;
+        let width = 1440.0;
+        let sidebar = l.sidebar_width;
+        let first_left = l.traffic_light_center_x - l.traffic_light_size / 2.0;
+        let lights_width = 3.0 * l.traffic_light_size + 2.0 * l.traffic_light_gap;
+        let window = WindowView {
+            size: Vec2::new(width, 700.0),
+            fullscreen: false,
+            button_colors: axion_kit::controls::window_buttons::WindowButtonColors::from_config(
+                &config.window,
+            ),
+        };
+        let tabs = tab_bar::State::default();
+        let state = |reveal: f32, sidebar_in: bool| {
+            let edge = sidebar * reveal;
+            State {
+                slot: Some(Frame::new(edge, 0.0, width - edge, l.bar_height)),
+                back: true,
+                forward: true,
+                lights: reveal < 1.0 || !sidebar_in,
+                sidebar_toggle: reveal < 1.0 || !sidebar_in,
+                sidebar_reveal: reveal,
+                sidebar_in,
+                lights_in_sidebar: reveal > 0.0,
+                metrics: Metrics {
+                    gap: l.capsule_gap,
+                    inset: l.margin,
+                    cell: l.toolbar_cell_width,
+                    lights_lead: (first_left - edge).max(0.0),
+                    lights_end: first_left + lights_width + l.traffic_light_margin - edge,
+                    lights_width,
+                    lights_margin: l.traffic_light_margin,
+                    lights_right: false,
+                    lights_trail: 0.0,
+                    address_max: l.address_max_width,
+                    address_min: l.address_min_width,
+                    group_glyph: 0.5 * l.capsule_height,
+                    group_name_max: l.tab_group_name_max_width,
+                    capsule_height: l.capsule_height,
+                },
+                address: Address { url: "https://example.com/".into(), ..Address::default() },
+                ..State::default()
+            }
+        };
+        let ease = |k: f32| k * k * (3.0 - 2.0 * k);
+        for closing in [true, false] {
+            let mut ui: Ui<ScreenMsg> = Ui::new(KitTheme::from_config(&config, axion_config::Scheme::Light));
+            let mut t = 0.0;
+            // (reveal, sidebar wanted in) of each frame; settled frames first.
+            let (from, to) = if closing { (1.0_f32, 0.0_f32) } else { (0.0, 1.0) };
+            let mut frames: Vec<(f32, bool)> = vec![(from, from > 0.5); 4];
+            for n in 0..=32 {
+                frames.push((from + (to - from) * ease(n as f32 / 32.0), to > 0.5));
+            }
+            frames.extend(vec![(to, to > 0.5); 40]);
+            let mut series: Vec<[f32; 5]> = Vec::new();
+            let mut fades: Vec<f32> = Vec::new();
+            let mut identity: Vec<(bool, bool)> = Vec::new();
+            for (reveal, sidebar_in) in frames {
+                t += 0.016;
+                let mut st = state(reveal, sidebar_in);
+                let info = FrameInfo { viewport: [width, 700.0], scale: 1.0, time: t };
+                ui.frame(info, |ui| view(ui, &mut st, &tabs, &window));
+                let back = rect_at(&ui, "toolbar/content/nav/back").expect("back").x;
+                let field = rect_at(&ui, ADDRESS).expect("the field");
+                let side = rect_at(&ui, "toolbar/content/side");
+                let fade = ui.state(Ui::<ScreenMsg>::key_for(CLUSTER_FADE)).map_or(0.0, |s| s.value.value());
+                let look = ClusterLook::of(1.0 - reveal, fade, config.motion.sidebar_chrome_grow);
+                fades.push(look.fade);
+                series.push([back, field.x, field.w, side.map_or(0.0, |r| r.w), look.fade]);
+                identity.push((side.is_some(), rect_at(&ui, "toolbar/content/nav").is_some()));
+            }
+            let name = if closing { "closing" } else { "opening" };
+            // Nothing jumps from one frame to the next.
+            for (i, w) in series.windows(2).enumerate() {
+                for (what, limit, a, b) in [
+                    ("back button", 14.0, w[0][0], w[1][0]),
+                    ("field left edge", 14.0, w[0][1], w[1][1]),
+                    ("field width", 20.0, w[0][2], w[1][2]),
+                    ("toggle capsule width", 12.0, w[0][3], w[1][3]),
+                    ("toggle capsule opacity", 0.35, w[0][4], w[1][4]),
+                ] {
+                    assert!((a - b).abs() <= limit, "{name}: the {what} jumps {} -> {} at frame {i}", a, b);
+                }
+            }
+            // The capsule is not there while the sidebar is in place, whole when it is out, and it
+            // starts and ends invisible or whole (no pop at either end).
+            let (first, last) = (series[0], series[series.len() - 1]);
+            let (closed, open) = if closing { (last, first) } else { (first, last) };
+            assert!(open[3] == 0.0 && open[4] == 0.0, "{name}: nothing of it in place: {open:?}");
+            assert!(
+                closed[3] >= 2.0 * l.toolbar_cell_width - 0.5 && closed[4] == 1.0,
+                "{name}: whole when out: {closed:?}"
+            );
+            assert!(
+                fades.windows(2).any(|w| w[0] > 0.05 && w[0] < 0.95),
+                "{name}: it takes several frames to fade"
+            );
+            // The nav pill keeps its node all along; the toggle's capsule exists from the first
+            // frame of the slide to the last one of the fade (none at rest in place).
+            assert!(identity.iter().all(|(_, nav)| *nav), "{name}: the nav pill is always there");
+            let present: Vec<bool> = identity.iter().map(|(side, _)| *side).collect();
+            let runs = present.windows(2).filter(|w| w[0] != w[1]).count();
+            assert_eq!(runs, 1, "{name}: the capsule comes (or goes) once: {present:?}");
         }
     }
 

@@ -794,11 +794,11 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
     let mut msgs = Vec::new();
     area(ui, "toolbar", slot, Some(slot.size.x), |ui| {
         ui.row("content", |ui| {
-            if s.lights && !s.metrics.lights_right {
+            if s.lights && !s.metrics.lights_right && !s.lights_in_sidebar {
                 if s.metrics.lights_lead > 0.0 {
                     ui.element("lights-lead").width(s.metrics.lights_lead).height(0.0);
                 }
-                window_buttons(ui, window);
+                window_buttons(ui, window, false);
             }
             for u in &geo.units {
                 match u.kind {
@@ -860,7 +860,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, e: &EditView, window: &Win
             place(ui, n, geo.field_x, top, geo.field_w, cap_h);
             if s.lights && s.metrics.lights_right {
                 ui.spacer();
-                window_buttons(ui, window);
+                window_buttons(ui, window, false);
                 if s.metrics.lights_trail > 0.0 {
                     ui.element("lights-trail").width(s.metrics.lights_trail).height(0.0);
                 }
