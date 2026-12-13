@@ -12,7 +12,7 @@ use axion_compositor::{Icon, Rect as Frame};
 use axion_config::{Color, Config, SidebarMode, TabBarStyle};
 use axion_i18n::tr;
 use axion_ui::taffy::prelude::*;
-use axion_ui::{ActionId, Background, CAPSULE, Paint, SurfaceLevel, TextStyle, Ui, Widget};
+use axion_ui::{ActionId, Background, CAPSULE, Paint, TextStyle, Ui, Widget};
 use glam::Vec2;
 
 use axion_engine::ViewId;
@@ -30,14 +30,6 @@ const STRIP_SETTLE: f32 = 2e-3;
 const PANEL_PROGRESS_HEIGHT: f32 = 4.0;
 /// Extra height of a panel row with a progress bar.
 const PANEL_PROGRESS_ROOM: f32 = 12.0;
-/// The bookmarks bar under the toolbar (and the separate tab bar), its items and their gap.
-const BOOKMARKS_BAR_HEIGHT: f32 = 34.0;
-const BOOKMARK_ITEM_HEIGHT: f32 = 26.0;
-const BOOKMARK_MAX_WIDTH: f32 = 180.0;
-const BOOKMARK_GAP: f32 = 2.0;
-const BOOKMARKS_BAR_PADDING: f32 = 5.0;
-const BOOKMARK_FAVICON: f32 = 16.0;
-
 /// What a click in the chrome means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChromeAction {
@@ -50,10 +42,6 @@ pub enum ChromeAction {
     ClosePanel,
     /// The Now Playing card: open its tab.
     NowPlaying,
-    /// The bookmarks bar's chevron: the bookmarks that don't fit, as a menu.
-    BookmarksOverflow,
-    /// A bookmark of the bookmarks bar (index into the bar's list).
-    OpenBookmark(usize),
     NowPlayingToggle,
     NowPlayingPrevious,
     NowPlayingNext,
@@ -169,7 +157,6 @@ const PANEL_ITEM_BASE: u32 = 7000;
 const DELETE_PANEL_ITEM_BASE: u32 = 10_000;
 const SELECT_OTHER_TAB_BASE: u32 = 12_000;
 const PANEL_BUTTON_BASE: u32 = 13_000;
-const BOOKMARK_BASE: u32 = 18_000;
 const GROUP_BASE: u32 = 11_000;
 const TAB_MUTE_BASE: u32 = 60_000;
 const TAB_MUTE_OTHER_BASE: u32 = 61_000;
@@ -178,7 +165,7 @@ const TAB_GROUP_BASE: u32 = 100_000;
 pub const PANEL_BUTTONS: usize = 4;
 
 impl ChromeAction {
-    const SIMPLE: [ChromeAction; 19] = [
+    const SIMPLE: [ChromeAction; 18] = [
         ChromeAction::ToggleTabsSection,
         ChromeAction::ToggleSavedSection,
         ChromeAction::Private,
@@ -196,7 +183,6 @@ impl ChromeAction {
         ChromeAction::Account,
         ChromeAction::CollapseTabs,
         ChromeAction::CollapsePrivate,
-        ChromeAction::BookmarksOverflow,
         ChromeAction::Playlist,
     ];
 
@@ -208,7 +194,6 @@ impl ChromeAction {
             ChromeAction::OpenPanelItem(i) => PANEL_ITEM_BASE + i as u32,
             ChromeAction::DeletePanelItem(i) => DELETE_PANEL_ITEM_BASE + i as u32,
             ChromeAction::PanelButton(i, k) => PANEL_BUTTON_BASE + (i * PANEL_BUTTONS + k) as u32,
-            ChromeAction::OpenBookmark(i) => BOOKMARK_BASE + i as u32,
             ChromeAction::ToggleGroup(i) => GROUP_BASE + i as u32,
             ChromeAction::MuteTabAt(i) => TAB_MUTE_BASE + i as u32,
             ChromeAction::MuteOtherTabAt(i) => TAB_MUTE_OTHER_BASE + i as u32,
@@ -229,9 +214,6 @@ impl ChromeAction {
             }
             n if (GROUP_BASE..GROUP_BASE + 1000).contains(&n) => {
                 Some(ChromeAction::ToggleGroup((n - GROUP_BASE) as usize))
-            }
-            n if (BOOKMARK_BASE..BOOKMARK_BASE + 1000).contains(&n) => {
-                Some(ChromeAction::OpenBookmark((n - BOOKMARK_BASE) as usize))
             }
             n if (PANEL_BUTTON_BASE..PANEL_BUTTON_BASE + 1000 * PANEL_BUTTONS as u32).contains(&n) => {
                 let k = (n - PANEL_BUTTON_BASE) as usize;
@@ -494,57 +476,16 @@ pub struct Chrome {
     presentation: bool,
     /// The bar's resting top inset (logical px), for the fullscreen transition.
     bar_top: f32,
-    /// The separate tab row's and the bookmarks bar's resting top insets (logical px).
+    /// The separate tab row's resting top inset (logical px).
     strip_top: f32,
-    bookmarks_top: f32,
     /// F11 fullscreen: the pointer at the window's top edge brings the bars back over the
     /// page for a while (`layout.fullscreen_reveal_chrome`) …
     revealed: bool,
     /// The Playlist page is up: the toolbar shows only the sidebar button (and the sidebar's
     /// Playlist row holds the selection).
     playlist_page: bool,
-    bookmarks: BookmarkRow,
     /// The window size of the last `apply_layout`.
     window: Vec2,
-}
-
-/// The bookmarks bar: favicons and titles on a capsule, what doesn't fit behind a
-/// chevron.
-struct BookmarkRow {
-    bar: NodeId,
-    list: NodeId,
-    more: NodeId,
-    hint: NodeId,
-    items: Vec<NodeId>,
-    /// The items' natural widths, measured after they were built (`None` until then).
-    widths: Option<Vec<f32>>,
-    /// How many items fit (the rest are in the chevron's menu).
-    fit: usize,
-    /// What the items were built from (url, title, has a favicon), to rebuild only on change.
-    signature: Vec<(String, String, bool)>,
-    shown: bool,
-    /// Where the bar lies (left edge, width; logical px).
-    area: (f32, f32),
-    /// The bar's applied left edge and width.
-    applied: (f32, f32),
-}
-
-/// How many of the bookmarks bar's items (natural `widths`, `gap` apart) fit into `available`
-/// px; when not all do, room for the chevron (`more` px) is kept.
-pub fn bookmarks_that_fit(widths: &[f32], gap: f32, available: f32, more: f32) -> usize {
-    let total: f32 = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
-    if total <= available {
-        return widths.len();
-    }
-    let room = available - more - gap;
-    let mut used = 0.0;
-    for (i, w) in widths.iter().enumerate() {
-        used += w + if i > 0 { gap } else { 0.0 };
-        if used > room {
-            return i;
-        }
-    }
-    widths.len()
 }
 
 /// One tab open, neither pinned nor in a tab group: the separate tab row has nothing to show
@@ -558,9 +499,7 @@ fn lone_tab(tabs: &Tabs) -> bool {
 pub struct BarsState {
     /// The separate tab bar (tabs in a row of their own).
     pub separate: bool,
-    /// The bookmarks bar is wanted (`layout.bookmarks_bar` for this page).
-    pub bookmarks: bool,
-    /// Locked private browsing or the Playlist page: no address, tab row or bookmarks.
+    /// Locked private browsing or the Playlist page: no address or tab row.
     pub bare: bool,
     /// A page element (video) is fullscreen.
     pub page_fullscreen: bool,
@@ -573,19 +512,14 @@ pub struct BarsState {
 pub struct BarsShown {
     pub bar: bool,
     pub tab_strip: bool,
-    pub bookmarks: bool,
 }
 
-/// The toolbar, tab row and bookmarks bar shown for `s`: none of them in either fullscreen
+/// The toolbar and tab row shown for `s`: none of them in either fullscreen
 /// (a video's, or F11 once the transition has moved them away; revealed by the pointer at
-/// the top edge they come back); the tab row and bookmarks bar never while bare.
+/// the top edge they come back); the tab row never while bare.
 pub fn bars_shown(s: BarsState) -> BarsShown {
     let out = s.page_fullscreen || s.gone;
-    BarsShown {
-        bar: !out,
-        tab_strip: s.separate && !s.bare && !out,
-        bookmarks: s.bookmarks && !s.bare && !out,
-    }
+    BarsShown { bar: !out, tab_strip: s.separate && !s.bare && !out }
 }
 
 fn square(side: f32) -> Size<Dimension> {
@@ -844,7 +778,6 @@ impl Chrome {
             },
         );
         ui.set_visible(tab_strip, false);
-        let bookmarks = BookmarkRow::build(ui, root);
 
         // The tab row is drawn before the toolbar, so the toolbar's popovers (page menu,
         // Shields) lie above it.
@@ -855,14 +788,6 @@ impl Chrome {
         {
             planes.remove(strip_at);
             planes.insert(bar_at, tab_strip);
-            ui.set_children(root, &planes);
-        }
-        // The bookmarks bar before both, so their menus lie above it.
-        let mut planes = ui.children(root);
-        if let Some(at) = planes.iter().position(|&n| n == bookmarks.bar) {
-            planes.remove(at);
-            let strip_at = planes.iter().position(|&n| n == tab_strip).unwrap_or(0);
-            planes.insert(strip_at, bookmarks.bar);
             ui.set_children(root, &planes);
         }
         // The sidebar's menus lie above every anchor plane (and so above the kit).
@@ -927,10 +852,8 @@ impl Chrome {
             presentation: false,
             bar_top: 0.0,
             strip_top: 0.0,
-            bookmarks_top: 0.0,
             revealed: false,
             playlist_page: false,
-            bookmarks,
         };
         chrome.apply_layout(ui, config, Vec2::new(1440.0, 900.0));
         chrome
@@ -950,7 +873,7 @@ impl Chrome {
     fn stack_sidebar(&self, ui: &mut Ui) {
         let Some(root) = ui.parent(self.sidebar) else { return };
         let mut order: Vec<NodeId> = ui.children(root).into_iter().filter(|&n| n != self.sidebar).collect();
-        let bars = [self.bar, self.tab_strip, self.bookmarks.bar];
+        let bars = [self.bar, self.tab_strip];
         let at = if self.docked {
             order.iter().position(|n| bars.contains(n)).unwrap_or(0)
         } else {
@@ -1339,7 +1262,7 @@ impl Chrome {
     /// The bottom edge (logical px) of the revealed bars (the lowest one shown), for hiding
     /// them again once the pointer leaves.
     pub fn revealed_bottom(&self, ui: &Ui) -> f32 {
-        [self.bar, self.tab_strip, self.bookmarks.bar]
+        [self.bar, self.tab_strip]
             .into_iter()
             .filter(|&n| ui.is_visible(n))
             .map(|n| {
@@ -1438,23 +1361,20 @@ impl Chrome {
         BarsState {
             // The row also shows while it slides away after a switch to the compact style.
             separate: self.tab_bar == TabBarStyle::Separate || self.strip_k > 0.0,
-            bookmarks: self.bookmarks.shown,
             bare: self.locked || self.playlist_page,
             page_fullscreen: self.page_fullscreen,
             gone: self.chrome_gone(),
         }
     }
 
-    /// Places the bar, the tab row and the bookmarks bar; in F11 fullscreen they are gone unless
+    /// Places the bar and the tab row; in F11 fullscreen they are gone unless
     /// revealed.
     fn place_bars(&self, ui: &mut Ui) {
-        let shift = self.bars_away() * (self.bookmarks_top + BOOKMARKS_BAR_HEIGHT + TAB_STRIP_GAP);
+        let shift = self.bars_away() * (self.strip_top + self.strip_height + TAB_STRIP_GAP);
         let shown = bars_shown(self.bars_state());
-        for (node, top, shown) in [
-            (self.bar, self.bar_top, shown.bar),
-            (self.tab_strip, self.strip_top, shown.tab_strip),
-            (self.bookmarks.bar, self.bookmarks_top, shown.bookmarks),
-        ] {
+        for (node, top, shown) in
+            [(self.bar, self.bar_top, shown.bar), (self.tab_strip, self.strip_top, shown.tab_strip)]
+        {
             let mut style = ui.style(node);
             let wanted = length(top - shift);
             if style.inset.top != wanted {
@@ -1466,12 +1386,11 @@ impl Chrome {
         }
     }
 
-    /// Keeps the parts that follow the layout in place (bars, folding groups, tab widths, the
-    /// bookmarks bar's fit). Call every frame.
+    /// Keeps the parts that follow the layout in place (bars, folding groups, tab widths).
+    /// Call every frame.
     pub fn update(&mut self, ui: &mut Ui) {
         self.place_bars(ui);
         self.apply_groups(ui);
-        self.fit_bookmarks(ui);
     }
 
     /// Positions the toolbar and sidebar for the window size (logical px).
@@ -1494,7 +1413,6 @@ impl Chrome {
         let hidden_x = if self.docked { gap - l.sidebar_width } else { -(l.sidebar_width + SLIDE_OVERSHOOT) };
         let reveal = if self.is_fullscreen() { 0.0 } else { self.sidebar_reveal };
         self.slide = hidden_x + (gap - hidden_x) * reveal;
-        let m = l.margin;
 
         // Docked, the toolbar starts where the (possibly sliding) sidebar ends. It spans the
         // window's top edge to edge (the kit keeps its controls `margin` from the ends).
@@ -1523,7 +1441,6 @@ impl Chrome {
             Rect { left: length(bar_left), right: length(0.0), top: length(self.strip_top), bottom: auto() };
         strip.size.height = length(self.strip_height);
         ui.set_style(self.tab_strip, strip);
-        self.layout_bookmarks_bar(ui, config, bar_left + m, window.x);
 
         let mut side = ui.style(self.sidebar);
         side.size = Size { width: length(l.sidebar_width), height: auto() };
@@ -1567,13 +1484,13 @@ impl Chrome {
             sidebar_floating: show_sidebar && !self.docked,
         };
         ui.set_visible(self.toolbar_slot, true);
-        // The bar, tab row and bookmarks bar: where F11 fullscreen has them now, and which
+        // The bar and tab row: where F11 fullscreen has them now, and which
         // of them are shown at all (locked, fullscreen; see `bars_shown`).
         self.place_bars(ui);
     }
 
-    /// Whether a press at `p` on empty chrome moves the window: the toolbar's, the tab row's and
-    /// the bookmarks bar's free space (gaps between and around their buttons and tabs), the
+    /// Whether a press at `p` on empty chrome moves the window: the toolbar's, and the tab row's
+    /// free space (gaps between and around their buttons and tabs), the
     /// margin above them and the sidebar's header. Buttons, tabs, fields and everything that
     /// lies above the bars (popovers, sheets) are not.
     pub fn is_drag_region(&self, ui: &Ui, config: &Config, p: Vec2) -> bool {
@@ -1598,7 +1515,7 @@ impl Chrome {
         if node == self.sidebar {
             return ui.frame(self.sidebar_header).contains(p);
         }
-        let bars = [self.toolbar_band, self.bar, self.tab_strip, self.bookmarks.bar];
+        let bars = [self.toolbar_band, self.bar, self.tab_strip];
         let mut at = Some(node);
         while let Some(n) = at {
             // A popover is built inside the bar it opens below, but floats above it.
@@ -1628,7 +1545,7 @@ impl Chrome {
         let l = &config.layout;
         // The page's left edge follows the sidebar as it slides.
         let left = sidebar + l.page_margin;
-        let strip = Self::strip_room(self.strip_height, strip) + self.bookmarks_room();
+        let strip = Self::strip_room(self.strip_height, strip);
         let top = l.bar_height + strip;
         let keep = 1.0 - away;
         let origin = Vec2::new(left, top) * keep;
@@ -1737,8 +1654,8 @@ impl Chrome {
 
     /// The planes the kit's chrome lies on: the kit draws above them and below every plane
     /// stacked after the last of them (see `browser::screens`).
-    pub fn kit_anchor_planes(&self) -> [NodeId; 5] {
-        [self.toolbar_band, self.sidebar, self.bar, self.tab_strip, self.bookmarks.bar]
+    pub fn kit_anchor_planes(&self) -> [NodeId; 4] {
+        [self.toolbar_band, self.sidebar, self.bar, self.tab_strip]
     }
 
     /// Where `slot` is (logical px), while it is shown.
@@ -1969,81 +1886,6 @@ pub fn group_title(group: &crate::tabs::TabGroup) -> String {
     if group.name.trim().is_empty() { tr("Untitled Group").to_owned() } else { group.name.clone() }
 }
 
-impl BookmarkRow {
-    /// Puts the bar at `width` (at most `span`), centred in the span starting at `left`.
-    fn place(&mut self, ui: &mut Ui, left: f32, span: f32, width: f32) {
-        let width = width.min(span);
-        let placed = (left + (span - width) / 2.0, width);
-        if (placed.0 - self.applied.0).abs() < 0.05 && (placed.1 - self.applied.1).abs() < 0.05 {
-            return;
-        }
-        self.applied = placed;
-        let mut style = ui.style(self.bar);
-        style.inset.left = length(placed.0);
-        style.size.width = length(placed.1);
-        ui.set_style(self.bar, style);
-    }
-
-    fn build(ui: &mut Ui, root: NodeId) -> Self {
-        let bar = ui.add(
-            root,
-            Widget::container().with_background(Background::Surface(SurfaceLevel::Thin)).with_radius(CAPSULE),
-            Style {
-                position: Position::Absolute,
-                size: Size { width: auto(), height: length(BOOKMARKS_BAR_HEIGHT) },
-                padding: padding(BOOKMARKS_BAR_PADDING, BOOKMARKS_BAR_PADDING, 0.0, 0.0),
-                ..row(BOOKMARK_GAP)
-            },
-        );
-        // Items that don't fit are hidden (`fit_bookmarks`); the clip only covers the frame
-        // before they are measured.
-        let list = ui.add(
-            bar,
-            Widget::container().with_clip(),
-            Style {
-                // Always its natural width, so its items measure true; the bar is sized to the
-                // ones that fit and hides the rest.
-                flex_grow: 0.0,
-                flex_shrink: 0.0,
-                flex_basis: auto(),
-                min_size: Size { width: length(0.0), height: auto() },
-                size: Size { width: auto(), height: length(BOOKMARK_ITEM_HEIGHT) },
-                overflow: axion_ui::taffy::Point {
-                    x: axion_ui::taffy::Overflow::Hidden,
-                    y: axion_ui::taffy::Overflow::Hidden,
-                },
-                ..row(BOOKMARK_GAP)
-            },
-        );
-        let hint = ui.add_label(
-            list,
-            tr("Bookmarks you add appear here"),
-            TextStyle::Footnote,
-            Style { padding: padding(10.0, 10.0, 0.0, 0.0), ..Default::default() },
-        );
-        if let Some(w) = ui.widget_mut(hint) {
-            w.set_paint(Paint::Secondary);
-        }
-        let glyph = Widget::icon(Icon::ChevronDown, 14.0).with_paint(Paint::Secondary);
-        let (more, _) = icon_button(ui, bar, ChromeAction::BookmarksOverflow, glyph, BOOKMARK_ITEM_HEIGHT);
-        ui.set_visible(more, false);
-        ui.set_visible(bar, false);
-        Self {
-            bar,
-            list,
-            more,
-            hint,
-            items: Vec::new(),
-            widths: None,
-            fit: 0,
-            signature: Vec::new(),
-            shown: false,
-            area: (0.0, 0.0),
-            applied: (-1.0, -1.0),
-        }
-    }
-}
-
 impl Chrome {
     /// The tab item at `node` or one of its parents (a click on a tab's close or reload button
     /// is a click on the tab), if any.
@@ -2069,148 +1911,11 @@ impl Chrome {
         }
         false
     }
-
-    // ---- bookmarks bar ----
-
-    fn layout_bookmarks_bar(&mut self, ui: &mut Ui, config: &Config, left: f32, window_width: f32) {
-        let l = &config.layout;
-        let m = l.margin;
-        let strip = Self::strip_room(self.strip_height, self.strip_k);
-        let bar = self.bookmarks.bar;
-        let mut style = ui.style(bar);
-        // Left and width follow the items (see `fit_bookmarks`); the top follows F11's
-        // transition (`place_bars`).
-        self.bookmarks_top = l.bar_height + strip + TAB_STRIP_GAP;
-        style.inset.top = length(self.bookmarks_top);
-        style.inset.bottom = auto();
-        style.inset.right = auto();
-        ui.set_style(bar, style);
-        let area = (left, (window_width - left - m).max(0.0));
-        if area != self.bookmarks.area {
-            self.bookmarks.area = area;
-            self.bookmarks.applied = (-1.0, -1.0);
-            self.bookmarks.fit = usize::MAX;
-        }
-    }
-
-    /// The height the bookmarks bar takes from the page (with its gap), 0 while hidden.
-    fn bookmarks_room(&self) -> f32 {
-        if self.bookmarks.shown && !self.page_fullscreen { BOOKMARKS_BAR_HEIGHT + TAB_STRIP_GAP } else { 0.0 }
-    }
-
-    /// Shows or hides the bookmarks bar. Returns whether that changed (the page then needs a
-    /// new size: it never lies under the bar).
-    pub fn set_bookmarks_bar_shown(&mut self, ui: &mut Ui, shown: bool) -> bool {
-        if self.bookmarks.shown == shown {
-            return false;
-        }
-        self.bookmarks.shown = shown;
-        ui.set_visible(self.bookmarks.bar, bars_shown(self.bars_state()).bookmarks);
-        true
-    }
-
-    /// Fills the bookmarks bar with `items` (url, title); rebuilt only when they (or their
-    /// favicons) changed.
-    pub fn set_bookmarks(&mut self, ui: &mut Ui, items: &[(String, String)], favicons: &Favicons) {
-        let signature: Vec<(String, String, bool)> = items
-            .iter()
-            .map(|(url, title)| (url.clone(), title.clone(), favicons.get(url).is_some()))
-            .collect();
-        if signature == self.bookmarks.signature {
-            return;
-        }
-        self.bookmarks.signature = signature;
-        for node in std::mem::take(&mut self.bookmarks.items) {
-            ui.remove(node);
-        }
-        for (i, (url, title)) in items.iter().enumerate() {
-            let item = ui.add(
-                self.bookmarks.list,
-                Widget::container().with_action(ChromeAction::OpenBookmark(i).id()).with_radius(CAPSULE),
-                Style {
-                    flex_shrink: 0.0,
-                    max_size: Size { width: length(BOOKMARK_MAX_WIDTH), height: auto() },
-                    size: Size { width: auto(), height: length(BOOKMARK_ITEM_HEIGHT) },
-                    padding: padding(8.0, 10.0, 0.0, 0.0),
-                    ..row(6.0)
-                },
-            );
-            favicon_node(ui, item, url, BOOKMARK_FAVICON, favicons);
-            let text = if title.trim().is_empty() { display_host(url) } else { title.clone() };
-            ui.add_label(item, &text, TextStyle::Footnote, shrinking_label());
-            self.bookmarks.items.push(item);
-        }
-        ui.set_visible(self.bookmarks.hint, items.is_empty());
-        ui.set_visible(self.bookmarks.more, false);
-        self.bookmarks.widths = None;
-        self.bookmarks.fit = items.len();
-    }
-
-    /// Hides the bookmarks that don't fit (they are listed in the chevron's menu). Measures
-    /// the items once after they were laid out.
-    fn fit_bookmarks(&mut self, ui: &mut Ui) {
-        let b = &mut self.bookmarks;
-        if !b.shown || !ui.is_visible(b.bar) {
-            return;
-        }
-        // The bar spans the whole width.
-        let (left, span) = b.area;
-        b.place(ui, left, span, span);
-        if b.items.is_empty() {
-            return;
-        }
-        if b.widths.is_none() {
-            let widths: Vec<f32> = b.items.iter().map(|&n| ui.frame(n).size.x).collect();
-            if widths.iter().any(|&w| w <= 0.0) {
-                // Not laid out yet.
-                return;
-            }
-            b.widths = Some(widths);
-            b.fit = usize::MAX;
-        }
-        let Some(widths) = b.widths.clone() else { return };
-        let available = span - 2.0 * BOOKMARKS_BAR_PADDING;
-        let fit = bookmarks_that_fit(&widths, BOOKMARK_GAP, available, BOOKMARK_ITEM_HEIGHT);
-        if fit == b.fit {
-            return;
-        }
-        b.fit = fit;
-        for (i, &node) in b.items.iter().enumerate() {
-            ui.set_visible(node, i < fit);
-        }
-        ui.set_visible(b.more, fit < b.items.len());
-    }
-
-    /// The bookmarks (indices) that don't fit into the bar.
-    pub fn bookmarks_overflow(&self) -> std::ops::Range<usize> {
-        self.bookmarks.fit.min(self.bookmarks.items.len())..self.bookmarks.items.len()
-    }
-
-    /// The bookmarks bar's chevron (logical px), where the overflow menu opens below.
-    pub fn bookmarks_more_frame(&self, ui: &Ui) -> Frame {
-        ui.frame(self.bookmarks.more)
-    }
-
-    /// Bookmark `i` of the bar (logical px).
-    pub fn bookmark_frame(&self, ui: &Ui, i: usize) -> Option<Frame> {
-        self.bookmarks.items.get(i).map(|&n| ui.frame(n))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bookmarks_overflow_behind_the_chevron() {
-        let widths = [100.0, 100.0, 100.0];
-        assert_eq!(bookmarks_that_fit(&widths, 2.0, 304.0, 26.0), 3);
-        // One doesn't fit: room for the chevron is kept.
-        assert_eq!(bookmarks_that_fit(&widths, 2.0, 300.0, 26.0), 2);
-        assert_eq!(bookmarks_that_fit(&widths, 2.0, 150.0, 26.0), 1);
-        assert_eq!(bookmarks_that_fit(&widths, 2.0, 50.0, 26.0), 0);
-        assert_eq!(bookmarks_that_fit(&[], 2.0, 50.0, 26.0), 0);
-    }
 
     /// Regression: leaving the locked private view must bring the whole toolbar back (the kit
     /// shows the page buttons, the address and the tabs again).
@@ -2294,23 +1999,21 @@ mod tests {
 
     #[test]
     fn fullscreen_hides_every_bar() {
-        let all =
-            BarsState { separate: true, bookmarks: true, bare: false, page_fullscreen: false, gone: false };
-        assert_eq!(bars_shown(all), BarsShown { bar: true, tab_strip: true, bookmarks: true });
+        let all = BarsState { separate: true, bare: false, page_fullscreen: false, gone: false };
+        assert_eq!(bars_shown(all), BarsShown { bar: true, tab_strip: true });
         // F11 once the bars are out of sight, and a video's fullscreen: nothing.
-        let none = BarsShown { bar: false, tab_strip: false, bookmarks: false };
+        let none = BarsShown { bar: false, tab_strip: false };
         assert_eq!(bars_shown(BarsState { gone: true, ..all }), none);
         assert_eq!(bars_shown(BarsState { page_fullscreen: true, ..all }), none);
         // Locked: the bar only (its sidebar button).
         let bare = bars_shown(BarsState { bare: true, ..all });
-        assert_eq!(bare, BarsShown { bar: true, tab_strip: false, bookmarks: false });
-        // Compact tab bar, bookmarks bar off.
-        let compact = bars_shown(BarsState { separate: false, bookmarks: false, ..all });
-        assert_eq!(compact, BarsShown { bar: true, tab_strip: false, bookmarks: false });
+        assert_eq!(bare, BarsShown { bar: true, tab_strip: false });
+        // Compact tab bar.
+        let compact = bars_shown(BarsState { separate: false, ..all });
+        assert_eq!(compact, BarsShown { bar: true, tab_strip: false });
     }
 
-    /// Regression: F11 fullscreen hid the toolbar and tab row but left the bookmarks bar (and
-    /// the toolbar's surface) over the page. Every bar gone, the page edge to edge with square corners; revealing brings
+    /// Regression: F11 fullscreen hid the toolbar and tab row but left the toolbar's surface over the page. Every bar gone, the page edge to edge with square corners; revealing brings
     /// the bars over the page without resizing it; leaving fullscreen restores everything.
     #[test]
     fn f11_fullscreen_hides_and_restores_all_chrome() {
@@ -2321,10 +2024,8 @@ mod tests {
             let mut chrome = Chrome::build(&mut ui, &config);
             let window = Vec2::new(1400.0, 900.0);
             chrome.apply_layout(&mut ui, &config, window);
-            chrome.set_bookmarks_bar_shown(&mut ui, true);
-            chrome.apply_layout(&mut ui, &config, window);
             ui.layout();
-            let bars = [chrome.bar, chrome.tab_strip, chrome.bookmarks.bar];
+            let bars = [chrome.bar, chrome.tab_strip];
             let run = |chrome: &mut Chrome, ui: &mut Ui| {
                 for _ in 0..3 {
                     chrome.update(ui);
@@ -2354,7 +2055,7 @@ mod tests {
             assert!(chrome.set_fullscreen_reveal(true));
             run(&mut chrome, &mut ui);
             assert!(bars.iter().all(|&n| shown(&ui, n)), "revealed");
-            assert!(ui.frame(chrome.bookmarks.bar).origin.y > 0.0, "in the window");
+            assert!(ui.frame(chrome.tab_strip).origin.y > 0.0, "in the window");
             let still = chrome.page_rect(&config, window);
             assert_eq!((still.origin, still.size), (Vec2::ZERO, window), "page keeps its size");
             assert!(chrome.revealed_bottom(&ui) > ui.frame(chrome.bar).origin.y);
@@ -2373,13 +2074,10 @@ mod tests {
             // Revealing outside fullscreen does nothing.
             assert!(!chrome.set_fullscreen_reveal(true));
 
-            // A video's fullscreen: no bookmarks bar either.
+            // A video's fullscreen: no bars either.
             chrome.set_page_fullscreen(true);
             chrome.apply_layout(&mut ui, &config, window);
             assert!(bars.iter().all(|&n| !shown(&ui, n)), "page fullscreen");
-            chrome.set_bookmarks_bar_shown(&mut ui, false);
-            chrome.set_bookmarks_bar_shown(&mut ui, true);
-            assert!(!shown(&ui, chrome.bookmarks.bar), "stays hidden when toggled");
             chrome.set_page_fullscreen(false);
             chrome.apply_layout(&mut ui, &config, window);
             assert!(bars.iter().all(|&n| shown(&ui, n)), "after the video");
@@ -2866,15 +2564,6 @@ mod tests {
         // Never in fullscreen.
         chrome.set_page_fullscreen(true);
         assert!(!chrome.is_drag_region(&ui, &config, Vec2::new(700.0, 2.0)));
-    }
-
-    #[test]
-    fn bookmark_actions_round_trip() {
-        for action in
-            [ChromeAction::OpenBookmark(0), ChromeAction::OpenBookmark(42), ChromeAction::BookmarksOverflow]
-        {
-            assert_eq!(ChromeAction::from_id(action.id()), Some(action));
-        }
     }
 
     #[test]

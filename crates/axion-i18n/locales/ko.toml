@@ -135,7 +135,6 @@
 
 # crates/axion-app/src/chrome.rs
 "Back" = "뒤로"
-"Bookmarks you add appear here" = "추가한 북마크가 여기에 표시됩니다"
 "Extensions" = "확장 프로그램"
 "Forward" = "앞으로"
 "Hide Sidebar" = "사이드바 숨기기"

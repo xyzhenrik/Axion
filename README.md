@@ -293,7 +293,6 @@ accent = "#F2742B"
 [layout]
 tab_bar = "separate"         # "separate" | "compact"
 float_sidebar = true
-bookmarks_bar = "never"
 
 [tabs]
 freeze_after_minutes = 5

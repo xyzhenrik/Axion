@@ -1,5 +1,5 @@
-//! Context menus: right-clicking a tab (separate tab bar, compact capsule, sidebar row) or a
-//! bookmark of the bookmarks bar opens a kit menu beside it (`crate::menu::ContextMenus`, drawn by
+//! Context menus: right-clicking a tab (separate tab bar, compact capsule, sidebar row)
+//! opens a kit menu beside it (`crate::menu::ContextMenus`, drawn by
 //! `browser/screens/menus.rs`); only one is open at a time. Rows that don't apply are left out,
 //! and shortcuts are shown from the keymap.
 
@@ -60,15 +60,6 @@ pub struct GroupChoice {
     pub icon: Icon,
     /// The tab is in it already.
     pub current: bool,
-}
-
-/// What a bookmark's context menu (or the bookmarks bar's overflow menu) does; indices are
-/// into the bookmarks bar's list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BookmarkCommand {
-    Open(usize),
-    OpenInNewTab(usize),
-    Delete(usize),
 }
 
 /// What decides which rows a tab's menu has.
@@ -260,20 +251,6 @@ pub fn tab_group_items(group: &crate::tabs::TabGroup) -> Vec<MenuItem> {
     ]
 }
 
-/// The rows of a bookmark's context menu.
-pub fn bookmark_items(index: usize) -> Vec<MenuItem> {
-    vec![
-        MenuItem::new(
-            Icon::Plus,
-            tr("Open in New Tab"),
-            MenuAction::Bookmark(BookmarkCommand::OpenInNewTab(index)),
-        ),
-        MenuItem::new(Icon::Trash, tr("Delete"), MenuAction::Bookmark(BookmarkCommand::Delete(index)))
-            .separated()
-            .destructive(),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,7 +311,6 @@ mod tests {
             }
             assert!(items.iter().any(|i| i.destructive), "{menu} has a closing row");
         }
-        assert!(bookmark_items(0).iter().any(|i| i.destructive && i.label == "Delete"));
     }
 
     #[test]

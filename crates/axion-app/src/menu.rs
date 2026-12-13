@@ -44,8 +44,6 @@ pub enum MenuAction {
     Tab(crate::context_menu::TabCommand),
     /// A tab group header's context menu.
     Group(crate::context_menu::GroupCommand),
-    /// A bookmark's context menu, or the bookmarks bar's overflow menu.
-    Bookmark(crate::context_menu::BookmarkCommand),
     /// The Playlist page's menus and the page menu's Playlist rows.
     Playlist(crate::playlist::Command),
     /// The page's context menu (right click inside the page; see `page_menu`).

@@ -30,6 +30,10 @@
 
 ### Removed
 
+- The bookmarks bar under the toolbar (its chips, overflow menu and context menu) and the
+  `layout.bookmarks_bar` setting; the page now starts directly below the tab bar or toolbar.
+  Bookmarks stay in the sidebar, the Bookmarks manager and on the start page. Older config files
+  still load.
 - The Liquid Glass settings page, the glass/flat choice, Reduce Motion / Reduce Transparency, the
   tab-closing animation, the scrolling Now Playing title and the welcome tour's glass step.
 - The `[glass]` and `[motion]` config sections and the related keys. Older config files still load.

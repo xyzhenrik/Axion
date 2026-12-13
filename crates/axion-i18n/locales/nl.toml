@@ -135,7 +135,6 @@
 
 # crates/axion-app/src/chrome.rs
 "Back" = "Terug"
-"Bookmarks you add appear here" = "Bladwijzers die je toevoegt, verschijnen hier"
 "Extensions" = "Extensies"
 "Forward" = "Vooruit"
 "Hide Sidebar" = "Zijbalk verbergen"

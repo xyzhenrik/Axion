@@ -1,6 +1,6 @@
 //! The browser's side of importing from other browsers: Settings › Data & Downloads and the
 //! first-run introduction ask, `crate::import` works on threads, and this applies what
-//! comes back to the interface (the sidebar lists, the bookmarks bar, the start page).
+//! comes back to the interface (the sidebar lists, the start page).
 
 use super::*;
 use crate::import::{self, Event, Finished};
@@ -135,7 +135,7 @@ impl Browser {
         self.settings.set_import_status(Some(status));
     }
 
-    /// New bookmarks and history are in the store: the lists, the bookmarks bar and the start
+    /// New bookmarks and history are in the store: the lists and the start
     /// page's top sites show them.
     pub(super) fn import_refresh_views(&mut self) {
         // Icons were written to the cache folder behind the icon cache's back.

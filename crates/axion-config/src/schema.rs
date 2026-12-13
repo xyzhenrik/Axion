@@ -1039,8 +1039,6 @@ pub struct Layout {
     pub always_show_tab_titles: bool,
     /// Width of a pinned tab (favicon only); 0 = a square as high as the tab row.
     pub pinned_tab_width: f32,
-    /// When the bookmarks bar under the toolbar is shown.
-    pub bookmarks_bar: BookmarksBar,
     /// Corner radius of the web page area.
     pub page_corner_radius: f32,
     /// Gap between the page and the window's edges (and a floating sidebar's side).
@@ -1082,8 +1080,8 @@ pub struct Layout {
     /// only while the window has tab groups, and its name is the first thing to go when the
     /// toolbar is narrow.
     pub tab_group_name_max_width: f32,
-    /// F11 fullscreen: resting the pointer at the window's top edge brings the toolbar, tab
-    /// row and bookmarks bar back over the page (it keeps its size) until the pointer leaves
+    /// F11 fullscreen: resting the pointer at the window's top edge brings the toolbar and tab
+    /// row back over the page (it keeps its size) until the pointer leaves
     /// them. Off: they only come back when fullscreen ends.
     pub fullscreen_reveal_chrome: bool,
     /// Seconds the pointer must rest at the top edge before the bars come back.
@@ -1093,17 +1091,6 @@ pub struct Layout {
     /// Removed (the bars no longer hide while scrolling); still accepted in old files.
     #[serde(skip_serializing)]
     hide_bar_on_scroll: Option<bool>,
-}
-
-/// When the bookmarks bar is shown.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BookmarksBar {
-    #[default]
-    Always,
-    /// Only on the home page (new tabs).
-    Home,
-    Never,
 }
 
 /// Safari's two tab bar layouts.
@@ -1140,7 +1127,6 @@ impl Default for Layout {
             tab_icon_width: 42.0,
             always_show_tab_titles: false,
             pinned_tab_width: 0.0,
-            bookmarks_bar: BookmarksBar::Always,
             page_corner_radius: 0.0,
             page_margin: 0.0,
             window_corner_radius: 20.0,

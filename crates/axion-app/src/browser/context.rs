@@ -1,44 +1,13 @@
-//! The browser's side of the tabs' and bookmarks' context menus (`context_menu`) and of the
-//! bookmarks bar: what their rows do.
-
-use axion_config::{BookmarksBar, Config};
+//! The browser's side of the tabs' context menus (`context_menu`): what their rows do.
 
 use super::*;
-use crate::context_menu::{
-    BookmarkCommand, TabCommand, TabMenuInfo, address_items, bookmark_items, group_items, tab_items,
-};
-
-/// Pages that count as the home page for `layout.bookmarks_bar = "home"`: the configured home
-/// page and Axion's own new-tab pages (easy to extend when more arrive).
-pub(crate) fn is_home_url(url: &str, config: &Config) -> bool {
-    const OWN_HOME_PAGES: [&str; 3] = ["axion://home", "axion://newtab", "about:blank"];
-    let trim = |u: &str| u.trim().trim_end_matches('/').to_ascii_lowercase();
-    let url = trim(url);
-    url.is_empty()
-        || OWN_HOME_PAGES.iter().any(|home| url == *home)
-        || url == trim(config.general.effective_homepage())
-}
+use crate::context_menu::{TabCommand, TabMenuInfo, address_items, group_items, tab_items};
 
 impl Browser {
-    /// A right or middle button press at `p` (logical px): a tab's or bookmark's menu, or a
-    /// bookmark opened in a background tab. Returns whether the chrome took it.
+    /// A right or middle button press at `p` (logical px): a tab's menu. Returns whether the chrome took it.
     pub(super) fn secondary_click(&mut self, button: winit::event::MouseButton, p: Vec2) -> bool {
         use winit::event::MouseButton as Button;
         let Some(node) = self.ui.hit(p) else { return false };
-        let bookmark = self
-            .ui
-            .hit_action(p)
-            .and_then(|n| self.ui.widget(n))
-            .and_then(|w| w.action)
-            .and_then(ChromeAction::from_id);
-        if let Some(ChromeAction::OpenBookmark(i)) = bookmark {
-            match button {
-                Button::Middle => self.bookmark_command(BookmarkCommand::OpenInNewTab(i)),
-                Button::Right => self.open_bookmark_menu(i),
-                _ => return false,
-            }
-            return true;
-        }
         // A field being edited (the address in the compact bar is also the tab's segment): the
         // edit menu, not the tab's.
         if button == Button::Right
@@ -191,71 +160,6 @@ impl Browser {
         self.context_menus.open(self.context_anchor(anchor), items, crate::menu::MenuOwner::Chrome);
     }
 
-    /// Opens bookmark `i`'s context menu, flowing out of it in the bookmarks bar.
-    fn open_bookmark_menu(&mut self, i: usize) {
-        let Some(anchor) = self.chrome.bookmark_frame(&self.ui, i) else { return };
-        self.close_other_menus();
-        let items = bookmark_items(i);
-        self.context_menus.open(
-            crate::menu::MenuAnchor::Below(anchor),
-            items,
-            crate::menu::MenuOwner::Chrome,
-        );
-    }
-
-    /// The bookmarks bar's chevron: the bookmarks that don't fit, as a menu.
-    pub(super) fn toggle_bookmarks_overflow(&mut self) {
-        if self.context_menus.is_open() {
-            self.context_menus.close();
-            return;
-        }
-        let items: Vec<MenuItem> = self
-            .chrome
-            .bookmarks_overflow()
-            .filter_map(|i| {
-                let (_, url, title) = self.bar_bookmarks.get(i)?;
-                let label = if title.trim().is_empty() { display_host(url) } else { title.clone() };
-                Some(MenuItem::new(Icon::Globe, &label, MenuAction::Bookmark(BookmarkCommand::Open(i))))
-            })
-            .collect();
-        if items.is_empty() {
-            return;
-        }
-        self.close_other_menus();
-        let anchor = self.chrome.bookmarks_more_frame(&self.ui);
-        self.context_menus.open(
-            crate::menu::MenuAnchor::Below(anchor),
-            items,
-            crate::menu::MenuOwner::Chrome,
-        );
-    }
-
-    pub(super) fn bookmark_command(&mut self, command: BookmarkCommand) {
-        let index = match command {
-            BookmarkCommand::Open(i) | BookmarkCommand::OpenInNewTab(i) | BookmarkCommand::Delete(i) => i,
-        };
-        let Some((id, url, _)) = self.bar_bookmarks.get(index).cloned() else { return };
-        match command {
-            BookmarkCommand::Open(_) => self.navigate_to(url),
-            BookmarkCommand::OpenInNewTab(_) => {
-                if self.is_locked() {
-                    return;
-                }
-                if let Err(e) = self.open_tab(&url, false) {
-                    tracing::error!("opening a bookmark in a new tab failed: {e:#}");
-                }
-            }
-            BookmarkCommand::Delete(_) => {
-                if let Some(store) = &self.store
-                    && let Err(e) = store.remove_bookmark(id)
-                {
-                    tracing::error!("removing a bookmark failed: {e}");
-                }
-                self.bookmarks_changed = true;
-            }
-        }
-    }
-
     /// Shows the tab group `private` (the menu's tab may be in the one not shown).
     pub(super) fn show_group(&mut self, private: bool) {
         if private != self.private_mode {
@@ -403,58 +307,5 @@ impl Browser {
                 }
             }
         }
-    }
-
-    /// Reloads the bar's bookmarks when they changed, refills the bar (when they or the tabs
-    /// changed: favicons arrive with them) and shows or hides it (`layout.bookmarks_bar`). The
-    /// page shrinks to make room for it.
-    pub(super) fn sync_bookmarks_bar(&mut self, tabs_changed: bool) {
-        let reload = std::mem::take(&mut self.bookmarks_changed);
-        if reload {
-            // The start page's bookmark tiles read them again.
-            self.start_ui.stale = true;
-            self.bar_bookmarks = self
-                .store
-                .as_ref()
-                .and_then(|s| s.bookmarks().ok())
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|b| b.folder.is_none() && b.folder_path.is_empty())
-                .map(|b| (b.id, b.url, b.title))
-                .collect();
-        }
-        if reload || tabs_changed {
-            let items: Vec<(String, String)> =
-                self.bar_bookmarks.iter().map(|(_, url, title)| (url.clone(), title.clone())).collect();
-            self.chrome.set_bookmarks(&mut self.ui, &items, &self.favicons);
-        }
-        // Nothing to show: no bar (it appears with the first bookmark).
-        let shown = !self.is_locked()
-            && !self.bar_bookmarks.is_empty()
-            && match self.config.layout.bookmarks_bar {
-                BookmarksBar::Always => true,
-                BookmarksBar::Home => self.tabs.active().is_some_and(|t| is_home_url(&t.url, &self.config)),
-                BookmarksBar::Never => false,
-            };
-        if self.chrome.set_bookmarks_bar_shown(&mut self.ui, shown) {
-            self.update_layout();
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn home_pages() {
-        let mut config = Config::default();
-        config.general.homepage = "https://start.example/".into();
-        assert!(is_home_url("https://start.example", &config));
-        assert!(is_home_url("https://start.example/", &config));
-        assert!(is_home_url("axion://home", &config));
-        assert!(is_home_url("", &config));
-        assert!(!is_home_url("https://start.example/news", &config));
-        assert!(!is_home_url("https://other.example/", &config));
     }
 }
