@@ -12,6 +12,9 @@ use axion_kit::{Align, ColorRole, ControlSize, Icon, Ink, PaintOp, Response, Tex
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::passkeys::{PromptAction, PromptView};
 
+/// The row a button without a row of its own confirms (the first one).
+const DEFAULT_ROW: usize = 0;
+
 /// What the prompt sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Msg {
@@ -108,7 +111,7 @@ fn password_field(ui: &mut Ui<ScreenMsg>, password: &mut String, error: Option<&
     ui.row("field", |ui| {
         ui.secure_field("password", password)
             .placeholder(tr("Account password"))
-            .on_submit(send(Msg::Confirm(0)))
+            .on_submit(send(Msg::Confirm(DEFAULT_ROW)))
             .grow(1.0);
     })
     .gap(d.line_gap * 2.0)
@@ -139,10 +142,10 @@ fn body(ui: &mut Ui<ScreenMsg>, content: &PromptView, password: &mut String) {
                 ui.spacer();
                 if *private {
                     ui.button("cancel").label(tr("Not Now")).default_button().on_click(send(Msg::Cancel));
-                    ui.button("create").label(tr("Save Anyway")).on_click(send(Msg::Confirm(0)));
+                    ui.button("create").label(tr("Save Anyway")).on_click(send(Msg::Confirm(DEFAULT_ROW)));
                 } else {
                     ui.button("cancel").label(tr("Cancel")).on_click(send(Msg::Cancel));
-                    ui.button("create").label(tr("Create")).default_button().on_click(send(Msg::Confirm(0)));
+                    ui.button("create").label(tr("Create")).default_button().on_click(send(Msg::Confirm(DEFAULT_ROW)));
                 }
             })
             .gap(d.line_gap * 2.0)
@@ -157,7 +160,7 @@ fn body(ui: &mut Ui<ScreenMsg>, content: &PromptView, password: &mut String) {
                 ui.row("buttons", |ui| {
                     ui.spacer();
                     ui.button("cancel").label(tr("Cancel")).on_click(send(Msg::Cancel));
-                    ui.button("continue").label(tr("Continue")).default_button().on_click(send(Msg::Confirm(0)));
+                    ui.button("continue").label(tr("Continue")).default_button().on_click(send(Msg::Confirm(DEFAULT_ROW)));
                 })
                 .gap(d.line_gap * 2.0)
                 .align(Align::Center);
