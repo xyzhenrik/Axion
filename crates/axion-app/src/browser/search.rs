@@ -111,13 +111,21 @@ impl Browser {
     pub(super) fn push_search_data(&mut self) {
         let Some(worker) = &self.suggest_worker else { return };
         let active = self.tabs.active().map(|t| t.view);
-        let tabs: Vec<Entry> = self
+        let mut tabs: Vec<Entry> = self
             .tabs
             .all()
             .iter()
             .filter(|t| Some(t.view) != active && !t.url.is_empty())
             .map(|t| entry(Source::Tab, t.view.0.to_string(), &t.label(), &t.url, "", i64::from(t.view.0)))
             .collect();
+        // The other windows' tabs of the same kind (private with private): choosing one shows
+        // it in its window. The index is the process's: it is told before each question.
+        let elsewhere = axion_i18n::tr("In Another Window");
+        let private = self.private_mode;
+        let others = self.process.views.tabs_of_others(self.window_id());
+        tabs.extend(others.into_iter().filter(|(_, t)| t.private == private).map(|(_, t)| {
+            entry(Source::Tab, t.view.0.to_string(), &t.title, &t.url, elsewhere, i64::from(t.view.0))
+        }));
         if tabs != self.search_sent.tabs {
             worker.update(Update::Replace(Source::Tab, tabs.clone()));
             self.search_sent.tabs = tabs;
@@ -181,9 +189,18 @@ impl Browser {
         match s.kind {
             Kind::Tab => {
                 let found = self.tabs.all().iter().position(|t| i64::from(t.view.0) == s.tag);
+                // A tab of another window of the process: that window shows it.
+                let mine = self.window_id();
+                let elsewhere = u32::try_from(s.tag)
+                    .ok()
+                    .map(ViewId)
+                    .filter(|v| found.is_none() && self.process.views.owner(*v).is_some_and(|w| w != mine));
                 self.end_address_editing();
-                match found {
-                    Some(index) if how == OpenHow::Here => self.select_tab(index),
+                match (found, elsewhere) {
+                    (Some(index), _) if how == OpenHow::Here => self.select_tab(index),
+                    (None, Some(view)) if how == OpenHow::Here => {
+                        self.window_requests.push(windows::WindowRequest::ShowTab { view });
+                    }
                     _ => self.open_row_url(&s.url, how),
                 }
             }

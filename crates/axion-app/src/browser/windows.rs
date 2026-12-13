@@ -29,6 +29,19 @@ pub(crate) enum WindowRequest {
     Open { urls: Vec<String>, private: bool },
     /// "Open Tab in New Window": the tab of `view` moves into the new window.
     AdoptTab { view: ViewId, private: bool },
+    /// Not a new window: the window that has the tab of `view` comes to the front and shows
+    /// it (a search result for a tab of another window).
+    ShowTab { view: ViewId },
+}
+
+impl WindowRequest {
+    /// The view of a [`WindowRequest::ShowTab`].
+    pub fn shows_tab(&self) -> Option<ViewId> {
+        match self {
+            WindowRequest::ShowTab { view } => Some(*view),
+            _ => None,
+        }
+    }
 }
 
 /// A tab on its way from one window to another, with what the source window kept about its
@@ -90,6 +103,7 @@ impl Browser {
         let (urls, private, adopt) = match request {
             WindowRequest::Open { urls, private } => (urls, private, None),
             WindowRequest::AdoptTab { view, private } => (Vec::new(), private, Some(view)),
+            WindowRequest::ShowTab { .. } => anyhow::bail!("showing a tab opens no window"),
         };
         // An adopted tab must still be there (closed meanwhile: no window).
         if let Some(view) = adopt
@@ -171,6 +185,36 @@ impl Browser {
             "opened a window in the process"
         );
         Ok(browser)
+    }
+
+    /// Shows the tab of `view` if it is this window's, and brings the window to the front.
+    /// Returns whether it was.
+    pub fn show_tab(&mut self, view: ViewId) -> bool {
+        if self.tabs.index_of(view).is_none() && self.parked.index_of(view).is_some() {
+            // In the other group (private / normal): switch to it first.
+            self.toggle_private_mode();
+        }
+        let Some(index) = self.tabs.index_of(view) else { return false };
+        self.select_tab(index);
+        if std::env::var_os("AXION_NO_FOCUS").is_none() {
+            crate::platform::activation::raise(&self.window, None);
+        }
+        tracing::info!(?view, window = self.window_id().0, "showing a tab chosen in another window");
+        self.request_redraw();
+        true
+    }
+
+    /// This window's tabs for the other windows' searches (when they changed).
+    pub(super) fn publish_open_tabs(&self) {
+        let tabs = self
+            .tabs
+            .all()
+            .iter()
+            .chain(self.parked.all())
+            .filter(|t| !t.url.is_empty())
+            .map(|t| shared::ListedTab { view: t.view, title: t.label(), url: t.url.clone(), private: t.private })
+            .collect();
+        self.process.views.publish_tabs(self.window_id(), tabs);
     }
 
     /// Takes the tab of `view` out of this window for `target` (it keeps its engine view, which

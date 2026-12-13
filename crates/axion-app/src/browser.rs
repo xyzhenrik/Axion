@@ -7658,6 +7658,7 @@ impl Browser {
         }
         self.verify_selection();
         if std::mem::take(&mut self.tabs_changed) {
+            self.publish_open_tabs();
             self.update_now_playing();
             let normal_count = if self.private_mode { self.parked.len() } else { self.tabs.len() };
             self.chrome.set_normal_count(normal_count);
@@ -7865,6 +7866,18 @@ impl Browser {
                 typed if typed.starts_with("search-palette:") => {
                     self.open_search_panel();
                     self.search_panel_text(&typed["search-palette:".len()..]);
+                }
+                // Test aid: opens the panel's row N ("search-pick:N"), as a click on it does.
+                pick if pick.starts_with("search-pick:") => {
+                    let row = pick["search-pick:".len()..].parse::<usize>().ok();
+                    let rows: Vec<String> = self
+                        .search_panel
+                        .rows()
+                        .iter()
+                        .map(|r| format!("{:?} {} [{}]", r.kind, r.title, r.detail))
+                        .collect();
+                    tracing::info!(window = self.window_id().0, ?row, ?rows, "test aid: picking a search row");
+                    self.open_panel_row(row, crate::search_panel::OpenHow::Here);
                 }
                 // Capture aid: "suggest:QUERY" types QUERY into the address field (its suggestions show).
                 typed if typed.starts_with("suggest:") => {

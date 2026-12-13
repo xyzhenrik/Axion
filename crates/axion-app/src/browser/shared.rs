@@ -13,7 +13,7 @@
 //! - [`WindowId`] and [`ViewOwners`]: which window owns which engine view.
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::rc::Rc;
@@ -187,6 +187,18 @@ pub(crate) struct ViewOwners {
     front: Cell<Option<WindowId>>,
     /// Events routed to a window and not taken yet.
     queues: RefCell<HashMap<WindowId, Vec<EngineEvent>>>,
+    /// Every window's tabs as it last published them (Search Everything and the address
+    /// field's "Open Tabs" list the tabs of all windows).
+    tabs: RefCell<BTreeMap<u32, Vec<ListedTab>>>,
+}
+
+/// A tab as the other windows' searches list it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ListedTab {
+    pub view: ViewId,
+    pub title: String,
+    pub url: String,
+    pub private: bool,
 }
 
 impl ViewOwners {
@@ -265,11 +277,27 @@ impl ViewOwners {
         self.queues.borrow_mut().remove(&window).unwrap_or_default()
     }
 
-    /// A window closed: its views and waiting events are forgotten (its views were closed;
-    /// their `Closed` events go to the driver).
+    /// `window`'s tabs now (replacing what it published before).
+    pub(crate) fn publish_tabs(&self, window: WindowId, tabs: Vec<ListedTab>) {
+        self.tabs.borrow_mut().insert(window.0, tabs);
+    }
+
+    /// The tabs of every window but `window`, by window, in the order the windows opened.
+    pub(crate) fn tabs_of_others(&self, window: WindowId) -> Vec<(WindowId, ListedTab)> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter(|(w, _)| **w != window.0)
+            .flat_map(|(w, tabs)| tabs.iter().map(|t| (WindowId(*w), t.clone())))
+            .collect()
+    }
+
+    /// A window closed: its views, tabs and waiting events are forgotten (its views were
+    /// closed; their `Closed` events go to the driver).
     pub(crate) fn forget_window(&self, window: WindowId) {
         self.owners.borrow_mut().retain(|_, w| *w != window);
         self.queues.borrow_mut().remove(&window);
+        self.tabs.borrow_mut().remove(&window.0);
         if self.front.get() == Some(window) {
             self.front.set(None);
         }
@@ -380,6 +408,31 @@ mod tests {
         assert_eq!(owners.owner(ViewId(6)), None);
         assert_eq!(owners.take_events(b), vec![EngineEvent::Closed { view: ViewId(6) }]);
         assert_eq!(owners.take_events(a), vec![title(6)], "a late event of a closed view: the driver");
+    }
+
+    #[test]
+    fn every_window_sees_the_others_tabs() {
+        let owners = ViewOwners::default();
+        let a = owners.new_window();
+        let b = owners.new_window();
+        let tab = |v: u32| ListedTab {
+            view: ViewId(v),
+            title: format!("t{v}"),
+            url: format!("https://{v}.example/"),
+            private: false,
+        };
+        owners.publish_tabs(a, vec![tab(1), tab(2)]);
+        owners.publish_tabs(b, vec![tab(3)]);
+        let seen_by_a: Vec<u32> = owners.tabs_of_others(a).iter().map(|(_, t)| t.view.0).collect();
+        assert_eq!(seen_by_a, vec![3]);
+        let seen_by_b = owners.tabs_of_others(b);
+        assert_eq!(seen_by_b.len(), 2);
+        assert!(seen_by_b.iter().all(|(w, _)| *w == a));
+        // A newer list replaces the old one; a closed window's tabs go.
+        owners.publish_tabs(a, vec![tab(2)]);
+        assert_eq!(owners.tabs_of_others(b).len(), 1);
+        owners.forget_window(a);
+        assert!(owners.tabs_of_others(b).is_empty());
     }
 
     #[test]

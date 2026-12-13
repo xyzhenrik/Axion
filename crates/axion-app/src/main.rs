@@ -352,6 +352,13 @@ impl App {
         let mut index = 0;
         while index < self.windows.len() {
             for request in self.windows[index].take_window_requests() {
+                // A tab of another window chosen in a search: that window shows it.
+                if let Some(view) = request.shows_tab() {
+                    if !self.windows.iter_mut().any(|b| b.show_tab(view)) {
+                        tracing::debug!(?view, "the tab to show is gone");
+                    }
+                    continue;
+                }
                 match Browser::open_requested(event_loop, &mut self.windows[index], request) {
                     Ok(browser) => {
                         self.windows.push(browser);
