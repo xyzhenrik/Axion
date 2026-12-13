@@ -60,7 +60,8 @@ impl Browser {
     /// toolbar's for the compact bar) and the sidebar.
     fn drop_zones(&self) -> Vec<reg::Zone> {
         let mut zones = Vec::new();
-        let zone = |f: axion_compositor::Rect| reg::Zone { x: f.origin.x, y: f.origin.y, w: f.size.x, h: f.size.y };
+        let zone =
+            |f: axion_compositor::Rect| reg::Zone { x: f.origin.x, y: f.origin.y, w: f.size.x, h: f.size.y };
         let slot = if self.config.layout.tab_bar == axion_config::TabBarStyle::Separate {
             crate::chrome::KitSlot::TabBar
         } else {
@@ -339,7 +340,10 @@ impl Browser {
                         h.out.ended(Instant::now(), wait);
                     }
                     tracing::info!(pid = hit.pid, at = ?hit.at, "tab merge: offering the tab");
-                    self.send_merge(&hit, &Msg::Adopt { from, at: hit.at, record: path.display().to_string() });
+                    self.send_merge(
+                        &hit,
+                        &Msg::Adopt { from, at: hit.at, record: path.display().to_string() },
+                    );
                 }
                 MergeAction::CloseSource => {
                     tracing::info!("tab merge: the other window has the tab, closing it here");
@@ -415,7 +419,8 @@ impl Browser {
                 let Some(r) = &self.window_registry else { return };
                 let windows = reg::read_all(&r.dir, crate::instance::pid_alive);
                 let me = std::process::id();
-                let Some(target) = windows.iter().find(|w| w.pid != me && w.open && !w.zones.is_empty()) else {
+                let Some(target) = windows.iter().find(|w| w.pid != me && w.open && !w.zones.is_empty())
+                else {
                     self.merge_aid_at = Some((now + Duration::from_millis(500), 0));
                     return;
                 };

@@ -325,12 +325,20 @@ pub enum Action {
 enum State {
     Idle,
     /// Over `hit`'s zone; the last [`Action::Hover`] went out at `sent`.
-    Hovering { hit: Hit, sent: Instant },
+    Hovering {
+        hit: Hit,
+        sent: Instant,
+    },
     /// Let go over `hit`'s zone: the record is not ready yet (its history and cookies are still
     /// being read).
-    Waiting { hit: Hit, since: Instant },
+    Waiting {
+        hit: Hit,
+        since: Instant,
+    },
     /// The record was offered; the answer is awaited until `deadline`.
-    Offered { deadline: Instant },
+    Offered {
+        deadline: Instant,
+    },
 }
 
 /// The protocol of one tab dragged over other windows, from the dragging window's side.
@@ -490,7 +498,10 @@ pub enum Reaction {
     ShowGap(Incoming),
     HideGap,
     /// Adopt the record at `at` (the gap is gone).
-    Adopt { record: PathBuf, at: (f32, f32) },
+    Adopt {
+        record: PathBuf,
+        at: (f32, f32),
+    },
 }
 
 /// What `msg` makes of the gap shown now (`current`): a hover of another dragger replaces it,

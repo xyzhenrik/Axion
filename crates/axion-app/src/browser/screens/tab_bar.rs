@@ -167,14 +167,17 @@ pub(crate) struct State {
     pub tear_window: bool,
     /// A tab of another window is over the strip.
     pub external: Option<External>,
+    /// The layout style is the compact one (the target of a switch that may still be sliding).
+    pub compact_style: bool,
     pub metrics: Metrics,
 }
 
 pub(crate) fn state(b: &Browser) -> State {
     let config = &b.config;
     let bar = b.chrome.kit_bar();
-    let separate = config.layout.tab_bar == TabBarStyle::Separate;
-    let slot = if separate { b.chrome.kit_slot(&b.ui, KitSlot::TabBar) } else { None };
+    // The strip is there while it is shown, also while it slides away after a switch to the
+    // compact style.
+    let slot = b.chrome.kit_slot(&b.ui, KitSlot::TabBar);
     if bar.bare {
         return State::default();
     }
@@ -192,6 +195,7 @@ pub(crate) fn state(b: &Browser) -> State {
         hold: b.tab_hold,
         strip_in: b.chrome.strip_aimed_in(),
         tear_window: b.tear_window_shown(),
+        compact_style: config.layout.tab_bar == TabBarStyle::Compact,
         external: b.incoming.as_ref().map(|i| External { x: i.at.0, title: i.title.clone() }),
         metrics: metrics(config),
         ..State::default()
@@ -296,6 +300,9 @@ pub(crate) fn compact_widths(m: &Metrics, room: f32, others: usize, editing: boo
 
 /// The key of the separate strip's reveal spring (0 gone, 1 shown).
 const STRIP_REVEAL: &str = "tabbar-reveal";
+/// The key of the layout style's spring (0 separate, 1 compact): only used to know whether a
+/// switch is still moving.
+const STRIP_STYLE: &str = "tabbar-style";
 /// The key of the strip's contents spring (0 faded out and slid up, 1 shown).
 const STRIP_CONTENT: &str = "tabbar-content";
 
@@ -303,9 +310,19 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     // The strip's height eases in and out with `motion.tab_bar` (the page's room follows it:
     // `tab_bar_after_kit`); its contents fade and slide in a little behind it
     // (`motion.tab_bar_content`).
+    // While the layout style switches (separate <-> compact) the strip, its contents, the compact
+    // tabs and the address field all run on `motion.tab_bar_layout`, so they move as one.
+    let style_target = f32::from(s.compact_style);
+    let style = ui.animated(STRIP_STYLE, style_target, axion_kit::MotionToken::TabBarLayout);
+    let switching = style != style_target;
+    let (reveal_token, content_token) = if switching {
+        (axion_kit::MotionToken::TabBarLayout, axion_kit::MotionToken::TabBarLayout)
+    } else {
+        (axion_kit::MotionToken::TabBar, axion_kit::MotionToken::TabBarContent)
+    };
     let target = if s.strip_in { 1.0 } else { 0.0 };
-    let reveal = ui.animated(STRIP_REVEAL, target, axion_kit::MotionToken::TabBar);
-    let content = ui.animated(STRIP_CONTENT, target, axion_kit::MotionToken::TabBarContent);
+    let reveal = ui.animated(STRIP_REVEAL, target, reveal_token);
+    let content = ui.animated(STRIP_CONTENT, target, content_token);
     let Some(slot) = s.slot else {
         // The compact bar's tabs are the toolbar's; one torn off floats here all the same.
         torn_tab(ui, s);
@@ -320,7 +337,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     // A tab of another window hovering here takes a place too: the others make room for it.
     let extra = usize::from(s.external.is_some());
     let w0 = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
-    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned + extra, pinned, cell_h, s.hold);
+    let w =
+        separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned + extra, pinned, cell_h, s.hold);
     // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
     // them over it.
     let slide = (1.0 - content.clamp(0.0, 1.0)) * ui.theme().theme.motion.tab_bar_slide;
@@ -1095,7 +1113,17 @@ fn speaker(ui: &mut Ui<ScreenMsg>, tab: &Tab, muted: bool, height: f32, t: &axio
 /// field (`toolbar::address`), the others share the rest (a window of them around the selected
 /// one when they don't all fit). Children of the toolbar's content row, so the field keeps
 /// its key.
-pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, width: f32) {
+/// The compact bar in `width`; `blend` is how far the switch from the separate bar has come
+/// (1 at rest: the others share their room; 0: the field has all of it), `fade` the others'
+/// opacity.
+pub(crate) fn compact(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    address: &mut Address,
+    width: f32,
+    blend: f32,
+    fade: f32,
+) {
     let t = ui.theme().theme.controls.tab_bar.clone();
     let height = ui.theme().layout.capsule_height;
     let active = s.tabs.iter().position(|t| t.active);
@@ -1104,8 +1132,14 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
         return;
     };
     let others = s.tabs.len() - 1;
-    let (active_w, each, fit) =
+    let (rest_active_w, each, fit) =
         compact_widths(&s.metrics, width - t.compact_gap * others as f32, others, s.editing);
+    // Mid-switch the others grow out of (or shrink into) the field, which gives up (takes
+    // back) their room; at rest this is exactly the plain layout.
+    let blend = blend.clamp(0.0, 1.0);
+    let active_w = if blend >= 1.0 { rest_active_w } else { rest_active_w * blend + width * (1.0 - blend) };
+    let gap = t.compact_gap * blend;
+    let mid = blend < 1.0;
     let titles = s.metrics.always_titles || each >= s.metrics.min;
     // The window of tabs shown around the selected one.
     let before_all = active;
@@ -1117,40 +1151,57 @@ pub(crate) fn compact(ui: &mut Ui<ScreenMsg>, s: &State, address: &mut Address, 
     let last = active + after;
     let quiet_before = quiet_neighbours(ui, s, "toolbar/content/tabs-before");
     let quiet_after = quiet_neighbours(ui, s, "toolbar/content/tabs-after");
-    ui.row("tabs-before", |ui| {
-        for (k, tab) in s.tabs.iter().enumerate().take(active).skip(first) {
-            let w = if tab.pinned { height } else { each };
-            tab_widget(ui, s, tab, w, height, titles, k > first && quiet_before[k], None, Lift::Flat, None);
-        }
-    })
-    .gap(t.compact_gap)
-    .animate_layout();
+    let row = ui
+        .row("tabs-before", |ui| {
+            for (k, tab) in s.tabs.iter().enumerate().take(active).skip(first) {
+                let w = (if tab.pinned { height } else { each }) * blend;
+                tab_widget(
+                    ui,
+                    s,
+                    tab,
+                    w,
+                    height,
+                    titles,
+                    k > first && quiet_before[k],
+                    None,
+                    Lift::Flat,
+                    None,
+                );
+            }
+        })
+        .gap(gap)
+        .opacity(fade);
+    // Mid-switch the tabs are narrower than their content: clipped.
+    (if mid { row.clip() } else { row }).animate_layout();
     if before > 0 {
-        ui.element("before-gap").width(t.compact_gap).height(0.0);
+        ui.element("before-gap").width(gap).height(0.0);
     }
     toolbar::address(ui, address, active_w, s.tabs[active].favicon);
     if after > 0 {
-        ui.element("after-gap").width(t.compact_gap).height(0.0);
+        ui.element("after-gap").width(gap).height(0.0);
     }
-    ui.row("tabs-after", |ui| {
-        for (k, tab) in s.tabs.iter().enumerate().take(last + 1).skip(active + 1) {
-            let w = if tab.pinned { height } else { each };
-            tab_widget(
-                ui,
-                s,
-                tab,
-                w,
-                height,
-                titles,
-                k > active + 1 && quiet_after[k],
-                None,
-                Lift::Flat,
-                None,
-            );
-        }
-    })
-    .gap(t.compact_gap)
-    .animate_layout();
+    let row = ui
+        .row("tabs-after", |ui| {
+            for (k, tab) in s.tabs.iter().enumerate().take(last + 1).skip(active + 1) {
+                let w = (if tab.pinned { height } else { each }) * blend;
+                tab_widget(
+                    ui,
+                    s,
+                    tab,
+                    w,
+                    height,
+                    titles,
+                    k > active + 1 && quiet_after[k],
+                    None,
+                    Lift::Flat,
+                    None,
+                );
+            }
+        })
+        .gap(gap)
+        .opacity(fade);
+    // Mid-switch the tabs are narrower than their content: clipped.
+    (if mid { row.clip() } else { row }).animate_layout();
 }
 
 impl Browser {

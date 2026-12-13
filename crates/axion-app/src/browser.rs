@@ -93,6 +93,7 @@ mod frame;
 mod handoff;
 mod import;
 mod internal_pages;
+mod merge;
 mod network;
 mod network_popup;
 mod network_requests;
@@ -109,7 +110,6 @@ mod site_settings;
 mod start;
 mod tabgroups;
 mod volume;
-mod merge;
 mod web_select;
 mod window_sync;
 

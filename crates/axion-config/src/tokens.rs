@@ -272,6 +272,10 @@ tokens! {
         skip_turn: SpringToken = SpringToken::new(0.30, 0.0),
         /// The separate tab bar's strip coming and going: its height (the page follows).
         tab_bar: SpringToken = SpringToken::new(0.28, 0.0),
+        /// The switch between the separate and the compact tab bar: the strip's height (the
+        /// page follows), its contents, the compact tabs growing into the toolbar and the
+        /// address field changing its width, all on this one spring.
+        tab_bar_layout: SpringToken = SpringToken::new(0.34, 0.0),
         /// The strip's contents fading and sliding in while it opens.
         tab_bar_content: SpringToken = SpringToken::new(0.22, 0.0),
         /// The glass of a newly selected tab fading and scaling in (no travel).
