@@ -101,16 +101,19 @@ impl KeyCache {
             self.keys.clear();
             self.owner = Some(pass.clone());
         }
-        if !self.keys.contains_key(&(salt, kdf)) {
-            let params = Params::new(kdf.memory_kib, kdf.iterations, kdf.parallelism, Some(32))
-                .map_err(|_| FormatError::Kdf)?;
-            let mut key = Zeroizing::new([0u8; 32]);
-            Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-                .hash_password_into(pass.0.as_bytes(), &salt, key.as_mut())
-                .map_err(|_| FormatError::Kdf)?;
-            self.keys.insert((salt, kdf), key);
-        }
-        Ok(self.keys.get(&(salt, kdf)).map(|k| &**k).ok_or(FormatError::Kdf)?)
+        let key = match self.keys.entry((salt, kdf)) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let params = Params::new(kdf.memory_kib, kdf.iterations, kdf.parallelism, Some(32))
+                    .map_err(|_| FormatError::Kdf)?;
+                let mut key = Zeroizing::new([0u8; 32]);
+                Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+                    .hash_password_into(pass.0.as_bytes(), &salt, key.as_mut())
+                    .map_err(|_| FormatError::Kdf)?;
+                e.insert(key)
+            }
+        };
+        Ok(&**key)
     }
 }
 
@@ -260,7 +263,8 @@ mod tests {
         let bytes = seal("correct horse");
         assert_eq!(read_header(&bytes).expect("header").device, [3; 16]);
         let (header, back) =
-            decrypt(&Passphrase::new("correct horse"), &mut KeyCache::default(), &bytes, 1 << 20).expect("open");
+            decrypt(&Passphrase::new("correct horse"), &mut KeyCache::default(), &bytes, 1 << 20)
+                .expect("open");
         assert_eq!(back, payload());
         assert_eq!((header.salt, header.kdf), ([4; 16], Kdf::TEST));
     }
@@ -312,14 +316,20 @@ mod tests {
             decrypt(&pass, &mut cache, &bytes[..HEADER_LEN + TAG_LEN + 1], 1 << 20).unwrap_err(),
             FormatError::Authentication
         );
-        assert_eq!(decrypt(&pass, &mut cache, b"not a sync file at all, just text", 1 << 20).unwrap_err(), FormatError::NotSync);
+        assert_eq!(
+            decrypt(&pass, &mut cache, b"not a sync file at all, just text", 1 << 20).unwrap_err(),
+            FormatError::NotSync
+        );
         assert_eq!(
             decrypt(&pass, &mut cache, &bytes, 10).unwrap_err(),
             FormatError::TooLarge { size: bytes.len() as u64, limit: 10 }
         );
         let mut future = bytes.clone();
         future[8] = 9;
-        assert_eq!(decrypt(&pass, &mut cache, &future, 1 << 20).unwrap_err(), FormatError::UnsupportedVersion(9));
+        assert_eq!(
+            decrypt(&pass, &mut cache, &future, 1 << 20).unwrap_err(),
+            FormatError::UnsupportedVersion(9)
+        );
         let mut greedy = bytes.clone();
         greedy[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(decrypt(&pass, &mut cache, &greedy, 1 << 20).unwrap_err(), FormatError::BadKdf);

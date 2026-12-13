@@ -37,7 +37,7 @@ pub enum FolderError {
     Write { path: PathBuf, source: std::io::Error },
 }
 
-/// The device files in `dir` as (name, path, size, modified seconds), sorted by name. A folder
+/// The device files in `dir` as (name, path, size, modified time in nanoseconds), sorted by name. A folder
 /// that cannot be listed is `Unavailable` (unplugged stick, unmounted share).
 pub fn list(dir: &Path) -> Result<Vec<(String, PathBuf, u64, u64)>, FolderError> {
     let entries = fs::read_dir(dir).map_err(|e| FolderError::Unavailable(e.to_string()))?;
@@ -55,7 +55,7 @@ pub fn list(dir: &Path) -> Result<Vec<(String, PathBuf, u64, u64)>, FolderError>
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
         out.push((name, entry.path(), meta.len(), modified));
     }
     out.sort();
@@ -76,7 +76,10 @@ pub fn read_limited(path: &Path, max: u64) -> std::io::Result<Result<Vec<u8>, u6
 /// it over the target. A reader sees the old file or the new one, never half of one.
 pub fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), FolderError> {
     let target = dir.join(name);
-    let tmp = dir.join(format!(".{name}.{}.tmp", crate::format::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    let tmp = dir.join(format!(
+        ".{name}.{}.tmp",
+        crate::format::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ));
     let result = (|| {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;

@@ -34,7 +34,12 @@ pub struct Kinds {
 
 impl Kinds {
     pub fn from_config(c: &axion_config::SyncSettings) -> Self {
-        Kinds { bookmarks: c.bookmarks, history: c.history, settings: c.settings, passwords: c.include_passwords }
+        Kinds {
+            bookmarks: c.bookmarks,
+            history: c.history,
+            settings: c.settings,
+            passwords: c.include_passwords,
+        }
     }
 
     /// The namespaces taking part. History is incomplete when it was cut to `history_cap`.
@@ -120,7 +125,8 @@ fn flatten(path: &str, now: &toml::Value, default: Option<&toml::Value>, out: &m
 /// The synced settings of `config`: `set:`, `tb:` and `se:` records.
 pub fn settings_view(config: &Config) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
-    let (Ok(now), Ok(default)) = (toml::Value::try_from(config), toml::Value::try_from(Config::default())) else {
+    let (Ok(now), Ok(default)) = (toml::Value::try_from(config), toml::Value::try_from(Config::default()))
+    else {
         return out;
     };
     let mut leaves = BTreeMap::new();
@@ -192,15 +198,17 @@ fn allowed_path(path: &str) -> bool {
 /// Applies `set:`, `tb:` and `se:` changes to `config`; a change that would make the
 /// configuration invalid (or touches something that is not synced) is skipped. Returns how many
 /// were applied.
-pub fn apply_settings(config: &mut Config, changes: &[Change]) -> usize {
-    let Ok(default) = toml::Table::try_from(Config::default()) else { return 0 };
+pub fn apply_settings(config: &mut Config, changes: &[Change]) -> Applied {
+    let Ok(default) = toml::Table::try_from(Config::default()) else { return Applied::default() };
     let mut applied = 0;
+    let mut rejected = Vec::new();
     for change in changes {
         let key = change.key();
         let Some((ns, rest)) = key.split_once(':') else { continue };
         match ns {
             "set" | "tb" => {
                 if !allowed_path(rest) {
+                    rejected.push(key.to_owned());
                     continue;
                 }
                 let new = match change {
@@ -214,6 +222,7 @@ pub fn apply_settings(config: &mut Config, changes: &[Change]) -> usize {
                     applied += 1;
                 } else {
                     tracing::warn!("sync: ignoring the invalid setting {rest}");
+                    rejected.push(key.to_owned());
                 }
             }
             "se" => {
@@ -221,9 +230,15 @@ pub fn apply_settings(config: &mut Config, changes: &[Change]) -> usize {
                 let at = engines.iter().position(|e| engine_key(&e.keyword, &e.name).as_deref() == Some(key));
                 match change {
                     Change::Upsert { value, .. } => {
-                        let text = |k: &str| value.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-                        let engine = axion_config::SearchEngine { name: text("name"), keyword: text("keyword"), url: text("url") };
+                        let text =
+                            |k: &str| value.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                        let engine = axion_config::SearchEngine {
+                            name: text("name"),
+                            keyword: text("keyword"),
+                            url: text("url"),
+                        };
                         if engine.url.is_empty() {
+                            rejected.push(key.to_owned());
                             continue;
                         }
                         match at {
@@ -231,7 +246,10 @@ pub fn apply_settings(config: &mut Config, changes: &[Change]) -> usize {
                             None if engines.len() < config.preferences.search_engines.max_custom as usize => {
                                 engines.push(engine);
                             }
-                            None => continue,
+                            None => {
+                                rejected.push(key.to_owned());
+                                continue;
+                            }
                         }
                         applied += 1;
                     }
@@ -246,7 +264,16 @@ pub fn apply_settings(config: &mut Config, changes: &[Change]) -> usize {
             _ => {}
         }
     }
-    applied
+    Applied { applied, rejected }
+}
+
+/// What [`apply_settings`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    pub applied: usize,
+    /// Keys that were refused (invalid here, or not synced by this version). The replica must
+    /// [`forget`](crate::Replica::forget) them, or their absence would look like a deletion.
+    pub rejected: Vec<String>,
 }
 
 /// The synced data of the store. History is cut to the `history_cap` most recent entries; the
@@ -312,7 +339,10 @@ pub fn apply_to_store(store: &Store, changes: &[Change], now: i64) -> axion_stor
                 history.push(NewHistory {
                     url: rest.to_owned(),
                     title: text(value, "t"),
-                    visit_count: value.get("c").and_then(Value::as_u64).map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+                    visit_count: value
+                        .get("c")
+                        .and_then(Value::as_u64)
+                        .map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX)),
                     last_visit: value.get("l").and_then(Value::as_i64).unwrap_or(0),
                 });
             }
@@ -323,7 +353,9 @@ pub fn apply_to_store(store: &Store, changes: &[Change], now: i64) -> axion_stor
             ("ss", change) => {
                 let Some((host, setting)) = rest.split_once('\u{1f}') else { continue };
                 match change {
-                    Change::Upsert { value: Value::String(v), .. } => store.set_site_setting(host, setting, Some(v))?,
+                    Change::Upsert { value: Value::String(v), .. } => {
+                        store.set_site_setting(host, setting, Some(v))?
+                    }
                     Change::Delete { .. } => store.set_site_setting(host, setting, None)?,
                     Change::Upsert { .. } => continue,
                 }
@@ -352,7 +384,10 @@ mod tests {
         config.sync.folder = "/secret/place".into();
         let view = settings_view(&config);
         assert_eq!(view["set:general.homepage"], json!("https://example.org/"));
-        assert!(view.keys().all(|k| !k.contains("downloads") && !k.contains("sync") && !k.contains("network")), "{view:?}");
+        assert!(
+            view.keys().all(|k| !k.contains("downloads") && !k.contains("sync") && !k.contains("network")),
+            "{view:?}"
+        );
     }
 
     #[test]
@@ -365,12 +400,16 @@ mod tests {
             url: "https://w.example/?q={}".into(),
         });
         let view = settings_view(&a);
-        let changes: Vec<Change> = view.iter().map(|(k, v)| Change::Upsert { key: k.clone(), value: v.clone() }).collect();
+        let changes: Vec<Change> =
+            view.iter().map(|(k, v)| Change::Upsert { key: k.clone(), value: v.clone() }).collect();
         let mut b = Config::default();
-        assert_eq!(apply_settings(&mut b, &changes), view.len());
+        assert_eq!(apply_settings(&mut b, &changes).applied, view.len());
         assert_eq!(b.general.homepage, "https://example.org/");
         assert_eq!(b.preferences.search_engines.custom, a.preferences.search_engines.custom);
-        let reset = [Change::Delete { key: "set:general.homepage".into() }, Change::Delete { key: "se:@wiki".into() }];
+        let reset = [
+            Change::Delete { key: "set:general.homepage".into() },
+            Change::Delete { key: "se:@wiki".into() },
+        ];
         apply_settings(&mut b, &reset);
         assert_eq!(b.general.homepage, Config::default().general.homepage);
         assert!(b.preferences.search_engines.custom.is_empty());
@@ -386,7 +425,8 @@ mod tests {
             Change::Upsert { key: "set:sync.enabled".into(), value: json!(true) },
             Change::Upsert { key: "set:passwords.token".into(), value: json!("x") },
         ];
-        assert_eq!(apply_settings(&mut config, &bad), 0);
+        let done = apply_settings(&mut config, &bad);
+        assert_eq!((done.applied, done.rejected.len()), (0, bad.len()));
         assert_eq!(config, Config::default());
     }
 
@@ -394,17 +434,31 @@ mod tests {
     fn the_store_round_trips() {
         let a = Store::in_memory().expect("store");
         a.add_bookmark("https://a.example/", "A", 1).expect("add");
-        a.merge_history(&[NewHistory { url: "https://h.example/".into(), title: "H".into(), visit_count: 4, last_visit: 50 }])
-            .expect("history");
+        a.merge_history(&[NewHistory {
+            url: "https://h.example/".into(),
+            title: "H".into(),
+            visit_count: 4,
+            last_visit: 50,
+        }])
+        .expect("history");
         a.set_site_setting("a.example", "zoom", Some("1.5")).expect("setting");
         let kinds = Kinds { bookmarks: true, history: true, settings: true, passwords: false };
         let (view, complete) = store_view(&a, kinds, 10).expect("view");
         assert!(complete);
-        let changes: Vec<Change> = view.iter().map(|(k, v)| Change::Upsert { key: k.clone(), value: v.clone() }).collect();
+        let changes: Vec<Change> =
+            view.iter().map(|(k, v)| Change::Upsert { key: k.clone(), value: v.clone() }).collect();
         let b = Store::in_memory().expect("store");
         apply_to_store(&b, &changes, 99).expect("apply");
         assert_eq!(store_view(&b, kinds, 10).expect("view").0, view);
-        apply_to_store(&b, &[Change::Delete { key: "bm:https://a.example/".into() }, Change::Delete { key: "ss:a.example\u{1f}zoom".into() }], 1).expect("apply");
+        apply_to_store(
+            &b,
+            &[
+                Change::Delete { key: "bm:https://a.example/".into() },
+                Change::Delete { key: "ss:a.example\u{1f}zoom".into() },
+            ],
+            1,
+        )
+        .expect("apply");
         assert_eq!(store_view(&b, kinds, 10).expect("view").0.len(), 1);
         let (cut, complete) = store_view(&a, kinds, 0).expect("view");
         assert!(!complete && !cut.keys().any(|k| k.starts_with("hi:")));

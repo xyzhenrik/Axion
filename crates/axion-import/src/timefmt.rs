@@ -41,7 +41,8 @@ pub fn from_iso(text: &str) -> Option<i64> {
     }
     let (date, rest) = text.split_once(['T', 't', ' '])?;
     let mut d = date.split('-');
-    let (y, m, day) = (d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?);
+    let (y, m, day) =
+        (d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?);
     if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }

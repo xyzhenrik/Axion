@@ -25,9 +25,9 @@ pub mod sync;
 
 pub use folder::FolderError;
 pub use format::{FormatError, Kdf, KeyCache, Passphrase};
-pub use local::Kinds;
+pub use local::{Applied, Kinds};
 pub use replica::{Change, Replica, Scope};
-pub use sync::{Options, Outcome, Problem, SyncError, sync};
+pub use sync::{Options, Outcome, Problem, Seen, SyncError, sync};
 
 /// Wall clock in unix milliseconds.
 pub fn now_ms() -> u64 {
@@ -50,14 +50,27 @@ mod tests {
         config: Config,
         replica: Replica,
         cache: KeyCache,
+        seen: Seen,
     }
 
     impl Device {
         fn new() -> Self {
-            Device { store: Store::in_memory().expect("store"), config: Config::default(), replica: Replica::new(), cache: KeyCache::default() }
+            Device {
+                store: Store::in_memory().expect("store"),
+                config: Config::default(),
+                replica: Replica::new(),
+                cache: KeyCache::default(),
+                seen: Seen::new(),
+            }
         }
 
-        fn sync(&mut self, dir: &std::path::Path, pass: &str, now_ms: u64, kinds: Kinds) -> Result<Outcome, SyncError> {
+        fn sync(
+            &mut self,
+            dir: &std::path::Path,
+            pass: &str,
+            now_ms: u64,
+            kinds: Kinds,
+        ) -> Result<Outcome, SyncError> {
             let (mut local, complete) = local::store_view(&self.store, kinds, 1000).expect("view");
             if kinds.settings {
                 local.extend(local::settings_view(&self.config));
@@ -75,9 +88,11 @@ mod tests {
                 force: false,
                 caps: &[],
             };
-            let out = sync::sync(&mut self.replica, &mut self.cache, &local, &scope, &options)?;
+            let out =
+                sync::sync(&mut self.replica, &mut self.cache, &mut self.seen, &local, &scope, &options)?;
             local::apply_to_store(&self.store, &out.changes, 1).expect("apply");
-            local::apply_settings(&mut self.config, &out.changes);
+            let applied = local::apply_settings(&mut self.config, &out.changes);
+            self.replica.forget(&applied.rejected);
             Ok(out)
         }
     }
@@ -92,7 +107,12 @@ mod tests {
         let (mut a, mut b) = (Device::new(), Device::new());
         a.store.add_bookmark("https://rust-lang.org/", "Rust", 1).expect("add");
         a.store
-            .merge_history(&[NewHistory { url: "https://h.example/".into(), title: "H".into(), visit_count: 3, last_visit: 100 }])
+            .merge_history(&[NewHistory {
+                url: "https://h.example/".into(),
+                title: "H".into(),
+                visit_count: 3,
+                last_visit: 100,
+            }])
             .expect("history");
         a.config.general.homepage = "https://start.example/".into();
         a.config.translation.endpoint_api_key = SECRET.into();
@@ -108,7 +128,12 @@ mod tests {
         assert_eq!(b.store.export_bookmarks().expect("b").len(), 2);
         assert_eq!(b.config.general.homepage, "https://start.example/");
         let mut seen = 0;
-        b.store.for_each_history(10, |_| { seen += 1; true }).expect("history");
+        b.store
+            .for_each_history(10, |_| {
+                seen += 1;
+                true
+            })
+            .expect("history");
         assert_eq!(seen, 1);
 
         // A deletion travels, and so does a settings reset.
@@ -132,7 +157,11 @@ mod tests {
         }
         for entry in std::fs::read_dir(dir.path()).expect("list").flatten() {
             let bytes = std::fs::read(entry.path()).expect("read");
-            assert!(!String::from_utf8_lossy(&bytes).contains("rust-lang"), "plaintext in {:?}", entry.path());
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains("rust-lang"),
+                "plaintext in {:?}",
+                entry.path()
+            );
         }
     }
 
@@ -142,7 +171,12 @@ mod tests {
         let (mut a, mut b) = (Device::new(), Device::new());
         a.store.add_bookmark("https://rust-lang.org/", "Rust", 1).expect("add");
         a.store
-            .merge_history(&[NewHistory { url: "https://h.example/".into(), title: "H".into(), visit_count: 3, last_visit: 100 }])
+            .merge_history(&[NewHistory {
+                url: "https://h.example/".into(),
+                title: "H".into(),
+                visit_count: 3,
+                last_visit: 100,
+            }])
             .expect("history");
         a.config.general.homepage = "https://start.example/".into();
         let only_bookmarks = Kinds { bookmarks: true, history: false, settings: false, passwords: false };
@@ -150,7 +184,12 @@ mod tests {
         b.sync(dir.path(), "pass", 2000, all()).expect("b");
         assert_eq!(b.store.export_bookmarks().expect("b").len(), 1);
         let mut seen = 0;
-        b.store.for_each_history(10, |_| { seen += 1; true }).expect("history");
+        b.store
+            .for_each_history(10, |_| {
+                seen += 1;
+                true
+            })
+            .expect("history");
         assert_eq!(seen, 0);
         assert_ne!(b.config.general.homepage, "https://start.example/");
     }

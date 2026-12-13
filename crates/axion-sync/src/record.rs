@@ -57,7 +57,10 @@ pub fn winner<'a>(a: &'a Record, b: &'a Record) -> &'a Record {
         std::cmp::Ordering::Greater => a,
         std::cmp::Ordering::Less => b,
         std::cmp::Ordering::Equal => {
-            let (x, y) = (serde_json::to_string(&a.value).unwrap_or_default(), serde_json::to_string(&b.value).unwrap_or_default());
+            let (x, y) = (
+                serde_json::to_string(&a.value).unwrap_or_default(),
+                serde_json::to_string(&b.value).unwrap_or_default(),
+            );
             if x >= y { a } else { b }
         }
     }

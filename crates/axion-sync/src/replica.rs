@@ -236,7 +236,12 @@ impl Replica {
                 .records
                 .iter()
                 .filter(|(k, r)| namespace(k) == *ns && r.value.is_some())
-                .map(|(k, r)| (r.value.as_ref().and_then(|v| v.get("l")).and_then(Value::as_i64).unwrap_or(0), k.clone()))
+                .map(|(k, r)| {
+                    (
+                        r.value.as_ref().and_then(|v| v.get("l")).and_then(Value::as_i64).unwrap_or(0),
+                        k.clone(),
+                    )
+                })
                 .collect();
             if live.len() > *cap {
                 live.sort();
@@ -252,7 +257,20 @@ impl Replica {
         Payload {
             v: 1,
             written_ms: now_ms,
-            records: self.records.iter().filter(|(k, _)| scope.contains(k)).map(|(k, r)| (k.clone(), r.clone())).collect(),
+            records: self
+                .records
+                .iter()
+                .filter(|(k, _)| scope.contains(k))
+                .map(|(k, r)| (k.clone(), r.clone()))
+                .collect(),
+        }
+    }
+
+    /// Drops records this device refused to apply, so that their absence is not taken for a
+    /// deletion made here. Other devices' copies are unaffected.
+    pub fn forget(&mut self, keys: &[String]) {
+        for key in keys {
+            self.records.remove(key);
         }
     }
 
@@ -355,7 +373,10 @@ mod tests {
         r.local_changes(&view(&[("bm:a", 1)]), &scope(), 1000);
         r.save(&path).expect("save");
         let back = Replica::load_or_new(&path);
-        assert_eq!((back.device(), back.salt(), back.records().clone()), (r.device(), r.salt(), r.records().clone()));
+        assert_eq!(
+            (back.device(), back.salt(), back.records().clone()),
+            (r.device(), r.salt(), r.records().clone())
+        );
         std::fs::write(&path, b"{ not json").expect("write");
         assert!(Replica::load_or_new(&path).records().is_empty());
     }

@@ -24,7 +24,12 @@ impl Store {
              ORDER BY folder IS NOT NULL, folder, position",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(ExportBookmark { url: r.get(0)?, title: r.get(1)?, folder_path: r.get(2)?, created: r.get(3)? })
+            Ok(ExportBookmark {
+                url: r.get(0)?,
+                title: r.get(1)?,
+                folder_path: r.get(2)?,
+                created: r.get(3)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -38,8 +43,12 @@ impl Store {
         )?;
         let mut rows = stmt.query(params![i64::try_from(limit).unwrap_or(i64::MAX)])?;
         while let Some(r) = rows.next()? {
-            let entry =
-                HistoryEntry { url: r.get(0)?, title: r.get(1)?, visit_count: r.get(2)?, last_visit: r.get(3)? };
+            let entry = HistoryEntry {
+                url: r.get(0)?,
+                title: r.get(1)?,
+                visit_count: r.get(2)?,
+                last_visit: r.get(3)?,
+            };
             if !each(entry) {
                 break;
             }
@@ -56,7 +65,8 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         let mut counts = ImportCounts::default();
         {
-            let mut find = tx.prepare("SELECT id, title, visit_count, last_visit FROM urls WHERE url = ?1")?;
+            let mut find =
+                tx.prepare("SELECT id, title, visit_count, last_visit FROM urls WHERE url = ?1")?;
             let mut insert =
                 tx.prepare("INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?1, ?2, ?3, ?4)")?;
             let mut update =
@@ -76,13 +86,23 @@ impl Store {
                 };
                 match known {
                     None => {
-                        insert.execute(params![item.url, item.title, item.visit_count.max(1), item.last_visit])?;
+                        insert.execute(params![
+                            item.url,
+                            item.title,
+                            item.visit_count.max(1),
+                            item.last_visit
+                        ])?;
                         visit.execute(params![tx.last_insert_rowid(), item.last_visit])?;
                         counts.added += 1;
                     }
                     Some((id, title, count, last)) => {
                         let title = if title.is_empty() { item.title.as_str() } else { title.as_str() };
-                        update.execute(params![id, title, count.max(item.visit_count), last.max(item.last_visit)])?;
+                        update.execute(params![
+                            id,
+                            title,
+                            count.max(item.visit_count),
+                            last.max(item.last_visit)
+                        ])?;
                         if item.last_visit > last {
                             visit.execute(params![id, item.last_visit])?;
                         }
@@ -131,7 +151,12 @@ mod tests {
         assert_eq!((again.added, again.existing), (0, 2));
         assert_eq!(
             first(&store),
-            HistoryEntry { url: "https://a.example/".into(), title: "A".into(), visit_count: 7, last_visit: 200 }
+            HistoryEntry {
+                url: "https://a.example/".into(),
+                title: "A".into(),
+                visit_count: 7,
+                last_visit: 200
+            }
         );
         // A smaller count or an older visit does not lower anything.
         store.merge_history(&[new("https://a.example/", "x", 1, 10)]).expect("merge");

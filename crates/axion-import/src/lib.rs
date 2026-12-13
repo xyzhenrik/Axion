@@ -47,6 +47,7 @@ pub use exchange::{
 pub use icons::{IconReport, ImportIcon, host_key, icon_file_name, write as write_icons};
 pub use model::{ImportBookmark, ImportHistory, Imported, Limits, Wanted};
 pub use text::{firefox_to_unix, webkit_to_unix};
+pub use timefmt::{from_iso, to_iso};
 
 use std::path::Path;
 

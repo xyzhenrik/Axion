@@ -39,6 +39,7 @@ mod accounts;
 mod advanced;
 mod appearance;
 pub(crate) use appearance::{ACCENT, Accent};
+mod exchange;
 mod fonts;
 mod general;
 mod import;
@@ -58,10 +59,12 @@ pub(crate) mod site_settings;
 mod start_page;
 mod startup;
 pub mod status;
+mod sync;
 mod tabs;
 
 pub use accessibility::startup_switches;
 pub use accounts::AccountEntry;
+pub use exchange::{ExchangeRequest, ExchangeView};
 pub use fonts::font_prefs;
 pub use import::{ImportRequest, ImportSource, ImportStatus, ImportView};
 pub use languages::spell_dictionaries;
@@ -76,6 +79,7 @@ pub use site_settings::{
     popup_decision,
 };
 pub use startup::{StartupPlan, startup_plan};
+pub use sync::{SyncRequest, SyncView};
 
 pub const SEARCH_ENGINES: [(&str, &str); 5] = [
     ("DuckDuckGo", "https://duckduckgo.com/?q={}"),
@@ -245,6 +249,10 @@ pub enum Outcome {
     RestartAxion,
     /// Import from another browser or a file.
     Import(ImportRequest),
+    /// Export or import bookmarks and history as files.
+    Exchange(ExchangeRequest),
+    /// A request of the Sync section of Account.
+    Sync(SyncRequest),
     /// A request of the network settings.
     Network(NetRequest),
     /// A request of a preference part (a site's own settings, a dictionary word, reset).
@@ -325,6 +333,10 @@ pub struct SettingsData {
     /// This Chromium has no Secure DNS preference to set.
     pub dns_unavailable: bool,
     pub import: ImportView,
+    /// Export/import of bookmarks and history (General).
+    pub exchange: ExchangeView,
+    /// Sync (Account): the status line and whether the passphrase is known.
+    pub sync: SyncView,
     /// The network connections' states and whether the vault is open (their secrets).
     pub connections: Vec<ConnectionRow>,
     pub vault_unlocked: bool,
@@ -450,6 +462,21 @@ impl SettingsData {
             self.import.icons = icons;
         }
         self.touch();
+    }
+
+    pub fn set_exchange(&mut self, busy: bool, status: Option<ImportStatus>) {
+        let view = ExchangeView { busy, status };
+        if self.exchange != view {
+            self.exchange = view;
+            self.touch();
+        }
+    }
+
+    pub fn set_sync_view(&mut self, view: SyncView) {
+        if self.sync != view {
+            self.sync = view;
+            self.touch();
+        }
     }
 
     pub fn set_import_busy(&mut self, busy: bool) {

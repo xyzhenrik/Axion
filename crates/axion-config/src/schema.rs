@@ -86,6 +86,8 @@ pub struct Import {
     /// A file import writes this many entries per database transaction and reports progress
     /// after each batch.
     pub batch_size: u32,
+    /// A history file (Settings > General > Import History) is read up to this many entries.
+    pub max_file_history_items: u32,
 }
 
 impl Default for Import {
@@ -99,6 +101,7 @@ impl Default for Import {
             max_favicon_bytes: 256 * 1024,
             max_favicons: 10_000,
             batch_size: 5_000,
+            max_file_history_items: 5_000_000,
         }
     }
 }

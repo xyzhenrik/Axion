@@ -658,6 +658,7 @@ dependencies = [
  "axion-reader",
  "axion-shields",
  "axion-store",
+ "axion-sync",
  "axion-tabs",
  "axion-translate",
  "axion-ui",

@@ -72,10 +72,15 @@ impl From<FolderError> for SyncError {
     }
 }
 
+/// The files already merged, by name: (size, modified time). A file that has not changed is
+/// not read again; a changed or new one is.
+pub type Seen = BTreeMap<String, (u64, u64)>;
+
 /// Runs one round. `local` is the current local data of the namespaces in `scope`.
 pub fn sync(
     replica: &mut Replica,
     cache: &mut KeyCache,
+    seen: &mut Seen,
     local: &BTreeMap<String, Value>,
     scope: &Scope,
     o: &Options<'_>,
@@ -92,9 +97,14 @@ pub fn sync(
     let mut order: Vec<_> = files.iter().collect();
     order.sort_by_key(|(name, ..)| name != &own_name);
     let mut incoming: Vec<BTreeMap<String, crate::record::Record>> = Vec::new();
-    for (name, path, _size, _modified) in order {
+    let mut merged_now: Vec<(String, (u64, u64))> = Vec::new();
+    for (name, path, size, modified) in order {
         let is_own = *name == own_name;
         own_present |= is_own;
+        if seen.get(name) == Some(&(*size, *modified)) {
+            opened += 1;
+            continue;
+        }
         let bytes = match folder::read_limited(path, o.max_file_bytes) {
             Ok(Ok(bytes)) => bytes,
             Ok(Err(size)) => {
@@ -113,6 +123,7 @@ pub fn sync(
         match format::decrypt(o.passphrase, cache, &bytes, o.max_file_bytes) {
             Ok((header, payload)) => {
                 opened += 1;
+                merged_now.push((name.clone(), (*size, *modified)));
                 if is_own || header.device != replica.device() {
                     if !is_own {
                         outcome.files_read += 1;
@@ -135,6 +146,8 @@ pub fn sync(
         return Err(SyncError::WrongPassphrase);
     }
 
+    seen.retain(|name, _| files.iter().any(|(n, ..)| n == name));
+    seen.extend(merged_now);
     outcome.local_edits = replica.local_changes(local, scope, o.now_ms);
     for records in &incoming {
         replica.merge_remote(records, scope);
@@ -150,6 +163,7 @@ pub fn sync(
         let bytes = format::encrypt(o.passphrase, cache, replica.device(), replica.salt(), o.kdf, &payload)
             .map_err(|e| SyncError::Write(e.to_string()))?;
         folder::write_atomically(o.dir, &own_name, &bytes)?;
+        seen.remove(&own_name);
         replica.wrote(o.now_ms);
         outcome.wrote = true;
     }
@@ -165,12 +179,18 @@ mod tests {
     struct Device {
         replica: Replica,
         cache: KeyCache,
+        seen: Seen,
         local: BTreeMap<String, Value>,
     }
 
     impl Device {
         fn new() -> Self {
-            Device { replica: Replica::new(), cache: KeyCache::default(), local: BTreeMap::new() }
+            Device {
+                replica: Replica::new(),
+                cache: KeyCache::default(),
+                seen: Seen::new(),
+                local: BTreeMap::new(),
+            }
         }
 
         fn round(&mut self, dir: &Path, pass: &str, now_ms: u64) -> Result<Outcome, SyncError> {
@@ -187,7 +207,8 @@ mod tests {
                 force: false,
                 caps: &[],
             };
-            let out = sync(&mut self.replica, &mut self.cache, &self.local, &scope, &options)?;
+            let out =
+                sync(&mut self.replica, &mut self.cache, &mut self.seen, &self.local, &scope, &options)?;
             for c in &out.changes {
                 match c {
                     Change::Upsert { key, value } => {
@@ -231,6 +252,20 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_files_are_not_read_again_but_changed_ones_are() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (mut a, mut b) = (Device::new(), Device::new());
+        a.local.insert("bm:x".into(), json!(1));
+        a.round(dir.path(), "pw", 1000).expect("a");
+        assert_eq!(b.round(dir.path(), "pw", 2000).expect("b").files_read, 1);
+        assert_eq!(b.round(dir.path(), "pw", 3000).expect("b").files_read, 0);
+        a.local.insert("bm:y".into(), json!(2));
+        a.round(dir.path(), "pw", 4000).expect("a");
+        assert_eq!(b.round(dir.path(), "pw", 5000).expect("b").files_read, 1);
+        assert_eq!(b.local.len(), 2);
+    }
+
+    #[test]
     fn nothing_is_rewritten_without_changes_and_writes_are_spaced() {
         let dir = tempfile::tempdir().expect("dir");
         let mut a = Device::new();
@@ -252,13 +287,19 @@ mod tests {
             force: false,
             caps: &[],
         };
-        assert!(!sync(&mut a.replica, &mut a.cache, &a.local, &scope, &options).expect("sync").wrote);
+        assert!(
+            !sync(&mut a.replica, &mut a.cache, &mut a.seen, &a.local, &scope, &options).expect("sync").wrote
+        );
         options.now_ms = 40_000;
-        assert!(sync(&mut a.replica, &mut a.cache, &a.local, &scope, &options).expect("sync").wrote);
+        assert!(
+            sync(&mut a.replica, &mut a.cache, &mut a.seen, &a.local, &scope, &options).expect("sync").wrote
+        );
         options.now_ms = 41_000;
         a.local.insert("bm:z".into(), json!(3));
         options.force = true;
-        assert!(sync(&mut a.replica, &mut a.cache, &a.local, &scope, &options).expect("sync").wrote);
+        assert!(
+            sync(&mut a.replica, &mut a.cache, &mut a.seen, &a.local, &scope, &options).expect("sync").wrote
+        );
     }
 
     #[test]
@@ -322,12 +363,12 @@ mod tests {
             force: false,
             caps: &[],
         };
-        let out = sync(&mut b.replica, &mut b.cache, &b.local, &scope, &options).expect("sync");
+        let out = sync(&mut b.replica, &mut b.cache, &mut b.seen, &b.local, &scope, &options).expect("sync");
         assert!(matches!(out.problems[0].error, FormatError::TooLarge { .. }));
         let gone = dir.path().join("unplugged");
         let options = Options { dir: &gone, ..options };
         assert!(matches!(
-            sync(&mut b.replica, &mut b.cache, &b.local, &scope, &options),
+            sync(&mut b.replica, &mut b.cache, &mut b.seen, &b.local, &scope, &options),
             Err(SyncError::FolderUnavailable(_))
         ));
     }

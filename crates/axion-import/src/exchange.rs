@@ -137,7 +137,12 @@ fn write_folder(
     writeln!(out, "{pad}</DL><p>")
 }
 
-fn write_children(out: &mut impl Write, folder: &Folder, all: &[ExportBookmark], depth: usize) -> std::io::Result<()> {
+fn write_children(
+    out: &mut impl Write,
+    folder: &Folder,
+    all: &[ExportBookmark],
+    depth: usize,
+) -> std::io::Result<()> {
     let pad = "    ".repeat(depth);
     for &i in &folder.items {
         let b = &all[i];
@@ -257,7 +262,8 @@ pub fn export_history(
         match format {
             HistoryFormat::Csv => w.put(b"url,title,visit_count,last_visit\n"),
             HistoryFormat::Json => w.put(
-                format!("{{\n  \"format\": \"{HISTORY_FORMAT}\",\n  \"version\": 1,\n  \"history\": [").as_bytes(),
+                format!("{{\n  \"format\": \"{HISTORY_FORMAT}\",\n  \"version\": 1,\n  \"history\": [")
+                    .as_bytes(),
             ),
         }
         store.for_each_history(limit, |e| {
@@ -520,7 +526,9 @@ fn csv_record(reader: &mut impl BufRead, path: &Path) -> Result<Option<Vec<Strin
 fn read_csv_rows(mut reader: impl BufRead, sink: &mut Sink<'_>, path: &Path) -> Result<()> {
     let Some(header) = csv_record(&mut reader, path)? else { return Ok(()) };
     let column = |names: &[&str]| {
-        header.iter().position(|h| names.iter().any(|n| h.trim().trim_start_matches('\u{feff}').eq_ignore_ascii_case(n)))
+        header.iter().position(|h| {
+            names.iter().any(|n| h.trim().trim_start_matches('\u{feff}').eq_ignore_ascii_case(n))
+        })
     };
     let (Some(url), title) = (column(&["url", "address", "uri"]), column(&["title", "name"])) else {
         return Err(ImportError::Format("the CSV has no url column".into()));
@@ -670,17 +678,24 @@ mod tests {
         assert!(html.starts_with("<!DOCTYPE NETSCAPE-Bookmark-file-1>"));
         assert!(html.contains("&lt;Bar&gt;") && html.contains("a=1&amp;b=2"));
         let back = crate::parse_bookmarks(&html, &Limits::default()).expect("parse");
-        let want: Vec<_> = sample().iter().map(|b| (b.url.clone(), b.title.clone(), b.folder_path.clone(), b.created)).collect();
+        let want: Vec<_> = sample()
+            .iter()
+            .map(|b| (b.url.clone(), b.title.clone(), b.folder_path.clone(), b.created))
+            .collect();
         assert_eq!(flat(&back), sorted(want));
     }
 
     #[test]
     fn json_round_trips_and_carries_the_reading_list() {
         let mut out = Vec::new();
-        write_bookmarks_json(&mut out, &sample(), &[("https://r.example/".into(), "R".into(), 5)]).expect("write");
+        write_bookmarks_json(&mut out, &sample(), &[("https://r.example/".into(), "R".into(), 5)])
+            .expect("write");
         let text = String::from_utf8(out).expect("utf8");
         let back = crate::parse_bookmarks(&text, &Limits::default()).expect("parse");
-        let want: Vec<_> = sample().iter().map(|b| (b.url.clone(), b.title.clone(), b.folder_path.clone(), b.created)).collect();
+        let want: Vec<_> = sample()
+            .iter()
+            .map(|b| (b.url.clone(), b.title.clone(), b.folder_path.clone(), b.created))
+            .collect();
         assert_eq!(flat(&back), sorted(want));
         assert_eq!(reading_list_of(&text), vec![("https://r.example/".to_owned(), "R".to_owned(), 5)]);
     }
@@ -690,7 +705,12 @@ mod tests {
         let deep: Vec<String> = (0..40).map(|i| format!("f{i}")).collect();
         let mut list = vec![bm("https://deep.example/", "Deep", &deep.join(" / "), 1)];
         for i in 0..20_000 {
-            list.push(bm(&format!("https://h{i}.example/p?q={i}"), &format!("Title {i}"), &format!("Bulk / {}", i % 50), 1 + i));
+            list.push(bm(
+                &format!("https://h{i}.example/p?q={i}"),
+                &format!("Title {i}"),
+                &format!("Bulk / {}", i % 50),
+                1 + i,
+            ));
         }
         let html = html_of(&list);
         let back = crate::parse_bookmarks(&html, &Limits::default()).expect("parse");
@@ -703,7 +723,12 @@ mod tests {
         let a = Store::in_memory().expect("store");
         a.add_bookmark("https://one.example/", "One", 10).expect("add");
         a.import_bookmarks(
-            &[NewBookmark { url: "https://two.example/".into(), title: "Two".into(), folder_path: "X / Y".into(), created: 20 }],
+            &[NewBookmark {
+                url: "https://two.example/".into(),
+                title: "Two".into(),
+                folder_path: "X / Y".into(),
+                created: 20,
+            }],
             1,
         )
         .expect("import");
@@ -718,7 +743,10 @@ mod tests {
             let again = merge_bookmarks(&b, &data.bookmarks, 99, 5000, &mut |_| {}).expect("merge");
             assert_eq!((again.added, again.existing), (0, 2));
             let got = b.export_bookmarks().expect("export");
-            assert_eq!(got.iter().find(|x| x.url == "https://two.example/").map(|x| x.folder_path.as_str()), Some("X / Y"));
+            assert_eq!(
+                got.iter().find(|x| x.url == "https://two.example/").map(|x| x.folder_path.as_str()),
+                Some("X / Y")
+            );
             assert_eq!(got.iter().find(|x| x.url == "https://one.example/").map(|x| x.created), Some(10));
         }
         assert!(!dir.path().join("b.html.part").exists());
@@ -727,8 +755,18 @@ mod tests {
     fn history_store() -> Store {
         let s = Store::in_memory().expect("store");
         s.merge_history(&[
-            NewHistory { url: "https://a.example/?x=1,2".into(), title: "A, \"the\" first\nline".into(), visit_count: 3, last_visit: 1_700_000_000 },
-            NewHistory { url: "https://b.example/".into(), title: "Bé 日本".into(), visit_count: 1, last_visit: 1_600_000_000 },
+            NewHistory {
+                url: "https://a.example/?x=1,2".into(),
+                title: "A, \"the\" first\nline".into(),
+                visit_count: 3,
+                last_visit: 1_700_000_000,
+            },
+            NewHistory {
+                url: "https://b.example/".into(),
+                title: "Bé 日本".into(),
+                visit_count: 1,
+                last_visit: 1_600_000_000,
+            },
         ])
         .expect("merge");
         s
@@ -752,7 +790,11 @@ mod tests {
             assert_eq!((report.added, report.existing), (2, 0));
             assert_eq!(last, 2);
             let mut rows = Vec::new();
-            dst.for_each_history(10, |e| { rows.push(e); true }).expect("rows");
+            dst.for_each_history(10, |e| {
+                rows.push(e);
+                true
+            })
+            .expect("rows");
             assert_eq!(rows[0].title, "A, \"the\" first\nline");
             assert_eq!((rows[0].visit_count, rows[0].last_visit), (3, 1_700_000_000));
             assert_eq!(rows[1].title, "Bé 日本");
@@ -771,7 +813,8 @@ mod tests {
         let r = import_history_file(&store, &json, usize::MAX, 10, &mut |_| {}).expect("import");
         assert_eq!((r.added, r.skipped), (2, 1));
         let csv = dir.path().join("h.csv");
-        std::fs::write(&csv, "Title,URL,Visits,Date\r\nT,https://z.example/,4,2024-01-02T03:04:05Z\r\n").expect("write");
+        std::fs::write(&csv, "Title,URL,Visits,Date\r\nT,https://z.example/,4,2024-01-02T03:04:05Z\r\n")
+            .expect("write");
         let r = import_history_file(&store, &csv, usize::MAX, 10, &mut |_| {}).expect("import");
         assert_eq!(r.added, 1);
         let capped = Store::in_memory().expect("store");
