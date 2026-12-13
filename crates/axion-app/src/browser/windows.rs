@@ -35,7 +35,11 @@ pub(crate) enum WindowRequest {
     /// A window of its own: `urls` (the homepage without any), or a private window. `token`:
     /// the launcher's activation token when another app asked for it (it takes the focus with
     /// it); without one the window was opened by the user here and takes the focus too.
-    Open { urls: Vec<String>, private: bool, token: Option<String> },
+    /// `link`: it is the window links share while a window is fullscreen (see
+    /// `process_windows::LinkWindow`).
+    Open { urls: Vec<String>, private: bool, token: Option<String>, link: bool },
+    /// A window of the last session comes back with its tabs, groups and place.
+    Restore { session: Box<axion_store::SessionWindow> },
     /// "Open Tab in New Window": the tab of `view` moves into the new window.
     AdoptTab { view: ViewId, private: bool },
     /// Not a new window: the window that has the tab of `view` comes to the front and shows
@@ -145,9 +149,10 @@ impl Browser {
     ) -> Result<Browser> {
         let started = Instant::now();
         crate::nwtrace::mark("inproc.open");
-        let (urls, private, adopt, token) = match request {
-            WindowRequest::Open { urls, private, token } => (urls, private, None, token),
-            WindowRequest::AdoptTab { view, private } => (Vec::new(), private, Some(view), None),
+        let (urls, private, adopt, token, link, restore) = match request {
+            WindowRequest::Open { urls, private, token, link } => (urls, private, None, token, link, None),
+            WindowRequest::AdoptTab { view, private } => (Vec::new(), private, Some(view), None, false, None),
+            WindowRequest::Restore { session } => (Vec::new(), false, None, None, false, Some(*session)),
             WindowRequest::ShowTab { .. } => anyhow::bail!("showing a tab opens no window"),
         };
         // An adopted tab must still be there (closed meanwhile: no window).
@@ -156,14 +161,21 @@ impl Browser {
         {
             anyhow::bail!("the tab to move is gone");
         }
-        let size = source.new_window_size();
-        // Cascaded from the source on its monitor (where the display server lets a client
-        // place windows: X11; on Wayland the compositor places it).
-        let place = source.offset_place().map(|p| source.clamp_to_monitor(p, size));
-        let maximized = size.is_none()
-            && place.is_none()
-            && source.window.is_maximized()
-            && source.window.fullscreen().is_none();
+        // A window of the last session opens where it was (clamped to the monitors connected
+        // now); any other cascades from the source on its monitor (where the display server
+        // lets a client place windows: X11; on Wayland the compositor places it).
+        let (size, place, maximized) = match restore.as_ref() {
+            Some(session) => source.restored_window_place(event_loop, session),
+            None => {
+                let size = source.new_window_size();
+                let place = source.offset_place().map(|p| source.clamp_to_monitor(p, size));
+                let maximized = size.is_none()
+                    && place.is_none()
+                    && source.window.is_maximized()
+                    && source.window.fullscreen().is_none();
+                (size, place, maximized)
+            }
+        };
         let config = source.config.clone();
         let first_window =
             source.process.open_window(event_loop, &config, size, place, maximized, token.as_deref())?;
@@ -199,7 +211,8 @@ impl Browser {
             waker: source.session_waker.clone(),
             quit_after: None,
             in_process: true,
-            adopting: adopt.is_some(),
+            // (A restored window takes its tabs below, as an adopting one does.)
+            adopting: adopt.is_some() || restore.is_some(),
         };
         let mut browser = Browser::open(&source.process, startup, options)?;
         crate::nwtrace::mark("inproc.window_built");
@@ -231,7 +244,18 @@ impl Browser {
             // `AXION_TRACE_NEWWINDOW`: the next present is the new window's first frame.
             browser.revealed_trace = crate::nwtrace::enabled();
         }
-        if focus_allowed() {
+        let restored = restore.is_some();
+        if let Some(session) = restore {
+            browser.restore_window_session(session);
+        }
+        if link {
+            // The links that came while it opened join it as tabs.
+            for waited in source.process.windows.link_window_opened(browser.window_id()) {
+                source.process.views.forward_launch(browser.window_id(), waited);
+            }
+        }
+        // A restored window does not take the focus (the first window has it).
+        if focus_allowed() && !restored {
             match token {
                 // A launch's token came with the window (`with_activation_token`).
                 Some(_) => {}
@@ -253,6 +277,98 @@ impl Browser {
             "opened a window in the process"
         );
         Ok(browser)
+    }
+
+    /// A window this window asked for could not be opened: links that waited for it (the
+    /// link window) open here instead, as tabs (asking for a window again could fail again).
+    pub fn window_open_failed(&mut self) {
+        for waited in self.process.windows.link_window_failed() {
+            for url in &waited.urls {
+                if let Err(e) = self.open_tab(url, false) {
+                    tracing::warn!(%url, "could not open a link that waited for its window: {e:#}");
+                }
+            }
+        }
+    }
+
+    /// Where a window of the last session opens: its saved size and place, clamped to the
+    /// monitors connected now (as the first window's `window.toml`), maximized if it was.
+    /// Without a saved place it cascades from this window.
+    fn restored_window_place(
+        &self,
+        event_loop: &ActiveEventLoop,
+        session: &axion_store::SessionWindow,
+    ) -> (Option<(f64, f64)>, Option<(i32, i32)>, bool) {
+        let cascade = || {
+            let size = self.new_window_size();
+            (size, self.offset_place().map(|p| self.clamp_to_monitor(p, size)))
+        };
+        let Some(bounds) = session.bounds.filter(|_| self.config.window.restore_geometry) else {
+            let (size, place) = cascade();
+            return (size, place, false);
+        };
+        let mut saved = axion_config::WindowState::default();
+        saved.width = f64::from(bounds.width);
+        saved.height = f64::from(bounds.height);
+        saved.x = bounds.x;
+        saved.y = bounds.y;
+        saved.maximized = bounds.maximized;
+        match restored_placement(event_loop, &saved, &self.config.window) {
+            Some(placement) => (Some(placement.size), placement.position, bounds.maximized),
+            None => {
+                let (size, place) = cascade();
+                (size, place, bounds.maximized)
+            }
+        }
+    }
+
+    /// Takes the tabs and groups of a window of the last session (a window just opened for
+    /// it, see [`WindowRequest::Restore`]); a window whose shown set has no tabs gets the
+    /// homepage. Its part of the session goes to the driver at once.
+    fn restore_window_session(&mut self, session: axion_store::SessionWindow) {
+        let axion_store::SessionWindow { tabs, active, groups, folded, .. } = session;
+        let count = tabs.len();
+        let state = axion_store::SessionState {
+            tabs,
+            active,
+            groups,
+            meta: vec![folded.then(|| "1".to_owned()), None],
+            windows: Vec::new(),
+        };
+        if !self.apply_session(state, true, false) {
+            let home = self.config.general.effective_homepage().to_owned();
+            if let Err(e) = self.open_tab(&home, true) {
+                tracing::error!("opening a tab in the restored window failed: {e:#}");
+            }
+        }
+        tracing::info!(window = self.window_id().0, tabs = count, "a window of the last session is back");
+        self.publish_session_if_due(true);
+    }
+
+    /// The session's other windows (`windows`, read with this window's session): each opens
+    /// as a window of its own with its tabs and place (`window.restore_windows`, windows in
+    /// this process, tabs restored); otherwise their tabs (as the startup setting says) and
+    /// their groups join this window, so nothing of them is lost.
+    pub(super) fn restore_other_windows(
+        &mut self,
+        windows: Vec<axion_store::SessionWindow>,
+        restore_tabs: bool,
+    ) {
+        if windows.is_empty() {
+            return;
+        }
+        let as_windows = restore_tabs && self.config.window.restore_windows && self.windows_in_process();
+        tracing::info!(count = windows.len(), as_windows, "the last session had more windows");
+        for session in windows {
+            if as_windows && !session.tabs.is_empty() {
+                self.request_window(WindowRequest::Restore { session: Box::new(session) });
+                continue;
+            }
+            let axion_store::SessionWindow { tabs, active, groups, .. } = session;
+            let state =
+                axion_store::SessionState { tabs, active, groups, meta: Vec::new(), windows: Vec::new() };
+            self.apply_session(state, restore_tabs, true);
+        }
     }
 
     /// Asks the display server for an activation token for window `target` (it takes the focus
@@ -502,6 +618,13 @@ impl Browser {
             self.save_config_now();
         }
         self.playlist_flush_all();
+        // The process quits (`next` is none): this window's tabs stay in the session the
+        // driver writes last. Else the user closed this window: its tabs leave the session.
+        let quitting = next.is_none();
+        if quitting {
+            self.publish_session_if_due(true);
+        }
+        self.process.windows.forget(window, quitting);
         if self.drives_process() {
             match next {
                 Some(next) => self.hand_driver_to(next),

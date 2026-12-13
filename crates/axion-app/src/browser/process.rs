@@ -130,6 +130,9 @@ pub(crate) struct Process {
     pub(super) engine: Shared<CefEngine>,
     /// Which window owns each view.
     pub(super) views: Rc<ViewOwners>,
+    /// The session's window list, the one tab planner, the media controls' window and the
+    /// link window (see `process_windows.rs`).
+    pub(super) windows: super::process_windows::ProcessWindows,
     /// The desktop's light/dark preference, followed once for every window (a new window
     /// knows it at once: its first frame has the right scheme).
     pub(super) desktop_theme: std::cell::OnceCell<crate::desktop::DesktopTheme>,
@@ -219,11 +222,12 @@ impl Process {
             options.new_window = false;
         }
         // `window.in_process`: a launch that asks for a window (`--new-window`, the desktop's
-        // New Window action) is a request to the running Axion, which opens the window in its
-        // process, not a window process of its own (`--private-window` still is, until step 6).
-        let window_request = options.new_window
+        // New Window action, `--private-window`) is a request to the running Axion, which opens
+        // the window in its process, not a window process of its own. With no Axion running on
+        // the account it is the first window (a private one stays private: the account's
+        // session is neither restored nor written by it).
+        let window_request = (options.new_window || options.private_window)
             && options.adopt.is_none()
-            && !options.private_window
             && config.window.in_process
             && config.general.single_instance;
         if window_request {
@@ -247,6 +251,7 @@ impl Process {
                 new_window: window_request
                     || config.general.launch_new_window
                     || (options.urls.is_empty() && config.general.launch_empty_new_window),
+                private: window_request && options.private_window,
                 token: crate::instance::Request::token_from_env(),
             };
             match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
@@ -538,7 +543,7 @@ impl Process {
                 on_relaunch: single.as_ref().map(|inbox| {
                     let push = inbox.pusher(options.waker.clone());
                     axion_engine::cef::RelaunchHandler::new(move |urls| {
-                        push(crate::instance::Request { urls, focus: true, new_window: false, token: None });
+                        push(crate::instance::Request { urls, focus: true, ..Default::default() });
                     })
                 }),
             },
@@ -647,6 +652,7 @@ impl Process {
             https_state,
             engine: Shared::new("engine", engine),
             views: Rc::default(),
+            windows: Default::default(),
             desktop_theme: std::cell::OnceCell::new(),
             store: StoreHandle::new(store),
             list_worker: list_worker.map(crate::list_worker::ListPort::new),

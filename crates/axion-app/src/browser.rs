@@ -109,6 +109,7 @@ mod passkeys;
 mod permissions;
 mod playlist;
 mod process;
+mod process_windows;
 mod process_work;
 mod reading;
 mod registry;
@@ -227,6 +228,9 @@ const EDGE_SAMPLE_INSET: f32 = 20.0;
 /// Time between the steps of a capture's `--open=a,b`.
 const OPEN_STEP_INTERVAL: Duration = Duration::from_millis(2500);
 const SESSION_SAVE_DELAY: Duration = Duration::from_secs(2);
+/// A window that does not write the session hands its part to the driver this often (half
+/// the save delay: a change is written within about 1.5 save delays).
+const SESSION_PUBLISH_DELAY: Duration = Duration::from_secs(1);
 
 /// What a background read of the session brings (see [`Browser::session_tick`]).
 struct SessionFetch {
@@ -243,6 +247,9 @@ struct SessionSnapshot {
     groups: Vec<axion_store::SessionGroup>,
     folded: bool,
     private_folded: bool,
+    /// The process's other windows as they last published themselves (the driver's
+    /// snapshot only; see `process_windows.rs`).
+    windows: Vec<axion_store::SessionWindow>,
 }
 /// How many of the saved session's tabs are pinned (they come first), in the profile's meta.
 /// A page whose renderer ends is reloaded at most this often.
@@ -2252,7 +2259,12 @@ impl Browser {
             let private = extra.contains(&"--private-window");
             tracing::info!(urls = urls.len(), private, "opening a window in this process");
             let token = token.map(str::to_owned);
-            self.request_window(windows::WindowRequest::Open { urls: urls.to_vec(), private, token });
+            self.request_window(windows::WindowRequest::Open {
+                urls: urls.to_vec(),
+                private,
+                token,
+                link: false,
+            });
             return None;
         }
         let size = self.new_window_size();
@@ -2901,7 +2913,7 @@ impl Browser {
             };
             self.chrome.set_now_playing_art(art);
         }
-        if let Some(mpris) = &self.mpris {
+        if self.mpris.is_some() {
             let track = info.filter(|i| !i.private).map(|i| Track {
                 playing: i.player.is_playing(),
                 title: i.title,
@@ -2915,12 +2927,52 @@ impl Browser {
                 can_next: i.can_next,
                 can_previous: i.can_prev,
             });
+            // The process picks the window the desktop's controls are about (`sync_mpris`).
+            self.process.windows.mpris.borrow_mut().publish(self.window_id(), track);
+            self.sync_mpris();
+        }
+    }
+
+    /// The desktop's media controls show the track of the window they are about (the one in
+    /// front if it plays something, `media.desktop_controls_follow_focus`; else the one that
+    /// started playing last), and that window takes their commands. Runs in every window.
+    pub(super) fn sync_mpris(&mut self) {
+        let Some(mpris) = self.mpris.clone() else { return };
+        let front = self.process.views.services_window();
+        let follow = self.config.media.desktop_controls_follow_focus;
+        let before = self.process.windows.mpris.borrow().shown_window();
+        let changed = self.process.windows.mpris.borrow_mut().changed(front, follow);
+        let picked = self.process.windows.mpris.borrow().pick(front, follow);
+        if let Some(track) = changed {
+            if before != picked {
+                tracing::info!(
+                    window = picked.map(|w| w.0),
+                    front = front.map(|w| w.0),
+                    title = track.as_ref().map(|t| t.title.as_str()),
+                    "the desktop's media controls follow a window"
+                );
+            }
             mpris.borrow_mut().update(track);
+        }
+        // Without any track the commands are the driver's (as before: a Raise still raises).
+        let mine = match picked {
+            Some(window) => window == self.window_id(),
+            None => self.drives_process(),
+        };
+        if mine {
+            self.handle_mpris();
         }
     }
 
     fn handle_mpris(&mut self) {
         let Some(commands) = self.mpris.as_ref().map(|m| m.borrow().commands()) else { return };
+        if !commands.is_empty() {
+            tracing::debug!(
+                window = self.window_id().0,
+                count = commands.len(),
+                "media keys for this window"
+            );
+        }
         for command in commands {
             use axion_media::Action as A;
             let action = match command {
@@ -3559,16 +3611,46 @@ impl Browser {
     /// its selected tab and the active tab are the saved ones; later (`merge`, the session
     /// could only be read after the window opened) everything saved is added beside what the
     /// user opened meanwhile, without selecting, loading or closing anything (a tab set that was
-    /// empty gets its saved selected tab).
-    fn apply_session(&mut self, state: axion_store::SessionState, restore_tabs: bool, merge: bool) -> bool {
-        let axion_store::SessionState { tabs: all, active: all_active, groups: mut saved_groups, meta } =
-            state;
-        let flag = |i: usize| meta.get(i).and_then(Option::as_deref) == Some("1");
-        self.group_mut(true).ungrouped_collapsed = flag(1);
+    /// empty gets its saved selected tab). The session's other windows open as windows of
+    /// their own afterwards (see [`Self::restore_other_windows`]).
+    fn apply_session(
+        &mut self,
+        mut state: axion_store::SessionState,
+        restore_tabs: bool,
+        merge: bool,
+    ) -> bool {
+        let others = std::mem::take(&mut state.windows);
+        let shown = self.apply_session_tabs(state, restore_tabs, merge);
+        self.restore_other_windows(others, restore_tabs);
+        shown
+    }
+
+    /// [`Self::apply_session`] for this window's own part of the session.
+    fn apply_session_tabs(
+        &mut self,
+        state: axion_store::SessionState,
+        restore_tabs: bool,
+        merge: bool,
+    ) -> bool {
+        let axion_store::SessionState {
+            tabs: all,
+            active: all_active,
+            groups: mut saved_groups,
+            meta,
+            windows: other_windows,
+        } = state;
+        // (A fold flag that is not given stays as it is: another window's tabs merged in.)
+        let flag = |i: usize| meta.get(i).map(|v| v.as_deref() == Some("1"));
+        if let Some(folded) = flag(1) {
+            self.group_mut(true).ungrouped_collapsed = folded;
+        }
         let size = self.view_size();
         // The saved tabs are the normal tabs': also while the window shows private tabs (a late
         // merge), they go into the normal ones.
-        self.group_mut(false).ungrouped_collapsed = flag(0);
+        if let Some(folded) = flag(0) {
+            self.group_mut(false).ungrouped_collapsed = folded;
+        }
+        debug_assert!(other_windows.is_empty(), "taken out by `apply_session`");
         // The tabs come back per the setting, but the groups (also those only the tabs know
         // of) are the user's and always do, before anything can return early.
         Self::complete_groups(&mut saved_groups, &all);
@@ -3656,25 +3738,80 @@ impl Browser {
     }
 
     /// What the session holds now: tabs of every set, groups, and the fold flags.
+    /// What the session holds now: tabs of every set, groups, and the fold flags; for the
+    /// driver also the other windows as they last published themselves.
     fn session_snapshot(&self) -> SessionSnapshot {
         let normal = if self.private_mode { &self.parked } else { &self.tabs };
         let (tabs, active) = Self::session_tabs(normal);
-        SessionSnapshot {
+        let mut windows = if self.drives_process() {
+            self.process.windows.other_sessions(self.window_id())
+        } else {
+            Vec::new()
+        };
+        let mut snapshot = SessionSnapshot {
             tabs,
             active,
             groups: Self::session_groups(normal),
             folded: normal.ungrouped_collapsed,
             private_folded: (if self.private_mode { &self.tabs } else { &self.parked }).ungrouped_collapsed,
+            windows: Vec::new(),
+        };
+        // A private window has no tabs of the session: the next window is the first one.
+        if self.private_window && !windows.is_empty() {
+            let first = windows.remove(0);
+            (snapshot.tabs, snapshot.active, snapshot.groups, snapshot.folded) =
+                (first.tabs, first.active, first.groups, first.folded);
         }
+        snapshot.windows = windows;
+        snapshot
+    }
+
+    /// This window's part of the session for the driver to write (`None`: none, a private
+    /// window or an extra window process). See `process_windows.rs`.
+    fn window_session(&self) -> Option<axion_store::SessionWindow> {
+        if self.private_window || self.window_profile.is_some() {
+            return None;
+        }
+        let normal = if self.private_mode { &self.parked } else { &self.tabs };
+        let (tabs, active) = Self::session_tabs(normal);
+        let state = &self.window_state;
+        let bounds = (state.width >= 1.0 && state.height >= 1.0).then(|| axion_store::WindowBounds {
+            x: state.x,
+            y: state.y,
+            width: state.width.round() as u32,
+            height: state.height.round() as u32,
+            maximized: state.maximized,
+        });
+        Some(axion_store::SessionWindow {
+            tabs,
+            active,
+            groups: Self::session_groups(normal),
+            folded: normal.ungrouped_collapsed,
+            bounds,
+        })
+    }
+
+    /// A window that does not write the session hands its part to the driver a moment after
+    /// it changed (`force`: now, when it closes with the process or was just restored).
+    pub(super) fn publish_session_if_due(&mut self, force: bool) {
+        if self.drives_process() || !self.windows_in_process() {
+            return;
+        }
+        if !force && self.session_checked.elapsed() < SESSION_PUBLISH_DELAY {
+            return;
+        }
+        self.session_checked = Instant::now();
+        self.process.windows.publish_session(self.window_id(), self.window_session());
     }
 
     /// Writes the open (non-private) tabs and groups, together, a moment after they last
     /// changed (`force`: now, when quitting, whether anything seems to have changed or not).
     /// What is written is compared with what is open instead of trusting change flags, so no
-    /// edit of tabs or groups can be missed.
+    /// edit of tabs or groups can be missed. The driver writes the whole process's session: its
+    /// own tabs as the first window, the other windows' as they published them.
     fn save_session_if_due(&mut self, force: bool) {
-        // An extra window's tabs are not the account's session (nor those of a second
-        // window of the process, until the session holds a window list: step 6).
+        // An extra window process's tabs are not the account's session; the process's other
+        // windows hand theirs to the driver (`publish_session_if_due`).
         if self.window_profile.is_some() || !self.drives_process() {
             return;
         }
@@ -3714,7 +3851,13 @@ impl Browser {
         let mut wait = pause;
         let mut attempt = 0;
         let result = loop {
-            let r = store.save_session_state(&snapshot.tabs, snapshot.active, &snapshot.groups, &meta);
+            let r = store.save_session_windows(
+                &snapshot.tabs,
+                snapshot.active,
+                &snapshot.groups,
+                &meta,
+                &snapshot.windows,
+            );
             match r {
                 Err(_) if attempt < retries => {
                     attempt += 1;
@@ -3742,7 +3885,9 @@ impl Browser {
     /// Writes the open tabs to `session-recovery-<time>.json` in the profile (the last few
     /// stay) when they could not go into the database; once per distinct state.
     fn dump_unsaved_session(&mut self, snapshot: &SessionSnapshot) {
-        if self.session_dumped.as_ref() == Some(snapshot) || snapshot.tabs.is_empty() {
+        if self.session_dumped.as_ref() == Some(snapshot)
+            || (snapshot.tabs.is_empty() && snapshot.windows.iter().all(|w| w.tabs.is_empty()))
+        {
             return;
         }
         let state = axion_store::SessionState {
@@ -3753,6 +3898,7 @@ impl Browser {
                 snapshot.folded.then(|| "1".to_owned()),
                 snapshot.private_folded.then(|| "1".to_owned()),
             ],
+            windows: snapshot.windows.clone(),
         };
         let keep = self.config.data.session_recovery_keep as usize;
         match axion_store::write_recovery_dump(&self.profile_dir, unix_now(), &state, keep) {
@@ -3817,8 +3963,12 @@ impl Browser {
         tab.hidden_since = None;
     }
 
-    /// Freezes and unloads background tabs as the settings say. Runs every few seconds.
+    /// Freezes and unloads background tabs as the settings say. Runs every few seconds: every
+    /// window publishes its tabs to the process, the driver plans once over all windows'
+    /// tabs against the process's memory use (one budget, see `process_windows.rs`), and each
+    /// window carries out what was planned for its tabs.
     fn apply_lifecycle(&mut self) {
+        self.apply_planned_lifecycle();
         let interval = Duration::from_secs_f32(self.config.tabs.check_interval_seconds.max(0.5));
         let now = Instant::now();
         if now.duration_since(self.lifecycle_checked) < interval {
@@ -3847,19 +3997,59 @@ impl Browser {
             })
             .collect();
         self.close_unused_tabs();
+        self.process.windows.publish_tabs(self.window_id(), infos);
+        if !self.drives_process() {
+            return;
+        }
         let used = self.memory.used();
-        for transition in axion_tabs::plan(&lifecycle::policy(&self.config), &infos, now, used) {
-            let (view, state) = match transition {
+        let windows = &self.process.windows;
+        let planned = windows.plan_lifecycle(&lifecycle::policy(&self.config), now, used);
+        if planned > 0 {
+            tracing::debug!(planned, memory_mb = used.map(|b| b / (1024 * 1024)), "tab lifecycle planned");
+        }
+        self.apply_planned_lifecycle();
+    }
+
+    /// Carries out what the process's planner planned for this window's tabs, for each tab
+    /// still as it was planned (the plan may be a check old: a tab shown, playing or closed
+    /// since stays as it is).
+    fn apply_planned_lifecycle(&mut self) {
+        let planned = self.process.windows.take_planned(self.window_id());
+        if planned.is_empty() {
+            return;
+        }
+        let keep_media = self.config.tabs.keep_media_awake;
+        let used = self.memory.used();
+        for transition in planned {
+            let view = match transition {
+                Transition::Freeze(view) | Transition::Discard(view) => view,
+            };
+            let Some(tab) = find_tab(&self.tabs, &self.parked, view) else { continue };
+            let still = tab.hidden_since.is_some()
+                && !matches!(tab.lifecycle, Lifecycle::Active | Lifecycle::Discarded)
+                && !(keep_media && tab.playing_media)
+                && (matches!(transition, Transition::Discard(_)) || tab.lifecycle == Lifecycle::Background);
+            if !still {
+                tracing::debug!(?view, ?transition, "a planned tab lifecycle change no longer fits the tab");
+                continue;
+            }
+            let state = match transition {
                 Transition::Freeze(view) => {
                     self.engine.set_frozen(view, true);
-                    (view, Lifecycle::Frozen)
+                    Lifecycle::Frozen
                 }
                 Transition::Discard(view) => {
                     self.engine.discard(view);
-                    (view, Lifecycle::Discarded)
+                    Lifecycle::Discarded
                 }
             };
-            tracing::info!(?view, ?state, memory_mb = used.map(|b| b / (1024 * 1024)), "tab lifecycle");
+            tracing::info!(
+                ?view,
+                ?state,
+                window = self.window_id().0,
+                memory_mb = used.map(|b| b / (1024 * 1024)),
+                "tab lifecycle"
+            );
             if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                 tab.lifecycle = state;
                 tab.playing_media = false;
@@ -4796,6 +4986,9 @@ impl Browser {
                     && policy == axion_config::ExternalInNewWindow::FullscreenOnly;
                 if shared {
                     self.link_in_extra_window(urls, &request, policy);
+                } else if request.private && request.new_window {
+                    tracing::info!(urls = urls.len(), "opening a private window for another launch");
+                    self.open_window_with(&urls, request.token.as_deref(), &["--private-window"]);
                 } else {
                     tracing::info!(urls = urls.len(), "opening a new window for another launch");
                     self.open_new_window(&urls, request.token.as_deref());
@@ -4833,6 +5026,10 @@ impl Browser {
         policy: axion_config::ExternalInNewWindow,
     ) {
         use crate::external_links::{LinkTarget, LinkWindow, link_target};
+        if self.windows_in_process() {
+            self.link_in_process_window(urls, request);
+            return;
+        }
         let alive = self.link_window.as_ref().is_some_and(|w| crate::instance::pid_alive(w.pid));
         match link_target(policy, alive) {
             LinkTarget::ExistingWindow => {
@@ -4842,6 +5039,7 @@ impl Browser {
                         urls,
                         focus: request.focus,
                         new_window: false,
+                        private: false,
                         token: request.token.clone(),
                     });
                 }
@@ -4850,6 +5048,36 @@ impl Browser {
             LinkTarget::NewWindow => {
                 tracing::info!(urls = urls.len(), "opening the extra window for links");
                 self.link_window = self.open_new_window(&urls, request.token.as_deref()).map(LinkWindow::new);
+            }
+        }
+    }
+
+    /// [`Self::link_in_extra_window`] with windows in this process: the link window is a
+    /// window of the process; links join it as tabs (handed to it as launches), or wait for it
+    /// while it opens, or open it.
+    fn link_in_process_window(&mut self, urls: Vec<String>, request: &crate::instance::Request) {
+        use process_windows::LinkWindow;
+        let joining = crate::instance::Request {
+            urls,
+            focus: request.focus,
+            new_window: false,
+            private: false,
+            token: request.token.clone(),
+        };
+        match self.process.windows.link_window() {
+            LinkWindow::Open(window) => {
+                tracing::info!(urls = joining.urls.len(), window = window.0, "a link joins the link window");
+                self.process.views.forward_launch(window, joining);
+            }
+            LinkWindow::Opening => {
+                tracing::info!(urls = joining.urls.len(), "a link waits for the link window to open");
+                self.process.windows.queue_link(joining);
+            }
+            LinkWindow::None => {
+                tracing::info!(urls = joining.urls.len(), "opening the link window in this process");
+                self.process.windows.link_window_requested();
+                let crate::instance::Request { urls, token, .. } = joining;
+                self.request_window(windows::WindowRequest::Open { urls, private: false, token, link: true });
             }
         }
     }
@@ -5400,8 +5628,7 @@ impl Browser {
         }
         self.reload_config_if_changed();
         self.track_window_state(false);
-        // Every window plans its own tabs against the process's memory use (as every window
-        // process did; one planner over all windows is step 6).
+        // Every window publishes its tabs; the driver plans over all windows' tabs at once.
         self.apply_lifecycle();
         // An unlock lasts for the session; only Lock locks again.
         self.sync_account_lock();

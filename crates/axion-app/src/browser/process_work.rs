@@ -79,12 +79,14 @@ impl Browser {
 
     /// The process's work at the end of a loop iteration's engine pump (see the module docs).
     pub(super) fn process_work(&mut self) {
+        // Every window: its part of the session and what it plays go to the process.
+        self.sync_mpris();
         if !self.drives_process() {
+            self.publish_session_if_due(false);
             return;
         }
         self.session_tick();
         self.save_session_if_due(false);
-        self.handle_mpris();
         self.handle_download_notice();
     }
 }

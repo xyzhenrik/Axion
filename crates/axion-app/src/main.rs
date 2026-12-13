@@ -364,7 +364,10 @@ impl App {
                         self.windows.push(browser);
                         event_loop.set_control_flow(ControlFlow::Poll);
                     }
-                    Err(e) => tracing::error!("opening a window failed: {e:#}"),
+                    Err(e) => {
+                        tracing::error!("opening a window failed: {e:#}");
+                        self.windows[index].window_open_failed();
+                    }
                 }
             }
             index += 1;
