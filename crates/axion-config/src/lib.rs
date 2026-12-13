@@ -7,6 +7,7 @@
 //! (anything missing falls back to the default) and reloaded live when edited.
 
 mod color;
+mod export;
 mod flags;
 mod keymap;
 mod passkeys;
@@ -22,6 +23,7 @@ mod watch;
 mod window_state;
 
 pub use color::{ACCENT_SWATCHES, Color};
+pub use export::{SchemaEntry, ValueKind, schema_entries, schema_json};
 pub use flags::{CATALOG as FLAG_CATALOG, Change as FlagChange, Flag, FlagState, Internal};
 pub use flags::{parse_raw_switches, raw_switch_allowed, switches as flag_switches};
 pub use keymap::{
