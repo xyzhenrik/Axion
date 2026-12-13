@@ -79,6 +79,11 @@ System Settings for the settings).
   (XChaCha20-Poly1305 per item). The vault key needs two factors: your master password (Argon2id)
   *and* a device secret, which is sealed in the **TPM** when one is available (otherwise a key file
   outside the profile). Copying the profile to another machine does not expose the vault.
+- **Passkeys** - sites can create passkeys and sign in with them (WebAuthn, platform
+  authenticator): Axion asks every time, with your account password as user verification, and
+  keeps the passkeys in the vault on this device (never exported). Conditional UI in sign-in
+  fields works; hardware security keys (USB/NFC) do not work yet. See
+  [passkeys](docs/features/passkeys.md).
 - **Network & VPN** - send an account's tabs, its private tabs or single sites through an upstream
   proxy (SOCKS5, HTTP, HTTPS), a **WireGuard** VPN (userspace, no root) or **Tor** (built in, with
   a circuit view that shows the hops of the current site). A kill switch blocks instead of falling
@@ -154,6 +159,7 @@ User documentation lives in [`docs/`](docs/README.md):
 - [Features](docs/README.md#features) - [Shields](docs/features/shields.md), [Safe Browsing](docs/features/safe-browsing.md),
   [tabs and memory](docs/features/tabs-and-memory.md) (including tab groups),
   [accounts and privacy](docs/features/accounts-and-privacy.md), [passwords](docs/features/passwords.md),
+  [passkeys](docs/features/passkeys.md),
   [media and Playlist](docs/features/media-and-playlist.md),
   [reading and translation](docs/features/reading-and-translation.md),
   [Chrome extensions](docs/features/extensions.md),

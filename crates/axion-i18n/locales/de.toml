@@ -2417,3 +2417,31 @@
 "Ignore Spelling" = "Rechtschreibung ignorieren"
 "No Guesses Found" = "Keine Vorschläge gefunden"
 "Spelling Languages" = "Sprachen der Rechtschreibung"
+
+# crates/axion-app/src/browser/screens/passkey_prompt.rs
+"A passkey signs you in to this site without a site password. It is saved in Passwords on this device." = "Ein Passkey meldet dich ohne Website-Passwort bei dieser Website an. Er wird in Passwörter auf diesem Gerät gesichert."
+"Create a passkey?" = "Passkey erstellen?"
+"No passkey for this site" = "Kein Passkey für diese Website"
+"Passwords has no passkey for this site. Security keys are not supported yet." = "Passwörter hat keinen Passkey für diese Website. Sicherheitsschlüssel werden noch nicht unterstützt."
+"Save Anyway" = "Trotzdem sichern"
+"Sign in to {site} with a passkey?" = "Mit Passkey bei {site} anmelden?"
+"This is a private window: the passkey would stay after the window closes." = "Dies ist ein privates Fenster: Der Passkey bliebe erhalten, nachdem es geschlossen wurde."
+
+# crates/axion-app/src/passkeys/mod.rs
+"Enter your account password" = "Gib dein Account-Passwort ein"
+
+# crates/axion-app/src/passkeys_panel.rs
+"Created" = "Erstellt"
+"Last Used" = "Zuletzt verwendet"
+"The passkey's key never leaves Axion and is not exported. Signing in with it asks first." = "Der Schlüssel des Passkeys verlässt Axion nie und wird nicht exportiert. Vor jeder Anmeldung damit wird gefragt."
+
+# crates/axion-app/src/passwords_panel.rs
+"Passkeys" = "Passkeys"
+"Passkeys you create on websites appear here." = "Passkeys, die du auf Websites erstellst, erscheinen hier."
+
+# crates/axion-app/src/settings/passwords.rs
+"Ask for the account password every time" = "Jedes Mal nach dem Account-Passwort fragen"
+"Offer passkeys in sign-in fields" = "Passkeys in Anmeldefeldern anbieten"
+"Passkeys are saved in Passwords on this device and are not exported. Security keys are not supported yet." = "Passkeys werden in Passwörter auf diesem Gerät gesichert und nicht exportiert. Sicherheitsschlüssel werden noch nicht unterstützt."
+"Save passkeys from private windows" = "Passkeys aus privaten Fenstern sichern"
+"Use passkeys" = "Passkeys verwenden"

@@ -35,6 +35,7 @@ pub struct Config {
     pub data: Data,
     pub passwords: Passwords,
     pub autofill: Autofill,
+    pub passkeys: crate::Passkeys,
     pub accounts: Accounts,
     pub import: Import,
     pub sync: SyncSettings,

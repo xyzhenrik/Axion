@@ -80,6 +80,8 @@ mod page_color;
 mod page_ime;
 mod page_menu;
 mod palette;
+mod passkeys;
+mod passkeys_panel;
 mod passwords;
 mod passwords_panel;
 mod perf_log;

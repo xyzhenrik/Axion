@@ -42,6 +42,7 @@ pub mod formparse;
 pub mod generator;
 pub mod import;
 mod item;
+pub mod passkey;
 mod platform;
 pub mod sealed;
 pub mod site;
@@ -60,6 +61,7 @@ use zeroize::Zeroizing;
 pub use crypto::KdfParams;
 pub use device::{DeviceKey, DeviceKeyError, MemoryDeviceKey, SystemDeviceKey};
 pub use item::{Address, Card, Item, ItemData, Kind, Login, Note};
+pub use passkey::{Passkey, PasskeyEntry};
 pub use sealed::{SealedError, SealedStore};
 
 use crypto::{Key, SALT_LEN};
@@ -128,6 +130,8 @@ pub struct Vault {
     /// Secrets the browser keeps for its own features (see [`Vault::set_secret`]). Stored like
     /// items, but never listed, exported or searched.
     secrets: Vec<Item>,
+    /// The passkeys (see [`passkey`]), decrypted while unlocked.
+    passkeys: Vec<PasskeyEntry>,
     last_activity: Instant,
     /// Domains that share a sign-in (see [`site::Related`]).
     related: site::Related,
@@ -170,12 +174,14 @@ impl Vault {
 
     fn init(conn: Connection, device: Arc<dyn DeviceKey>) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(passkey::SCHEMA)?;
         Ok(Self {
             conn,
             device,
             key: None,
             items: Vec::new(),
             secrets: Vec::new(),
+            passkeys: Vec::new(),
             last_activity: Instant::now(),
             related: site::Related::default(),
             index: RefCell::new(None),
@@ -341,6 +347,7 @@ impl Vault {
     fn load_items(&mut self, key: &Key) -> Result<()> {
         let all = self.read_items(key)?;
         let (secrets, items) = all.into_iter().partition(|i| secret_name(&i.data).is_some());
+        self.passkeys = self.read_passkeys(key)?;
         self.items = items;
         self.secrets = secrets;
         Ok(())
@@ -389,7 +396,7 @@ impl Vault {
                 Envelope { data: item.data.clone(), created: item.created, modified: item.modified };
             self.write_with(key, &item.id, &envelope)?;
         }
-        Ok(())
+        self.rewrite_passkeys(key)
     }
 
     /// Wipes the key and the decrypted items from memory.
@@ -397,6 +404,7 @@ impl Vault {
         self.key = None;
         self.items.clear();
         self.secrets.clear();
+        self.passkeys.clear();
     }
 
     /// Something was done with the vault (resets the auto-lock timer).
