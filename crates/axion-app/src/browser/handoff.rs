@@ -321,7 +321,11 @@ impl Browser {
     }
 
     pub(super) fn close_handed_off_tab(&mut self, view: ViewId) {
-        let Some(index) = self.tabs.index_of(view) else { return };
+        let Some(index) = self.tabs.index_of(view) else {
+            // A tab of a set that is not shown (handed over from the sidebar): it only closes.
+            self.close_tab_in(self.private_mode, view);
+            return;
+        };
         if handoff::closes_with_last_tab(self.tabs.len(), self.parked.len(), self.private_window) {
             // Its window held nothing else: it goes with the tab.
             tracing::info!("tab hand-off: the window is empty, closing it");

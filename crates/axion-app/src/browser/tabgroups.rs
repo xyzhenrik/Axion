@@ -20,6 +20,27 @@ pub(super) fn load_muted_sites(store: Option<&axion_store::Store>) -> HashSet<St
         .unwrap_or_default()
 }
 
+/// Where one saved tab goes when a session comes back (see [`Browser::plan_restore`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PlannedTab {
+    /// Its index in the saved list.
+    pub index: usize,
+    pub set: Option<u32>,
+    /// It is the selected tab of its set.
+    pub select: bool,
+}
+
+/// What a session restore does with the saved tabs: which of them come back (the ones not
+/// aged out), in which set, and which tab of each set is selected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RestorePlan {
+    /// The set to show (that of the saved active tab).
+    pub shown: Option<u32>,
+    /// The saved index of the tab that loads at once (the active one).
+    pub live: Option<usize>,
+    pub tabs: Vec<PlannedTab>,
+}
+
 impl Browser {
     // ---- options ----
 
@@ -370,6 +391,100 @@ impl Browser {
         }
     }
 
+    /// Works out where the saved tabs go. `active` is an index into `saved`, `known` the ids of
+    /// the groups that exist; tabs not looked at for longer than `max_age` seconds (0: never)
+    /// before `now` do not come back, except the selected tab of each set. Every set that gets a
+    /// tab gets exactly one selected tab, and the shown set is that of the active tab: an
+    /// `active` that points outside the list (a session written while no tab was selected)
+    /// falls back to the tab last viewed instead of leaving the window without a selection.
+    /// Indices are those of the full saved list, whatever tabs are left out before them.
+    pub(super) fn plan_restore(
+        saved: &[axion_store::SessionTab],
+        active: usize,
+        known: &[u32],
+        max_age: i64,
+        now: i64,
+    ) -> RestorePlan {
+        let set_of = |t: &axion_store::SessionTab| t.group.filter(|g| known.contains(g));
+        let active = if active < saved.len() {
+            Some(active)
+        } else {
+            // Selected in its set first, then the latest viewed; the last wins a tie.
+            saved.iter().enumerate().max_by_key(|(i, t)| (t.set_active, t.last_viewed, *i)).map(|(i, _)| i)
+        };
+        let shown = active.and_then(|i| set_of(&saved[i]));
+        // A set that saved no selected tab (an older session) selects its most recent one.
+        let mut selected: std::collections::HashMap<Option<u32>, usize> = Default::default();
+        for (i, t) in saved.iter().enumerate() {
+            let set = set_of(t);
+            let better = match selected.get(&set) {
+                None => true,
+                Some(&j) => !saved[j].set_active && (t.set_active || t.last_viewed > saved[j].last_viewed),
+            };
+            if better {
+                selected.insert(set, i);
+            }
+        }
+        if let Some(i) = active {
+            selected.insert(shown, i);
+        }
+        let tabs = saved
+            .iter()
+            .enumerate()
+            .filter_map(|(index, t)| {
+                let set = set_of(t);
+                let select = selected.get(&set) == Some(&index);
+                let aged =
+                    max_age > 0 && !select && !t.pinned && t.last_viewed > 0 && now - t.last_viewed > max_age;
+                (!aged).then_some(PlannedTab { index, set, select })
+            })
+            .collect();
+        RestorePlan { shown, live: active, tabs }
+    }
+
+    /// The page on screen must be the selected tab of the shown set. When it is not (nothing
+    /// is selected, or the page belongs to another tab or set), it is logged once per
+    /// transition (no addresses) and put right: the displayed page's tab is selected, in its
+    /// set if that is another one; with no page on screen the latest viewed tab is.
+    pub(super) fn verify_selection(&mut self) {
+        use crate::tabs::Selection;
+        let state = self.tabs.check_selection();
+        let first = self.tabs.selection_transition(state);
+        if state == Selection::Fine {
+            return;
+        }
+        let shown = self.tabs.shown_view();
+        if first {
+            tracing::warn!(
+                ?state,
+                set = ?self.tabs.current_set(),
+                tabs = self.tabs.len(),
+                selected = self.tabs.active_index(),
+                private = self.private_mode,
+                "the page on screen is not the selected tab of the shown set: repairing"
+            );
+        }
+        match state {
+            Selection::Fine => {}
+            Selection::StashedOutOfRange => {
+                self.tabs.repair_selection(None);
+            }
+            Selection::NothingSelected => {
+                self.tabs.repair_selection(shown);
+                let hide = shown.filter(|&v| self.active_view() != Some(v));
+                self.on_active_changed(hide);
+            }
+            Selection::ShownInSet(set) => self.show_tab_set_with(set, shown),
+            Selection::ShownNotSelected => {
+                if let Some(index) = shown.and_then(|v| self.tabs.index_of(v)) {
+                    self.select_tab(index);
+                }
+            }
+            // Its tab is gone and so is its view: only the selected tab needs showing.
+            Selection::ShownGone => self.on_active_changed(None),
+        }
+    }
+
     // ---- session ----
 
     /// The saved groups for the session, in the sidebar's order.
@@ -660,5 +775,154 @@ mod tests {
         assert_eq!(tabs.set_tabs(None).len(), 1);
         assert_eq!(tabs.set_tabs(Some(work)).len(), 2, "joined the running Work");
         assert_eq!(tabs.set_tabs(Some(trip)).len(), 1);
+    }
+    fn planned(plan: &RestorePlan) -> Vec<(usize, Option<u32>, bool)> {
+        plan.tabs.iter().map(|p| (p.index, p.set, p.select)).collect()
+    }
+
+    fn saved_at(
+        url: &str,
+        group: Option<u32>,
+        last_viewed: i64,
+        set_active: bool,
+    ) -> axion_store::SessionTab {
+        axion_store::SessionTab {
+            url: url.into(),
+            title: String::new(),
+            last_viewed,
+            group,
+            pinned: false,
+            set_active,
+        }
+    }
+
+    /// Tabs left out before the active one (aged out) never shift which tab is selected: the
+    /// plan names tabs by their index in the full saved list.
+    #[test]
+    fn skipped_tabs_before_the_active_one_do_not_shift_the_selection() {
+        let now = 10_000_000;
+        let old = now - 100 * 86_400;
+        let saved = [
+            saved_at("old1", None, old, false),
+            saved_at("old2", Some(1), old, false),
+            saved_at("keep", None, now - 10, false),
+            saved_at("active", None, now, true),
+            saved_at("g-old", Some(1), old, false),
+            saved_at("g-sel", Some(1), old, true),
+        ];
+        let plan = Browser::plan_restore(&saved, 3, &[1], 30 * 86_400, now);
+        assert_eq!(plan.shown, None);
+        assert_eq!(plan.live, Some(3));
+        assert_eq!(
+            planned(&plan),
+            [(2, None, false), (3, None, true), (5, Some(1), true)],
+            "the aged-out tabs are gone; each set keeps its selected tab even when it is old"
+        );
+    }
+
+    /// An active index past the list (written while no tab was selected) still gives the
+    /// window a shown set and a selected tab: the selected one, else the latest viewed.
+    #[test]
+    fn an_active_index_outside_the_list_falls_back_to_a_tab() {
+        let saved = [
+            saved_at("a", None, 10, false),
+            saved_at("b", Some(2), 30, true),
+            saved_at("c", Some(2), 40, false),
+        ];
+        let plan = Browser::plan_restore(&saved, 9, &[2], 0, 100);
+        assert_eq!(plan.shown, Some(2), "the selected tab's set");
+        assert_eq!(plan.live, Some(1));
+        assert_eq!(planned(&plan), [(0, None, true), (1, Some(2), true), (2, Some(2), false)]);
+        // Nothing saved: nothing to show, and no panic.
+        let none = Browser::plan_restore(&[], 0, &[], 0, 100);
+        assert_eq!((none.shown, none.live, none.tabs.len()), (None, None, 0));
+    }
+
+    /// Each set that gets tabs gets exactly one selected tab, with or without saved marks, and
+    /// tabs of a group that no longer exists land in the ungrouped set (never in a set of no
+    /// selection).
+    #[test]
+    fn every_restored_set_has_one_selected_tab() {
+        let saved = [
+            saved_at("a", None, 5, false),
+            saved_at("b", None, 9, false),
+            saved_at("c", Some(7), 3, false),
+            saved_at("d", Some(7), 8, false),
+            saved_at("e", Some(99), 1, false),
+        ];
+        for active in 0..saved.len() {
+            let plan = Browser::plan_restore(&saved, active, &[7], 0, 100);
+            for set in [None, Some(7)] {
+                let picked = plan.tabs.iter().filter(|p| p.set == set && p.select).count();
+                assert_eq!(picked, 1, "active {active}, set {set:?}: {plan:?}");
+            }
+            let live = plan.live.expect("an active tab");
+            assert!(
+                plan.tabs.iter().any(|p| p.index == live && p.select),
+                "the active tab is kept and selected"
+            );
+            assert_eq!(plan.shown, saved[live].group.filter(|g| *g == 7));
+        }
+    }
+
+    /// The restored tabs, pushed in order, leave the shown set's selected tab selected also when
+    /// pinned tabs come after it, and the other sets keep theirs.
+    #[test]
+    fn pushing_a_plan_keeps_each_sets_selected_tab() {
+        let mut saved = vec![
+            saved_at("p1", None, 1, false),
+            saved_at("sel", None, 9, true),
+            saved_at("p2", None, 2, false),
+            saved_at("g1", Some(1), 4, false),
+            saved_at("g2", Some(1), 5, true),
+        ];
+        saved[0].pinned = true;
+        saved[2].pinned = true;
+        let plan = Browser::plan_restore(&saved, 1, &[1], 0, 100);
+        let mut tabs = Tabs::default();
+        tabs.create_group("G", GroupColor::Blue);
+        tabs.switch_set(plan.shown);
+        for p in &plan.tabs {
+            let mut tab = Tab::new(ViewId(p.index as u32), &saved[p.index].url);
+            tab.pinned = saved[p.index].pinned;
+            tabs.push_to_set(p.set, tab, p.select);
+        }
+        assert!(tabs.is_consistent());
+        assert_eq!(tabs.active().map(|t| t.view), Some(ViewId(1)));
+        let g = tabs.set_tabs(Some(1));
+        assert_eq!(g[tabs.set_active_index(Some(1))].view, ViewId(4));
+    }
+
+    /// A late merge (the session could only be read after the window opened) adds everything
+    /// unloaded and never moves the user's selection in the shown set; a set that was empty
+    /// gets its saved selected tab (the one `plan_restore` marks), not just its first tab.
+    #[test]
+    fn a_late_merge_keeps_the_shown_selection_and_fills_empty_sets() {
+        let saved = [
+            saved_at("loose", None, 5, true),
+            saved_at("g-first", Some(1), 6, false),
+            saved_at("g-sel", Some(1), 7, true),
+        ];
+        let plan = Browser::plan_restore(&saved, 0, &[1], 0, 100);
+        let mut tabs = Tabs::default();
+        tabs.create_group("G", GroupColor::Blue);
+        tabs.insert(Tab::new(ViewId(100), "https://home.example"), true);
+        tabs.insert(Tab::new(ViewId(101), "https://typed.example"), true);
+        let current = tabs.current_set();
+        let empty: Vec<Option<u32>> = plan
+            .tabs
+            .iter()
+            .map(|p| p.set)
+            .filter(|&s| s != current && tabs.set_tabs(s).is_empty())
+            .collect();
+        for p in &plan.tabs {
+            let tab = Tab::new(ViewId(p.index as u32), &saved[p.index].url);
+            tabs.push_to_set(p.set, tab, p.select && empty.contains(&p.set));
+        }
+        assert!(tabs.is_consistent());
+        assert_eq!(tabs.active().map(|t| t.view), Some(ViewId(101)), "the user's tab stays selected");
+        assert_eq!(tabs.len(), 3);
+        let g = tabs.set_tabs(Some(1));
+        assert_eq!(g[tabs.set_active_index(Some(1))].view, ViewId(2), "the group's saved selected tab");
     }
 }

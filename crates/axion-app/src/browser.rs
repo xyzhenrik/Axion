@@ -1447,6 +1447,11 @@ impl Browser {
             self.tabs.insert(tab, true);
             self.on_active_changed(previous);
             self.tab_hold = None;
+        } else if let Some((set, _)) = self.tabs.stashed_by_view(opener) {
+            // The opener's tab set is not shown: the popup waits in that set (it never goes
+            // among the other kind's tabs, where the shown set would lose sight of it).
+            tab.needs_snapshot = true;
+            self.tabs.push_to_set(set, tab, false);
         } else {
             tab.needs_snapshot = true;
             self.parked.insert(tab, false);
@@ -1610,6 +1615,9 @@ impl Browser {
                 self.engine.set_focus(view, true);
             }
         }
+        // What is on screen now: `verify_selection` compares it with the selection.
+        let shown = self.tabs.active().map(|t| t.view);
+        self.tabs.note_shown(shown);
         self.end_address_editing();
         self.tabs_changed = true;
     }
@@ -3483,21 +3491,24 @@ impl Browser {
     /// Brings the saved session into the window. At the start (`merge` false) the shown set,
     /// its selected tab and the active tab are the saved ones; later (`merge`, the session
     /// could only be read after the window opened) everything saved is added beside what the
-    /// user opened meanwhile, without selecting, loading or closing anything.
+    /// user opened meanwhile, without selecting, loading or closing anything (a tab set that was
+    /// empty gets its saved selected tab).
     fn apply_session(&mut self, state: axion_store::SessionState, restore_tabs: bool, merge: bool) -> bool {
         let axion_store::SessionState { tabs: all, active: all_active, groups: mut saved_groups, meta } =
             state;
         let flag = |i: usize| meta.get(i).and_then(Option::as_deref) == Some("1");
         self.group_mut(true).ungrouped_collapsed = flag(1);
         let size = self.view_size();
-        self.tabs.ungrouped_collapsed = flag(0);
+        // The saved tabs are the normal tabs': also while the window shows private tabs (a late
+        // merge), they go into the normal ones.
+        self.group_mut(false).ungrouped_collapsed = flag(0);
         // The tabs come back per the setting, but the groups (also those only the tabs know
         // of) are the user's and always do, before anything can return early.
         Self::complete_groups(&mut saved_groups, &all);
         // Merging into a running window: the saved groups may share ids with groups made
         // since; they join by name or get new ids, and their tabs follow.
         let remap = if merge {
-            Self::merge_saved_groups(&mut self.tabs, saved_groups)
+            Self::merge_saved_groups(self.group_mut(false), saved_groups)
         } else {
             self.restore_groups(saved_groups);
             std::collections::HashMap::new()
@@ -3510,50 +3521,32 @@ impl Browser {
             })
             .collect();
         let (saved, active) = if restore_tabs { (all, all_active) } else { (Vec::new(), 0) };
-        let known: Vec<u32> = self.tabs.groups().iter().map(|g| g.id).collect();
-        let set_of = |t: &axion_store::SessionTab| t.group.filter(|g| known.contains(g));
-        let shown = saved.get(active).and_then(set_of);
-        if !merge {
-            self.tabs.switch_set(shown);
-        }
-        // A set that saved no selected tab (an older session) selects its most recent one.
-        let mut selected: std::collections::HashMap<Option<u32>, usize> = Default::default();
-        for (i, t) in saved.iter().enumerate() {
-            let set = set_of(t);
-            let better = match selected.get(&set) {
-                None => true,
-                Some(&j) => !saved[j].set_active && (t.set_active || t.last_viewed > saved[j].last_viewed),
-            };
-            if better {
-                selected.insert(set, i);
-            }
-        }
-        if !saved.is_empty() {
-            selected.insert(shown, active);
-        }
-        // Tabs not looked at for longer than the setting allows don't come back, except the
-        // selected tab of each set (a group never loses its only tab this way).
+        let known: Vec<u32> = self.group(false).groups().iter().map(|g| g.id).collect();
         let max_age = i64::from(self.config.tabs.close_after_days) * DAY_SECONDS;
-        let now = unix_now();
+        let plan = Self::plan_restore(&saved, active, &known, max_age, unix_now());
+        if !merge {
+            self.group_mut(false).switch_set(plan.shown);
+        }
+        // A merge only picks the selected tab of a set that is empty now and not shown: where
+        // the user already works, nothing is selected, loaded or closed behind their back.
+        let current = self.group(false).current_set();
+        let empty_sets: Vec<Option<u32>> = plan
+            .tabs
+            .iter()
+            .map(|p| p.set)
+            .filter(|&set| set != current && self.group(false).set_tabs(set).is_empty())
+            .collect();
         let mut kept: usize = 0;
         let mut kept_shown: usize = 0;
-        for (i, saved_tab) in saved.iter().enumerate() {
+        for planned in &plan.tabs {
+            let saved_tab = &saved[planned.index];
             let (url, title) = (&saved_tab.url, &saved_tab.title);
-            let set = set_of(saved_tab);
-            if max_age > 0
-                && selected.get(&set) != Some(&i)
-                && !saved_tab.pinned
-                && saved_tab.last_viewed > 0
-                && now - saved_tab.last_viewed > max_age
-            {
-                continue;
-            }
             kept += 1;
-            if set == shown {
+            if planned.set == plan.shown {
                 kept_shown += 1;
             }
             // Merged tabs stay unloaded: the user is working in the window already.
-            let view = if i == active && !merge {
+            let view = if plan.live == Some(planned.index) && !merge {
                 match self.engine.create_view(url, size, false) {
                     Ok(view) => view,
                     Err(e) => {
@@ -3574,7 +3567,8 @@ impl Browser {
                 tab.lifecycle = Lifecycle::Discarded;
                 tab.loading = false;
             }
-            self.tabs.push_to_set(set, tab, !merge && selected.get(&set) == Some(&i));
+            let select = planned.select && (!merge || empty_sets.contains(&planned.set));
+            self.group_mut(false).push_to_set(planned.set, tab, select);
         }
         self.tabs_changed = true;
         if merge {
@@ -7521,6 +7515,7 @@ impl Browser {
         if self.sync_tab_options() {
             self.tabs_changed = true;
         }
+        self.verify_selection();
         if std::mem::take(&mut self.tabs_changed) {
             self.update_now_playing();
             let normal_count = if self.private_mode { self.parked.len() } else { self.tabs.len() };
