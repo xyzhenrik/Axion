@@ -25,8 +25,10 @@ use super::*;
 
 /// What a window asked the loop to open.
 pub(crate) enum WindowRequest {
-    /// A window of its own: `urls` (the homepage without any), or a private window.
-    Open { urls: Vec<String>, private: bool },
+    /// A window of its own: `urls` (the homepage without any), or a private window. `token`:
+    /// the launcher's activation token when another app asked for it (it takes the focus with
+    /// it); without one the window was opened by the user here and takes the focus too.
+    Open { urls: Vec<String>, private: bool, token: Option<String> },
     /// "Open Tab in New Window": the tab of `view` moves into the new window.
     AdoptTab { view: ViewId, private: bool },
     /// Not a new window: the window that has the tab of `view` comes to the front and shows
@@ -100,9 +102,9 @@ impl Browser {
     ) -> Result<Browser> {
         let started = Instant::now();
         crate::nwtrace::mark("inproc.open");
-        let (urls, private, adopt) = match request {
-            WindowRequest::Open { urls, private } => (urls, private, None),
-            WindowRequest::AdoptTab { view, private } => (Vec::new(), private, Some(view)),
+        let (urls, private, adopt, token) = match request {
+            WindowRequest::Open { urls, private, token } => (urls, private, None, token),
+            WindowRequest::AdoptTab { view, private } => (Vec::new(), private, Some(view), None),
             WindowRequest::ShowTab { .. } => anyhow::bail!("showing a tab opens no window"),
         };
         // An adopted tab must still be there (closed meanwhile: no window).
@@ -112,13 +114,16 @@ impl Browser {
             anyhow::bail!("the tab to move is gone");
         }
         let size = source.new_window_size();
-        let place = source.offset_place();
+        // Cascaded from the source on its monitor (where the display server lets a client
+        // place windows: X11; on Wayland the compositor places it).
+        let place = source.offset_place().map(|p| source.clamp_to_monitor(p, size));
         let maximized = size.is_none()
             && place.is_none()
             && source.window.is_maximized()
             && source.window.fullscreen().is_none();
         let config = source.config.clone();
-        let first_window = source.process.open_window(event_loop, &config, size, place, maximized)?;
+        let first_window =
+            source.process.open_window(event_loop, &config, size, place, maximized, token.as_deref())?;
         let startup = process::Startup {
             accounts_file: true,
             config_file: true,
@@ -176,6 +181,19 @@ impl Browser {
             // `AXION_TRACE_NEWWINDOW`: the next present is the new window's first frame.
             browser.revealed_trace = crate::nwtrace::enabled();
         }
+        if focus_allowed() {
+            match token {
+                // A launch's token came with the window (`with_activation_token`).
+                Some(_) => {}
+                // The user's action in `source`: on Wayland the focused source hands the new
+                // window an activation token (it arrives as `ActivationTokenDone`); on X11 the
+                // window manager is asked directly.
+                None => {
+                    source.ask_activation_for(browser.window_id());
+                    browser.window.focus_window();
+                }
+            }
+        }
         browser.request_redraw();
         source.request_redraw();
         tracing::info!(
@@ -185,6 +203,51 @@ impl Browser {
             "opened a window in the process"
         );
         Ok(browser)
+    }
+
+    /// Asks the display server for an activation token for window `target` (it takes the focus
+    /// with it once it arrives, see `take_activation`). Only where tokens exist (Wayland).
+    fn ask_activation_for(&mut self, target: shared::WindowId) {
+        use winit::platform::startup_notify::WindowExtStartupNotify as _;
+        if !self.server_paced {
+            return;
+        }
+        match self.window.request_activation_token() {
+            Ok(serial) => self.activation_for.push((serial, target)),
+            Err(e) => tracing::debug!("no activation token for the new window: {e}"),
+        }
+    }
+
+    /// An activation token this window asked for arrived: the window it was for takes it.
+    pub(super) fn activation_token_done(
+        &mut self,
+        serial: winit::event_loop::AsyncRequestSerial,
+        token: winit::window::ActivationToken,
+    ) {
+        let Some(at) = self.activation_for.iter().position(|(s, _)| *s == serial) else { return };
+        let (_, target) = self.activation_for.remove(at);
+        self.process.views.give_activation(target, token.into_raw());
+    }
+
+    /// Raises this window with an activation token another window got for it.
+    pub(super) fn take_activation(&mut self) {
+        if let Some(token) = self.process.views.take_activation(self.window_id()) {
+            crate::platform::activation::raise(&self.window, Some(&token));
+        }
+    }
+
+    /// `position` (physical px) moved so that a window of `size` (logical px; the default
+    /// size without) fits on this window's monitor.
+    pub(super) fn clamp_to_monitor(&self, position: (i32, i32), size: Option<(f64, f64)>) -> (i32, i32) {
+        let Some(monitor) = self.window.current_monitor() else { return position };
+        let scale = monitor.scale_factor();
+        let (w, h) = size.unwrap_or(DEFAULT_WINDOW_SIZE);
+        let (w, h) = ((w * scale).round() as i32, (h * scale).round() as i32);
+        let origin = monitor.position();
+        let extent = monitor.size();
+        let max_x = origin.x + (extent.width as i32 - w).max(0);
+        let max_y = origin.y + (extent.height as i32 - h).max(0);
+        (position.0.clamp(origin.x, max_x), position.1.clamp(origin.y, max_y))
     }
 
     /// Shows the tab of `view` if it is this window's, and brings the window to the front.
@@ -333,6 +396,8 @@ impl Browser {
     pub fn close_window(mut self, next: Option<&mut Browser>) {
         let window = self.window_id();
         tracing::info!(window = window.0, tabs = self.tabs.len() + self.parked.len(), "closing a window");
+        // Its place and size go to its own `window.toml` (read before it hides).
+        self.track_window_state(true);
         self.window.set_visible(false);
         if self.config_dirty_since.is_some() {
             self.save_config_now();
@@ -348,6 +413,7 @@ impl Browser {
             self.engine.close_view(view);
         }
         self.process.views.forget_window(window);
+        self.process.views.free_slot(self.window_slot);
         if let Some(port) = &self.list_worker {
             port.close();
         }
@@ -380,7 +446,6 @@ impl Browser {
         next.link_window = self.link_window.take();
         next.download_notice = self.download_notice.take();
         next.lifecycle_checked = self.lifecycle_checked;
-        next.window_state = self.window_state.clone();
         self.process.views.set_driver(Some(next.window_id()));
         // Its preferences go to the engine again from there (the same values).
         next.site_prefs.forget_applied();

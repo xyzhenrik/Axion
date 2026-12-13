@@ -722,6 +722,7 @@ impl Process {
         size: Option<(f64, f64)>,
         position: Option<(i32, i32)>,
         maximized: bool,
+        activation: Option<&str>,
     ) -> Result<FirstWindow> {
         let min_size = crate::window_frame::min_inner_size(&config.window);
         let size = size.unwrap_or(DEFAULT_WINDOW_SIZE);
@@ -743,10 +744,15 @@ impl Process {
             attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
         }
         #[cfg(target_os = "linux")]
-        let attributes = {
+        let mut attributes = {
             use winit::platform::wayland::WindowAttributesExtWayland as _;
             attributes.with_name("axion", "axion")
         };
+        // Another app's launch: the window takes the focus with its activation token.
+        if let Some(token) = activation.filter(|_| !test_run) {
+            use winit::platform::startup_notify::WindowAttributesExtStartupNotify as _;
+            attributes = attributes.with_activation_token(winit::window::ActivationToken::from_raw(token.to_owned()));
+        }
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("inproc.window_created");
         if position.is_none() {

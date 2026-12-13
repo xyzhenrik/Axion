@@ -710,6 +710,9 @@ pub struct Browser {
     default_browser: Shared<default_browser::DefaultBrowser>,
     /// What `window.toml` holds (or will hold once `window_state_dirty` is due).
     window_state: axion_config::WindowState,
+    /// This window's place among the process's windows: its state is `window.toml` (0) or
+    /// `window-N.toml` (see `WindowState::path_of_slot`).
+    window_slot: u32,
     window_state_dirty: Option<Instant>,
     /// Tells the shutdown watchdog that our own data is saved (see `shutdown`).
     shutdown_guard: Option<crate::shutdown::Guard>,
@@ -804,6 +807,8 @@ pub struct Browser {
     several_windows: bool,
     server_paced: bool,
     last_frame_at: Option<Instant>,
+    /// Activation tokens asked for windows this window opened (they arrive as events).
+    activation_for: Vec<(winit::event_loop::AsyncRequestSerial, shared::WindowId)>,
     frames_skipped: u64,
     frames_presented: u64,
     /// The engine's page frame count at the last pump.
@@ -897,6 +902,7 @@ impl Browser {
         let https_state = process.https_state.clone();
         let engine = process.window_engine();
         let window_number = engine.window().0;
+        let window_slot = process.views.take_slot();
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
@@ -1193,6 +1199,7 @@ impl Browser {
             drag_waker: options.waker.clone(),
             default_browser: process.default_browser.clone(),
             window_state: saved_window.clone(),
+            window_slot,
             window_state_dirty: None,
             shutdown_guard: None,
             quit_at: options.quit_after.map(|d| Instant::now() + d),
@@ -1230,6 +1237,7 @@ impl Browser {
             several_windows: false,
             server_paced,
             last_frame_at: None,
+            activation_for: Vec::new(),
             frames_skipped: 0,
             frames_presented: 0,
             pumped_page_frames: 0,
@@ -2237,7 +2245,8 @@ impl Browser {
         if self.windows_in_process() {
             let private = extra.contains(&"--private-window");
             tracing::info!(urls = urls.len(), private, "opening a window in this process");
-            self.request_window(windows::WindowRequest::Open { urls: urls.to_vec(), private });
+            let token = token.map(str::to_owned);
+            self.request_window(windows::WindowRequest::Open { urls: urls.to_vec(), private, token });
             return None;
         }
         let size = self.new_window_size();
@@ -4690,6 +4699,7 @@ impl Browser {
         // No borrow of shared process state outlives the code that took it.
         debug_assert!(self.process.is_free(), "process state still borrowed at the start of a pump");
         let started = Instant::now();
+        self.take_activation();
         self.open_forwarded_launches();
         if crate::nwtrace::click_due()
             && let Some(view) = self.active_view()
@@ -4732,15 +4742,28 @@ impl Browser {
     /// front, un-minimized (not in test runs). While the window is quitting the requests stay
     /// queued: `take_inbox` hands them to `main`, which starts Axion again for them.
     fn open_forwarded_launches(&mut self) {
-        // (Process work: one window takes the launches.)
-        if self.wants_exit() || !self.drives_process() {
+        if self.wants_exit() {
             return;
         }
-        self.flush_link_window();
-        let requests = match self.launches.borrow().as_ref() {
-            Some(inbox) => inbox.drain(),
-            None => return,
-        };
+        // Launches the driver handed to this window (the one used last).
+        let mut requests = self.process.views.take_launches(self.window_id());
+        // (Process work: the driver takes the launches from the inbox.)
+        if self.drives_process() {
+            self.flush_link_window();
+            let drained = match self.launches.borrow().as_ref() {
+                Some(inbox) => inbox.drain(),
+                None => Vec::new(),
+            };
+            // With windows in this process a launch goes to the window used last: its links
+            // open there, and it is the one raised.
+            let front = self.process.views.services_window().filter(|_| self.windows_in_process());
+            for request in drained {
+                match front {
+                    Some(window) if window != self.window_id() => self.process.views.forward_launch(window, request),
+                    _ => requests.push(request),
+                }
+            }
+        }
         for request in requests {
             let urls: Vec<String> =
                 request.urls.iter().filter(|u| crate::external_links::is_openable(u)).cloned().collect();
@@ -6214,8 +6237,9 @@ impl Browser {
     /// Notices changes of the window (place, size, maximized, F11) and the sidebar panels and
     /// writes `window.toml` a moment after the last one (`force`: now, when quitting).
     fn track_window_state(&mut self, force: bool) {
-        // An extra window is nobody's saved window (nor a second window of the process).
-        if self.window_profile.is_some() || !self.drives_process() {
+        // An extra window process is nobody's saved window; each window of the process saves
+        // its own (`window_slot`).
+        if self.window_profile.is_some() {
             return;
         }
         let behavior = &self.config.window;
@@ -6258,7 +6282,7 @@ impl Browser {
         });
         if due {
             self.window_state_dirty = None;
-            if let Err(e) = self.window_state.save(&self.profile_dir) {
+            if let Err(e) = self.window_state.save_slot(&self.profile_dir, self.window_slot) {
                 tracing::warn!("saving the window state failed: {e}");
             }
         }
@@ -7003,6 +7027,7 @@ impl Browser {
                     return Ok(false);
                 }
             }
+            WindowEvent::ActivationTokenDone { serial, token } => self.activation_token_done(serial, token),
             WindowEvent::Focused(focused) => {
                 if focused {
                     self.process.views.set_front(self.window_id());

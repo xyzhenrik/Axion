@@ -46,9 +46,23 @@ impl WindowState {
         profile.join(WINDOW_STATE_FILE)
     }
 
+    /// The file of the window in place `slot` of an account's windows (several windows in
+    /// one process): `window.toml` for the first, `window-2.toml`, `window-3.toml` ... after.
+    pub fn path_of_slot(profile: &Path, slot: u32) -> PathBuf {
+        match slot {
+            0 => Self::path(profile),
+            n => profile.join(format!("window-{}.toml", n + 1)),
+        }
+    }
+
     /// Reads the file; a missing or unreadable one gives the defaults (logged if damaged).
     pub fn load(profile: &Path) -> Self {
-        let path = Self::path(profile);
+        Self::load_slot(profile, 0)
+    }
+
+    /// Reads the file of window `slot` (see [`WindowState::path_of_slot`]).
+    pub fn load_slot(profile: &Path, slot: u32) -> Self {
+        let path = Self::path_of_slot(profile, slot);
         match std::fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
                 // Kept aside, so the next save (which replaces the file) loses nothing.
@@ -76,10 +90,15 @@ impl WindowState {
 
     /// Writes the file atomically (temp file, then rename).
     pub fn save(&self, profile: &Path) -> Result<(), ConfigError> {
+        self.save_slot(profile, 0)
+    }
+
+    /// Writes the file of window `slot` (see [`WindowState::path_of_slot`]).
+    pub fn save_slot(&self, profile: &Path, slot: u32) -> Result<(), ConfigError> {
         if self.unreadable {
             return Ok(());
         }
-        let path = Self::path(profile);
+        let path = Self::path_of_slot(profile, slot);
         let write_err = |source| ConfigError::Write { path: path.clone(), source };
         let text = toml::to_string_pretty(self)?;
         std::fs::create_dir_all(profile).map_err(write_err)?;
@@ -130,6 +149,21 @@ pub fn is_visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_window_slot_has_its_file() {
+        let d = dir("slots");
+        assert_eq!(WindowState::path_of_slot(&d, 0), d.join("window.toml"));
+        assert_eq!(WindowState::path_of_slot(&d, 1), d.join("window-2.toml"));
+        let first = WindowState { width: 800.0, height: 600.0, ..Default::default() };
+        let second = WindowState { width: 1000.0, height: 700.0, maximized: true, ..Default::default() };
+        first.save_slot(&d, 0).unwrap();
+        second.save_slot(&d, 1).unwrap();
+        assert_eq!(WindowState::load(&d), first);
+        assert_eq!(WindowState::load_slot(&d, 1), second);
+        assert_eq!(WindowState::load_slot(&d, 2), WindowState::default(), "missing: defaults");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("axion-window-state-{name}-{}", std::process::id()));

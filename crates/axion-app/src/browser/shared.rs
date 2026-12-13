@@ -190,6 +190,13 @@ pub(crate) struct ViewOwners {
     /// Every window's tabs as it last published them (Search Everything and the address
     /// field's "Open Tabs" list the tabs of all windows).
     tabs: RefCell<BTreeMap<u32, Vec<ListedTab>>>,
+    /// Other launches' requests the driver handed to a window (the one used last).
+    launches: RefCell<HashMap<WindowId, Vec<crate::instance::Request>>>,
+    /// Activation tokens one window got for another (a new window takes the focus with it).
+    activations: RefCell<HashMap<WindowId, String>>,
+    /// The places of the open windows (each writes its own `window.toml`, see
+    /// `WindowState::path_of_slot`): the first window has 0, a new one the lowest free.
+    slots: RefCell<std::collections::BTreeSet<u32>>,
 }
 
 /// A tab as the other windows' searches list it.
@@ -277,6 +284,37 @@ impl ViewOwners {
         self.queues.borrow_mut().remove(&window).unwrap_or_default()
     }
 
+    /// The lowest free window place, now taken.
+    pub(crate) fn take_slot(&self) -> u32 {
+        let mut slots = self.slots.borrow_mut();
+        let free = (0..).find(|n| !slots.contains(n)).unwrap_or(0);
+        slots.insert(free);
+        free
+    }
+
+    /// A window closed: its place is free again.
+    pub(crate) fn free_slot(&self, slot: u32) {
+        self.slots.borrow_mut().remove(&slot);
+    }
+
+    /// Hands another launch's request to `window` (it opens or raises there).
+    pub(crate) fn forward_launch(&self, window: WindowId, request: crate::instance::Request) {
+        self.launches.borrow_mut().entry(window).or_default().push(request);
+    }
+
+    /// The launches handed to `window` since it last looked.
+    pub(crate) fn take_launches(&self, window: WindowId) -> Vec<crate::instance::Request> {
+        self.launches.borrow_mut().remove(&window).unwrap_or_default()
+    }
+
+    pub(crate) fn give_activation(&self, window: WindowId, token: String) {
+        self.activations.borrow_mut().insert(window, token);
+    }
+
+    pub(crate) fn take_activation(&self, window: WindowId) -> Option<String> {
+        self.activations.borrow_mut().remove(&window)
+    }
+
     /// `window`'s tabs now (replacing what it published before).
     pub(crate) fn publish_tabs(&self, window: WindowId, tabs: Vec<ListedTab>) {
         self.tabs.borrow_mut().insert(window.0, tabs);
@@ -298,6 +336,12 @@ impl ViewOwners {
         self.owners.borrow_mut().retain(|_, w| *w != window);
         self.queues.borrow_mut().remove(&window);
         self.tabs.borrow_mut().remove(&window.0);
+        self.activations.borrow_mut().remove(&window);
+        // Launches it had not opened yet go to the driver.
+        let orphans = self.launches.borrow_mut().remove(&window);
+        if let (Some(orphans), Some(driver)) = (orphans, self.driver.get().filter(|d| *d != window)) {
+            self.launches.borrow_mut().entry(driver).or_default().extend(orphans);
+        }
         if self.front.get() == Some(window) {
             self.front.set(None);
         }
@@ -408,6 +452,17 @@ mod tests {
         assert_eq!(owners.owner(ViewId(6)), None);
         assert_eq!(owners.take_events(b), vec![EngineEvent::Closed { view: ViewId(6) }]);
         assert_eq!(owners.take_events(a), vec![title(6)], "a late event of a closed view: the driver");
+    }
+
+    #[test]
+    fn windows_take_the_lowest_free_place() {
+        let owners = ViewOwners::default();
+        assert_eq!(owners.take_slot(), 0);
+        assert_eq!(owners.take_slot(), 1);
+        assert_eq!(owners.take_slot(), 2);
+        owners.free_slot(1);
+        assert_eq!(owners.take_slot(), 1, "a closed window's place is reused");
+        assert_eq!(owners.take_slot(), 3);
     }
 
     #[test]
