@@ -21,8 +21,8 @@
 //! where it would land, moving on only once the tab's leading edge passes a neighbour's
 //! midpoint (with `drag_hysteresis`, [`landing_slot`]). Let go, the tab slides into the gap and
 //! everything settles with `motion.reorder`. A drop among the pinned tabs pins, out of them
-//! unpins; Esc puts it back; dragged out of the window the tab becomes a system drag (another
-//! window or a new one, `Browser::drag_tab_out`).
+//! unpins; Esc puts it back. Dragged beyond the strip the tab stays on it (it follows the
+//! pointer sideways only): no window is made or joined by dragging.
 
 use axion_compositor::Rect as Frame;
 use axion_config::{Config, TabBarStyle};
@@ -35,7 +35,7 @@ use axion_ui::taffy;
 use super::toolbar::{self, Address};
 use super::{Browser, Msg as ScreenMsg, WindowView};
 use crate::chrome::{KitSlot, SidebarRow};
-use crate::tabdrag::{Target, Zone, bar_target_at, drag_zone, landing_slot};
+use crate::tabdrag::{Target, bar_target_at, landing_slot};
 
 /// The tab bar's own messages.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,9 +107,6 @@ pub(crate) struct Dragging {
     pub pos: [f32; 2],
     /// The pointer's place on the tab when the drag began (pt from its top-left).
     pub grab: [f32; 2],
-    /// Pulled off the strip (`tabs.tear_off_distance`): it floats at the pointer and the
-    /// others close the gap; let go, it opens in a window of its own.
-    pub torn: bool,
 }
 
 /// Where a dragged tab would land: the gap's slot among the other tabs (see
@@ -118,15 +115,6 @@ pub(crate) struct Dragging {
 pub(crate) struct Landing {
     pub slot: usize,
     pub target: (usize, Option<u32>),
-}
-
-/// A tab of another window hovering over this strip (see `crate::window_registry`): a gap opens
-/// where it would be adopted and its pill shows there.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct External {
-    /// The pointer's place along the strip (window pt).
-    pub x: f32,
-    pub title: String,
 }
 
 /// The tab bar's widths (pt), from `[layout]` and `controls.tab_bar`.
@@ -163,10 +151,6 @@ pub(crate) struct State {
     pub bar_fill: Option<[f32; 4]>,
     /// The separate strip is heading in (not a lone tab).
     pub strip_in: bool,
-    /// The torn tab's window shows and follows the pointer: no floating copy here.
-    pub tear_window: bool,
-    /// A tab of another window is over the strip.
-    pub external: Option<External>,
     /// The layout style is the compact one (the target of a switch that may still be sliding).
     pub compact_style: bool,
     pub metrics: Metrics,
@@ -194,9 +178,7 @@ pub(crate) fn state(b: &Browser) -> State {
         settling: b.bar_settling,
         hold: b.tab_hold,
         strip_in: b.chrome.strip_aimed_in(),
-        tear_window: b.tear_window_shown(),
         compact_style: config.layout.tab_bar == TabBarStyle::Compact,
-        external: b.incoming.as_ref().map(|i| External { x: i.at.0, title: i.title.clone() }),
         metrics: metrics(config),
         ..State::default()
     };
@@ -323,22 +305,14 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     let target = if s.strip_in { 1.0 } else { 0.0 };
     let reveal = ui.animated(STRIP_REVEAL, target, reveal_token);
     let content = ui.animated(STRIP_CONTENT, target, content_token);
-    let Some(slot) = s.slot else {
-        // The compact bar's tabs are the toolbar's; one torn off floats here all the same.
-        torn_tab(ui, s);
-        return;
-    };
+    let Some(slot) = s.slot else { return };
     let t = ui.theme().theme.controls.tab_bar.clone();
     let slot = strip_of(slot, &t);
     let cell_h = t.tab_height.min(slot.size.y);
     let room = (slot.size.x - 2.0 * t.inset_x).max(0.0);
     let chips_w = s.chips.len() as f32 * chip_width(ui, s);
     let pinned = s.tabs.iter().filter(|t| t.pinned).count();
-    // A tab of another window hovering here takes a place too: the others make room for it.
-    let extra = usize::from(s.external.is_some());
-    let w0 = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
-    let w =
-        separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned + extra, pinned, cell_h, s.hold);
+    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
     // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
     // them over it.
     let slide = (1.0 - content.clamp(0.0, 1.0)) * ui.theme().theme.motion.tab_bar_slide;
@@ -351,15 +325,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         let offset = offset.clamp(0.0, max_offset);
         let track = ui.element("track").height(cell_h).grow(1.0).sense(Sense::SCROLL);
         let track = track.clip().children(|ui| {
-            // Where the hovering tab would go: by the tabs' places before it made room (so the
-            // gap opening does not move the slot under the pointer).
-            let ext = s.external.as_ref().map(|e| {
-                let widths: Vec<f32> =
-                    s.tabs.iter().map(|t| if t.pinned { w0.pinned } else { w0.tab }).collect();
-                let start = slot.origin.x + t.inset_x + chips_w - offset;
-                (crate::window_registry::slot_at(e.x, start, &widths), e)
-            });
-            ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot, ext))
+            ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot))
                 .height(cell_h)
                 .scroll_offset([offset, slide])
                 .opacity(content)
@@ -411,7 +377,6 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         // Its glass (the selected tab) shows the tabs under it, never the page beside the bar.
         .backdrop_clip()
         .opacity(strip_alpha);
-    torn_tab(ui, s);
 }
 
 /// The strip in its row `slot`: inset by `strip_inset_x` / `strip_inset_y` (Safari's strip
@@ -473,23 +438,14 @@ fn chip_width(ui: &Ui<ScreenMsg>, s: &State) -> f32 {
 }
 
 /// The separate strip's tabs (and chips), with the dragged one floating at the pointer.
-fn tab_row(
-    ui: &mut Ui<ScreenMsg>,
-    s: &State,
-    w: Widths,
-    cell_h: f32,
-    offset: f32,
-    slot: Frame,
-    ext: Option<(usize, &External)>,
-) {
+fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f32, slot: Frame) {
     let chip_w = chip_width(ui, s);
     let chips_w = chip_w * s.chips.len() as f32;
     let dragging = s.drag.and_then(|d| s.tabs.iter().position(|t| t.view == d.view).map(|i| (i, d)));
-    // Where the dragged tab would land, and the row with a gap there (none while it is torn
-    // off: the others close up).
+    // Where the dragged tab would land, and the row with a gap there.
     let hysteresis = ui.theme().theme.controls.tab_bar.drag_hysteresis;
     let landing = dragging.map(|(i, d)| landing_of(s, w, chips_w, i, d, hysteresis));
-    let gap_at = landing.filter(|_| !dragging.is_some_and(|(_, d)| d.torn)).map(|l| l.slot);
+    let gap_at = landing.map(|l| l.slot);
     let mut shown = 0;
     let neighbours_quiet = quiet_neighbours(ui, s, "tabbar/track/tabs");
     selection_pills(ui, s, w, chips_w, cell_h, dragging.map(|(i, _)| i), gap_at);
@@ -510,9 +466,6 @@ fn tab_row(
         }
         if dragging.is_some_and(|(i, _)| i == k) {
             continue;
-        }
-        if ext.is_some_and(|(at, _)| at == shown) {
-            ui.element("ext-gap").width(w.tab).height(cell_h);
         }
         if let Some((i, _)) = dragging.filter(|_| gap_at == Some(shown)) {
             let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
@@ -539,29 +492,6 @@ fn tab_row(
         tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, lift, landing);
         shown += 1;
     }
-    if let Some((at, e)) = ext {
-        if at >= shown {
-            ui.element("ext-gap").width(w.tab).height(cell_h);
-        }
-        // Its pill floats over the gap, like a dragged tab does.
-        let before: f32 = s.tabs.iter().take(at).map(|t| if t.pinned { w.pinned } else { w.tab }).sum();
-        let inset = ui.theme().theme.controls.tab_bar.inset_x;
-        let x = slot.origin.x + inset + before - offset;
-        let y = slot.origin.y + (slot.size.y - cell_h) / 2.0;
-        let pill = Tab {
-            view: ViewId(u32::MAX - 1),
-            index: usize::MAX,
-            title: e.title.clone(),
-            favicon: None,
-            active: true,
-            pinned: false,
-            audio: None,
-            recording: None,
-            group: None,
-            group_color: None,
-        };
-        tab_widget(ui, s, &pill, w.tab, cell_h, w.titles, false, Some([x, y]), Lift::Lifted, None);
-    }
     if let Some((i, d)) = dragging {
         if gap_at.is_some_and(|g| g >= shown) {
             let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
@@ -575,10 +505,7 @@ fn tab_row(
         let x =
             (slot.origin.x + inset + x0 + d.dx - offset).clamp(slot.origin.x, slot.origin.x + inset + room);
         let y = slot.origin.y + (slot.size.y - cell_h) / 2.0;
-        // Torn off, the strip clips it: it is drawn at the pointer outside the strip
-        // ([`torn_tab`]) and stays here unseen, the widget that gets the drag.
-        let lift = if d.torn { Lift::Hidden } else { Lift::Lifted };
-        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), lift, landing);
+        tab_widget(ui, s, &s.tabs[i], width, cell_h, w.titles, false, Some([x, y]), Lift::Lifted, landing);
     }
 }
 
@@ -722,53 +649,16 @@ fn frame(r: &Response) -> Frame {
     Frame::new(r.rect.x, r.rect.y, r.rect.w, r.rect.h)
 }
 
-/// One tab: glass pill when selected, hover shine, close at the left on hover, favicon and title
-/// centred, speaker at the right; `at`: floating there (dragged).
-/// The opacity of a hidden tab (not a look: it is not drawn at all).
-const UNSEEN: f32 = 0.0;
-
 /// How a tab lies on the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lift {
     Flat,
     /// Dragged or settling: floating glass above the others.
     Lifted,
-    /// Torn off: drawn elsewhere, unseen here.
-    Hidden,
 }
 
-/// The tab torn off the strip, at the pointer where it was grabbed (anywhere in the window,
-/// above everything of the strip).
-fn torn_tab(ui: &mut Ui<ScreenMsg>, s: &State) {
-    if s.tear_window {
-        return;
-    }
-    let Some((tab, d)) =
-        s.drag.filter(|d| d.torn).and_then(|d| Some((s.tabs.iter().find(|t| t.view == d.view)?, d)))
-    else {
-        return;
-    };
-    let t = ui.theme().theme.controls.tab_bar.clone();
-    let (width, cell_h, titles) = match s.slot.map(|slot| strip_of(slot, &t)) {
-        Some(slot) => {
-            let cell_h = t.tab_height.min(slot.size.y);
-            let room = (slot.size.x - 2.0 * t.inset_x).max(0.0);
-            let pinned = s.tabs.iter().filter(|t| t.pinned).count();
-            let w = separate_widths(&s.metrics, room, s.tabs.len() - pinned, pinned, cell_h, s.hold);
-            (if tab.pinned { w.pinned } else { w.tab }, cell_h, w.titles)
-        }
-        // Compact: a tab of the smallest width that still shows its title.
-        None => {
-            let h = ui.theme().layout.capsule_height;
-            (if tab.pinned { h } else { s.metrics.min }, h, true)
-        }
-    };
-    let at = [d.pos[0] - d.grab[0], d.pos[1] - d.grab[1]];
-    ui.row("tabbar-torn", |ui| {
-        tab_widget(ui, s, tab, width, cell_h, titles, false, Some(at), Lift::Lifted, None);
-    });
-}
-
+/// One tab: glass pill when selected, hover shine, close at the left on hover, favicon and title
+/// centred, speaker at the right; `at`: floating there (dragged).
 #[allow(clippy::too_many_arguments)]
 fn tab_widget(
     ui: &mut Ui<ScreenMsg>,
@@ -961,7 +851,6 @@ fn tab_widget(
         }
     });
     let b = if tab.pinned { b.tooltip(&tab.title) } else { b };
-    let b = if lift == Lift::Hidden { b.opacity(UNSEEN) } else { b };
     let r = b.response();
     tab_events(ui, s, tab, &r, width, landing);
 }
@@ -1251,7 +1140,6 @@ impl Browser {
                     start: start.into(),
                     pos: pos.into(),
                     grab: grab.into(),
-                    torn: self.bar_zone(pos) == Zone::TornOff,
                 };
                 self.bar_drag(drag, landing, released);
             }
@@ -1265,32 +1153,12 @@ impl Browser {
         }
     }
 
-    /// Where a tab dragged out of the bar is at `p` (window pt): over the strip (the toolbar
-    /// row for the compact bar), torn off it, or out of the window.
-    pub(crate) fn bar_zone(&self, p: glam::Vec2) -> Zone {
-        let slot = if self.config.layout.tab_bar == TabBarStyle::Separate {
-            KitSlot::TabBar
-        } else {
-            KitSlot::Toolbar
-        };
-        let Some(home) = self.chrome.kit_slot(&self.ui, slot) else { return Zone::Home };
-        let tabs = &self.config.tabs;
-        let torn = self.bar_drag.is_some_and(|d| d.torn);
-        drag_zone(
-            home,
-            self.logical_size(),
-            p,
-            crate::tabdrag::tear_distance(tabs, torn),
-            tabs.drag_out_distance,
-        )
-    }
-
     /// A tab of the bar is dragged (or let go).
     fn bar_drag(&mut self, drag: Dragging, landing: Landing, released: bool) {
         let view = drag.view;
         self.tab_hold = None;
         if self.bar_drag_out == Some(view) {
-            // It left the window as a system drag: the release is not a drop.
+            // The drag was cancelled (Escape): the release is not a drop.
             if released {
                 self.bar_drag_out = None;
             }
@@ -1300,29 +1168,11 @@ impl Browser {
             if self.bar_drag.is_none() {
                 tracing::debug!(?view, "tab drag started (bar)");
             }
-            if drag.torn != self.bar_drag.is_some_and(|d| d.torn) {
-                tracing::debug!(?view, torn = drag.torn, "tab drag: torn off the bar, or back on it");
-            }
             self.bar_drag = Some(drag);
-            self.tear_drag(view, drag.start.into(), drag.pos.into(), drag.torn);
             return;
         }
         self.bar_drag = None;
         self.bar_settling = Some((view, true));
-        if self.tear_released(view) {
-            // A window of its own has the tab (it follows the pointer, or opens now).
-            self.tabs_changed = true;
-            return;
-        }
-        if crate::tabdrag::release_action(if drag.torn { Zone::TornOff } else { Zone::Home })
-            == crate::tabdrag::Release::NewWindow
-        {
-            // Let go off the strip: the tab opens in a window of its own there.
-            let place = self.torn_off_place(drag.start.into(), drag.pos.into());
-            self.open_tab_in_new_window(view, self.private_mode, place);
-            self.tabs_changed = true;
-            return;
-        }
         let target = landing.target;
         let private = self.private_mode;
         let Some(from) = self.tabs.index_of(view) else { return };
@@ -1360,29 +1210,6 @@ impl Browser {
     /// The bar's dragged tab, for the view.
     pub(crate) fn toolbar_ui_drag(&self) -> Option<Dragging> {
         self.bar_drag
-    }
-
-    /// The bar's tabs where the kit laid them out (pt): drop places for tabs handed over from
-    /// another window.
-    pub(crate) fn bar_tab_rows(&self) -> Vec<SidebarRow> {
-        let compact = self.config.layout.tab_bar == TabBarStyle::Compact;
-        self.tabs
-            .all()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, tab)| {
-                let path = if compact && i == self.tabs.active_index() {
-                    toolbar::ADDRESS.to_owned()
-                } else if compact {
-                    let side = if i < self.tabs.active_index() { "tabs-before" } else { "tabs-after" };
-                    format!("toolbar/content/{side}/tab-{}", tab.view.0)
-                } else {
-                    format!("tabbar/track/tabs/tab-{}", tab.view.0)
-                };
-                let frame = self.kit_frame_of(&path)?;
-                Some(SidebarRow { view: tab.view, frame, index: i, group: tab.group })
-            })
-            .collect()
     }
 }
 
@@ -1546,11 +1373,10 @@ mod tests {
         assert!(!msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Close(..)))), "{msgs:?}");
     }
 
-    /// A tab pulled down off the strip reports where the pointer is (the browser tears it off
-    /// there); torn off, it floats at the pointer outside the strip's clip while the widget
-    /// that has the drag stays unseen in the strip.
+    /// A tab pulled down off the strip stays on it (it follows the pointer sideways only, with
+    /// a gap where it would land): there is no window to drop it on.
     #[test]
-    fn a_tab_dragged_off_the_strip_floats_at_the_pointer() {
+    fn a_tab_dragged_off_the_strip_stays_on_it() {
         use axion_kit::{InputEvent, PointerButton};
         let mut rig = Rig::new(bar_state(3));
         let tab = rig.rect("tabbar/track/tabs/tab-2");
@@ -1568,17 +1394,20 @@ mod tests {
         let (view, s0, pos, origin, released) = drag.expect("a drag message");
         assert_eq!((view, s0, pos, released), (ViewId(2), start, to, false));
         assert_eq!(origin, [tab.x, tab.y], "the tab's place when the drag began");
-        // The browser found it torn off.
         let grab = [start[0] - origin[0], start[1] - origin[1]];
-        rig.s.drag = Some(Dragging { view, dx: 40.0, slot: 1, start, pos: to, grab, torn: true });
+        rig.s.drag = Some(Dragging { view, dx: 40.0, slot: 1, start, pos: to, grab });
         rig.frame();
         rig.frame();
-        let torn = rig.rect("tabbar-torn/tab-2");
-        assert_eq!([torn.x, torn.y], [to[0] - grab[0], to[1] - grab[1]], "under the pointer as grabbed");
-        assert!(rig.ui.rect_of(Ui::<ScreenMsg>::key_for("tabbar/track/tabs/tab-2")).is_some(), "still there");
-        // No gap among the others: tab 3 moved up next to tab 1.
-        let (one, three) = (rig.rect("tabbar/track/tabs/tab-1"), rig.rect("tabbar/track/tabs/tab-3"));
-        assert!((three.x - (one.x + one.w)).abs() < 1.0 || rig.ui.wants_frame(rig.t), "{one:?} {three:?}");
+        let strip = rig.rect("tabbar");
+        let dragged = rig.rect("tabbar/track/tabs/tab-2");
+        assert!(
+            dragged.y >= strip.y - 1.0 && dragged.y + dragged.h <= strip.y + strip.h + 1.0,
+            "it does not follow the pointer off the strip: {dragged:?} in {strip:?}"
+        );
+        assert!(
+            rig.ui.key_paths().contains(&"tabbar/track/tabs/drop-gap".to_owned()),
+            "a gap where it lands"
+        );
         let msgs = rig.input(InputEvent::PointerButton { button: PointerButton::Primary, pressed: false });
         assert!(
             msgs.iter().any(|m| matches!(m, ScreenMsg::TabBar(Msg::Drag { released: true, .. }))),
@@ -1650,44 +1479,6 @@ mod tests {
 
     /// The strip's height eases from full to nothing and back with `motion.tab_bar`: it only
     /// ever moves one way, ends exactly on its resting value and the contents fade with it.
-    /// A tab of another window hovering over the strip opens a gap at its slot and the others
-    /// make room; its pill floats over the gap.
-    #[test]
-    fn a_tab_of_another_window_opens_a_gap_at_its_slot() {
-        let mut rig = Rig::new(bar_state(3));
-        let before: Vec<f32> = (1..=3).map(|i| rig.rect(&format!("tabbar/track/tabs/tab-{i}")).w).collect();
-        // Over the second tab's right half: the slot is between tab 2 and tab 3.
-        let x = rig.rect("tabbar/track/tabs/tab-2").x + before[1] * 0.75;
-        rig.s.external = Some(External { x, title: "Dragged".into() });
-        for _ in 0..40 {
-            rig.frame();
-        }
-        let gap = rig.rect("tabbar/track/tabs/ext-gap");
-        let (t2, t3) = (rig.rect("tabbar/track/tabs/tab-2"), rig.rect("tabbar/track/tabs/tab-3"));
-        assert!(gap.x >= t2.x + t2.w - 0.5 && gap.x + gap.w <= t3.x + 0.5, "the gap lies between 2 and 3");
-        let after: Vec<f32> = (1..=3).map(|i| rig.rect(&format!("tabbar/track/tabs/tab-{i}")).w).collect();
-        assert!(after.iter().zip(&before).all(|(a, b)| a < b), "the tabs make room: {after:?} < {before:?}");
-        assert!((gap.w - after[0]).abs() < 1.0, "the gap is a tab wide");
-        // The pointer far left: before the first tab; far right: after the last.
-        rig.s.external = Some(External { x: 2.0, title: "Dragged".into() });
-        for _ in 0..40 {
-            rig.frame();
-        }
-        assert!(rig.rect("tabbar/track/tabs/ext-gap").x < rig.rect("tabbar/track/tabs/tab-1").x);
-        rig.s.external = Some(External { x: 990.0, title: "Dragged".into() });
-        for _ in 0..40 {
-            rig.frame();
-        }
-        assert!(rig.rect("tabbar/track/tabs/ext-gap").x > rig.rect("tabbar/track/tabs/tab-3").x);
-        // It leaves: the tabs have their width back.
-        rig.s.external = None;
-        for _ in 0..40 {
-            rig.frame();
-        }
-        let back: Vec<f32> = (1..=3).map(|i| rig.rect(&format!("tabbar/track/tabs/tab-{i}")).w).collect();
-        assert_eq!(back, before);
-    }
-
     #[test]
     fn the_strip_eases_its_height_in_and_out() {
         let mut rig = Rig::new(bar_state(3));

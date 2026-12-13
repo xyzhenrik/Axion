@@ -605,8 +605,6 @@ pub const CONFIG_ONLY: &[ConfigKey] = &[
     key("layout.hide_single_tab_bar", tr_mark("Hide the tab bar with a single tab"), ""),
     key("tabs.show_audio_indicator", tr_mark("Speaker on audible tabs"), ""),
     key("tabs.remember_site_mute", tr_mark("Remember muted sites"), ""),
-    key("tabs.drag_out_links", tr_mark("Drag tabs out as links"), ""),
-    key("tabs.drag_out_image", tr_mark("Drag preview of tabs"), ""),
     key("home.live_wallpapers", tr_mark("Live wallpapers"), ""),
     key("home.neutral_ground", tr_mark("Chrome colour as background"), ""),
     key("media.fullscreen_title", tr_mark("Title in fullscreen"), ""),

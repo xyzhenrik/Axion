@@ -102,7 +102,6 @@ mod sync;
 mod tabclose;
 mod tabdrag;
 mod tabs;
-mod tabtear;
 mod texture_views;
 mod tile_icons;
 mod toolbar_items;
@@ -113,7 +112,6 @@ mod update_alert;
 mod url;
 mod web_select;
 mod window_frame;
-mod window_registry;
 mod window_resize;
 mod zoom;
 
@@ -172,11 +170,6 @@ fn main() -> Result<()> {
         new_window: args.iter().any(|a| a == "--new-window"),
         private_window: args.iter().any(|a| a == "--private-window"),
         adopt: args.iter().find_map(|a| a.strip_prefix("--adopt-tab=")).map(Into::into),
-        hold_adopt: args.iter().any(|a| a == "--hold-adopt"),
-        follow_grab: args.iter().find_map(|a| a.strip_prefix("--follow-drag=")).and_then(|s| {
-            let (x, y) = s.split_once(',')?;
-            Some((x.parse().ok()?, y.parse().ok()?))
-        }),
         account: args.iter().find_map(|a| a.strip_prefix("--account=")).map(str::to_owned),
         onboarding: args.iter().any(|a| a == "--onboarding"),
         bench_resize: args.iter().any(|a| a == "--bench-resize"),

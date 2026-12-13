@@ -35,8 +35,6 @@ impl Browser {
             return false;
         }
         tracing::info!(path = %path.display(), "file drag out started");
-        // The outcome is of no interest: the file stays where it is either way.
-        self.dragged_out = None;
         // The system has the pointer now: the button-up never reaches the window, so the kit
         // lets go of the press here (no click comes of it).
         let p = self.pointer.unwrap_or_default();

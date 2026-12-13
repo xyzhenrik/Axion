@@ -20,6 +20,11 @@
 - The Liquid Glass settings page, the glass/flat choice, Reduce Motion / Reduce Transparency, the
   tab-closing animation, the scrolling Now Playing title and the welcome tour's glass step.
 - The `[glass]` and `[motion]` config sections and the related keys. Older config files still load.
+- Dragging a tab out of its window (tear-off into a new window, dropping it on another window's tab
+  strip, dragging its link into other apps). A dragged tab only reorders within its own tab bar or
+  sidebar list; "Open Tab in New Window" stays. The `tabs.drag_tear_window`, `tabs.drag_out_links`,
+  `drag_out_new_window`, `drag_out_distance`, `drag_out_image`, `tabs.tear_*`, `tabs.drop_on_other_windows`, `tabs.window_geometry_ms` and `tabs.merge_*` keys are
+  gone; older config files still load.
 
 ### New
 - **System notifications**: finished and failed downloads, updates, connection changes, imports and
@@ -29,7 +34,7 @@
   `[notifications]`; `updates.desktop_notification_when_focused` is gone.
 - **Drag downloads out**: a finished download's row can be dragged into a file manager or another
   app (a copy; the file stays). Config: `downloads.drag_out`.
-- **Tab hand-off between windows**: a tab dragged out of its window keeps its address, title, back/forward history, scroll position, zoom, pinned and muted state. Dropped on another Axion window of the account it is adopted there at the drop position (dropped back on its own window it just reorders); dropped on nothing it opens in a new window with that state. The source tab closes only after the receiver acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live); needs X11/XWayland drops. Config: `tabs.drag_handoff*`.
+- **Open Tab in New Window keeps the tab's state**: the new window gets the tab's address, title, back/forward history, scroll position, zoom, pinned and muted state. The source tab closes only after the new window acknowledged, so a failed hand-off never loses or duplicates a tab. The page reloads (restored, not moved live). Config: `tabs.drag_handoff*`.
 - **Internal pages and managers**: a task manager (Shift+Esc, `axion://tasks/`) with memory and CPU per
   tab and process and End process; a bookmark manager (`axion://bookmarks/`: folders, search, add,
   edit, delete, export); a flags page (`axion://flags/`: curated Chromium experiments, raw switches,

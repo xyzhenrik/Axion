@@ -89,9 +89,6 @@ pub(crate) struct Dragging {
     pub pos: [f32; 2],
     /// The pointer's place on the row when the drag began (pt from its top-left).
     pub grab: [f32; 2],
-    /// Pulled off the sidebar (`tabs.tear_off_distance`): let go, it opens in a window of its
-    /// own.
-    pub torn: bool,
 }
 
 /// A tab set whose list can be folded.
@@ -1173,24 +1170,7 @@ impl Browser {
         }
     }
 
-    /// Where a tab dragged out of the sidebar's list is at `p` (window pt).
-    pub(crate) fn sidebar_zone(&self, p: glam::Vec2) -> crate::tabdrag::Zone {
-        let Some(home) = self.chrome.kit_slot(&self.ui, KitSlot::SidebarBody) else {
-            return crate::tabdrag::Zone::Home;
-        };
-        let tabs = &self.config.tabs;
-        crate::tabdrag::drag_zone(
-            home,
-            self.logical_size(),
-            p,
-            crate::tabdrag::tear_distance(tabs, self.sidebar_drag.is_some_and(|d| d.torn)),
-            tabs.drag_out_distance,
-        )
-    }
-
-    /// A tab of the sidebar's list is dragged (or let go): it reorders within the shown set,
-    /// torn off the sidebar it opens in a window of its own, out of the window it becomes a
-    /// system drag (`Browser::drag_tab_out`).
+    /// A tab of the sidebar's list is dragged (or let go): it reorders within the shown set.
     fn sidebar_tab_drag(
         &mut self,
         view: ViewId,
@@ -1201,7 +1181,7 @@ impl Browser {
         released: bool,
     ) {
         if self.bar_drag_out == Some(view) {
-            // It left the window as a system drag: the release is not a drop.
+            // The drag was cancelled (Escape): the release is not a drop.
             if released {
                 self.bar_drag_out = None;
             }
@@ -1212,26 +1192,16 @@ impl Browser {
             return;
         }
         let grab = self.sidebar_drag.filter(|d| d.view == view).map_or(start - origin, |d| d.grab.into());
-        let torn = self.sidebar_zone(pos) == crate::tabdrag::Zone::TornOff;
-        let drag = Dragging { view, start: start.into(), pos: pos.into(), grab: grab.into(), torn };
+        let drag = Dragging { view, start: start.into(), pos: pos.into(), grab: grab.into() };
         if !released {
             if self.sidebar_drag.is_none() {
                 tracing::debug!(?view, "tab drag started (sidebar)");
             }
             self.sidebar_drag = Some(drag);
-            self.tear_drag(view, start, pos, torn);
             return;
         }
         self.sidebar_drag = None;
         self.tabs_changed = true;
-        if self.tear_released(view) {
-            return;
-        }
-        if torn {
-            let place = self.torn_off_place(start, pos);
-            self.open_tab_in_new_window(view, self.private_mode, place);
-            return;
-        }
         if let Some(from) = self.tabs.index_of(view)
             && self.tabs.move_tab(from, index)
         {

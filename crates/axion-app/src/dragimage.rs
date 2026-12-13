@@ -1,6 +1,5 @@
-//! The drag image of a tab dragged out of the window: a small rounded card of the page (a
-//! snapshot of its top, with the site icon and title below it), or, without a snapshot, just
-//! the icon, title and host. Painted on the CPU, because the system draws it (a Wayland drag
+//! The drag image of a downloaded file dragged out of the window: a capsule with a sheet of
+//! paper and the file's name. Painted on the CPU, because the system draws it (a Wayland drag
 //! icon surface, an X11 window), far from our GPU frame.
 
 use axion_compositor::glyphon::{
@@ -10,138 +9,14 @@ use image::RgbaImage;
 
 use crate::platform::dragout::Image;
 
-/// Card geometry and look, in logical px (everything is scaled by [`Spec::scale`]).
-const RADIUS: f32 = 12.0;
 const BORDER: f32 = 1.0;
-/// Height of the preview as a part of the card's width.
-pub const PREVIEW_ASPECT: f32 = 0.62;
-/// Height of the strip below a preview (icon and title).
-const STRIP_HEIGHT: f32 = 32.0;
 const STRIP_PADDING: f32 = 10.0;
-const STRIP_ICON: f32 = 16.0;
 const STRIP_TEXT: f32 = 12.0;
-/// The card without a preview: padding, icon side, text sizes.
-const BARE_PADDING: f32 = 12.0;
-const BARE_ICON: f32 = 28.0;
-const BARE_TITLE: f32 = 13.0;
-const BARE_HOST: f32 = 11.0;
 const GAP: f32 = 8.0;
-/// Where the pointer sits on the card, from its top-left corner.
+/// Where the pointer sits on the image, from its top-left corner.
 const HOTSPOT: (f32, f32) = (14.0, 12.0);
-/// The shortest card width that still lays out.
+/// The shortest image width that still lays out.
 const MIN_WIDTH: f32 = 96.0;
-
-/// What the card shows.
-pub struct Spec<'a> {
-    /// The card's width (logical px).
-    pub width: f32,
-    /// Buffer scale: the card is painted at this many pixels per logical px.
-    pub scale: u32,
-    /// 0 (invisible) to 1 (solid).
-    pub opacity: f32,
-    pub dark: bool,
-    pub title: &'a str,
-    pub host: &'a str,
-    /// The page as it looks now (any size; its top-left part is shown).
-    pub snapshot: Option<&'a RgbaImage>,
-    pub icon: Option<&'a RgbaImage>,
-    pub font_family: &'a str,
-}
-
-/// Paints the card.
-pub fn render(spec: &Spec, fonts: &mut FontSystem) -> Image {
-    let s = spec.scale.max(1) as f32;
-    let width = spec.width.max(MIN_WIDTH);
-    let preview = spec.snapshot.map(|_| width * PREVIEW_ASPECT);
-    let height = match preview {
-        Some(p) => p + STRIP_HEIGHT,
-        None => BARE_ICON + 2.0 * BARE_PADDING,
-    };
-    let (w, h) = ((width * s).round() as u32, (height * s).round() as u32);
-    let (ground, ink, dim, edge) = palette(spec.dark);
-    let mut card = RgbaImage::from_fn(w, h, |_, _| image::Rgba([ground[0], ground[1], ground[2], 255]));
-    let mut swash = SwashCache::new();
-
-    match (spec.snapshot, preview) {
-        (Some(snapshot), Some(preview)) => {
-            let (pw, ph) = (w, (preview * s).round() as u32);
-            let shot = cover(snapshot, pw, ph);
-            image::imageops::overlay(&mut card, &shot, 0, 0);
-            // A hairline between the preview and the strip.
-            let line = (s.round() as u32).max(1);
-            for y in ph..(ph + line).min(h) {
-                for x in 0..w {
-                    blend(&mut card, x as i32, y as i32, edge, 0.12);
-                }
-            }
-            let pad = STRIP_PADDING * s;
-            let icon_side = (STRIP_ICON * s).round() as u32;
-            let mid = ph as f32 + (h - ph) as f32 / 2.0;
-            let mut text_x = pad;
-            if let Some(icon) = spec.icon {
-                let icon = fit(icon, icon_side);
-                let (ix, iy) = (pad as i64, (mid - icon_side as f32 / 2.0).round() as i64);
-                image::imageops::overlay(&mut card, &icon, ix, iy);
-                text_x += icon_side as f32 + GAP * s * 0.75;
-            }
-            let title = if spec.title.is_empty() { spec.host } else { spec.title };
-            let max_w = w as f32 - text_x - pad;
-            text(
-                &mut card,
-                fonts,
-                &mut swash,
-                spec.font_family,
-                title,
-                (STRIP_TEXT * s, 500),
-                max_w,
-                (text_x, mid),
-                ink,
-            );
-        }
-        _ => {
-            let pad = BARE_PADDING * s;
-            let icon_side = (BARE_ICON * s).round() as u32;
-            let mut text_x = pad;
-            if let Some(icon) = spec.icon {
-                let icon = fit(icon, icon_side);
-                image::imageops::overlay(&mut card, &icon, pad as i64, pad as i64);
-                text_x += icon_side as f32 + GAP * s;
-            }
-            let max_w = w as f32 - text_x - pad;
-            let title = if spec.title.is_empty() { spec.host } else { spec.title };
-            let (t, hs) = (BARE_TITLE * s, BARE_HOST * s);
-            let block = t * 1.25 + hs * 1.25 + 2.0 * s;
-            let top = (h as f32 - block) / 2.0;
-            text(
-                &mut card,
-                fonts,
-                &mut swash,
-                spec.font_family,
-                title,
-                (t, 600),
-                max_w,
-                (text_x, top + t * 0.625),
-                ink,
-            );
-            if !spec.host.is_empty() && spec.host != title {
-                let y = top + t * 1.25 + 2.0 * s + hs * 0.625;
-                text(
-                    &mut card,
-                    fonts,
-                    &mut swash,
-                    spec.font_family,
-                    spec.host,
-                    (hs, 400),
-                    max_w,
-                    (text_x, y),
-                    dim,
-                );
-            }
-        }
-    }
-
-    finish(&card, s, RADIUS * s, spec.opacity.clamp(0.0, 1.0), edge)
-}
 
 /// The capsule's height, its file glyph and its widest.
 const FILE_HEIGHT: f32 = 36.0;
@@ -232,19 +107,6 @@ fn palette(dark: bool) -> ([u8; 3], [u8; 3], [u8; 3], [u8; 3]) {
     } else {
         ([248, 248, 250], [28, 28, 30], [110, 110, 118], [0, 0, 0])
     }
-}
-
-/// Scales `src` to cover `w` x `h`, keeping the top-left part (a page's top is what identifies it).
-fn cover(src: &RgbaImage, w: u32, h: u32) -> RgbaImage {
-    let (sw, sh) = src.dimensions();
-    if sw == 0 || sh == 0 || w == 0 || h == 0 {
-        return RgbaImage::new(w.max(1), h.max(1));
-    }
-    let k = (w as f32 / sw as f32).max(h as f32 / sh as f32);
-    let (cw, ch) =
-        (((w as f32 / k).round() as u32).clamp(1, sw), ((h as f32 / k).round() as u32).clamp(1, sh));
-    let cropped = image::imageops::crop_imm(src, 0, 0, cw, ch).to_image();
-    image::imageops::resize(&cropped, w, h, image::imageops::FilterType::Triangle)
 }
 
 /// Scales an icon into a `side` x `side` square, keeping its proportions.
@@ -363,36 +225,6 @@ fn finish(card: &RgbaImage, s: f32, radius: f32, opacity: f32, edge: [u8; 3]) ->
 mod tests {
     use super::*;
 
-    fn spec<'a>(snapshot: Option<&'a RgbaImage>, icon: Option<&'a RgbaImage>) -> Spec<'a> {
-        Spec {
-            width: 200.0,
-            scale: 2,
-            opacity: 0.9,
-            dark: false,
-            title: "A long page title that cannot possibly fit on a single short line of the card",
-            host: "example.com",
-            snapshot,
-            icon,
-            font_family: "sans-serif",
-        }
-    }
-
-    #[test]
-    fn card_with_a_snapshot_is_rounded_and_premultiplied() {
-        let shot = RgbaImage::from_pixel(800, 600, image::Rgba([200, 30, 30, 255]));
-        let icon = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 255, 255]));
-        let img = render(&spec(Some(&shot), Some(&icon)), &mut FontSystem::new());
-        assert_eq!((img.width, img.height), (400, ((200.0 * PREVIEW_ASPECT + STRIP_HEIGHT) * 2.0) as u32));
-        assert_eq!(img.bgra.len(), (img.width * img.height * 4) as usize);
-        // The corner is transparent, the preview's middle is the snapshot at the card's opacity.
-        assert_eq!(img.bgra[3], 0);
-        let mid = ((60 * img.width + 200) * 4) as usize;
-        assert_eq!(img.bgra[mid + 3], (0.9f32 * 255.0).round() as u8);
-        assert!(img.bgra[mid + 2] > img.bgra[mid], "red channel leads: {:?}", &img.bgra[mid..mid + 4]);
-        // Premultiplied: no colour above its alpha.
-        assert!(img.bgra.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
-    }
-
     #[test]
     fn a_file_is_a_capsule_as_wide_as_its_name() {
         let spec = |name| FileSpec {
@@ -410,12 +242,5 @@ mod tests {
         assert!(short.width < long.width && long.width <= (FILE_MAX_WIDTH * 2.0).ceil() as u32);
         assert_eq!(short.bgra.len(), (short.width * short.height * 4) as usize);
         assert_eq!(short.bgra[3], 0, "the corner is round");
-    }
-
-    #[test]
-    fn card_without_a_snapshot_is_a_bare_title_card() {
-        let img = render(&spec(None, None), &mut FontSystem::new());
-        assert_eq!(img.height, ((BARE_ICON + 2.0 * BARE_PADDING) * 2.0) as u32);
-        assert!(img.hotspot.0 > 0 && img.hotspot.1 > 0);
     }
 }

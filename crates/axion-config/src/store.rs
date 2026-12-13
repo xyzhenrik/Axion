@@ -137,6 +137,26 @@ const REMOVED_KEYS: &[(&str, &str)] = &[
     ("controls.dialogs", "list_width"),
     ("controls.dialogs", "list_height"),
     ("controls.dialogs", "list_row_height"),
+    // Dragging a tab out of the window (tear-off, drop on another window, system drag of its
+    // link) is gone: a dragged tab only reorders within its own tab bar or sidebar list.
+    ("tabs", "drag_out_links"),
+    ("tabs", "drag_out_new_window"),
+    ("tabs", "drag_handoff_ack_ms"),
+    ("tabs", "drag_out_distance"),
+    ("tabs", "tear_off_distance"),
+    ("tabs", "tear_off_hysteresis"),
+    ("tabs", "drag_tear_window"),
+    ("tabs", "drag_prewarm_window"),
+    ("tabs", "tear_reveal_settle_ms"),
+    ("tabs", "tear_poll_ms"),
+    ("tabs", "tear_hold_limit_s"),
+    ("tabs", "drop_on_other_windows"),
+    ("tabs", "window_geometry_ms"),
+    ("tabs", "merge_hover_ms"),
+    ("tabs", "merge_hover_timeout_ms"),
+    ("tabs", "merge_ready_wait_ms"),
+    ("tabs", "drag_out_image"),
+    ("tabs", "drag_out_image_width"),
 ];
 
 /// Whole tables that no longer exist (dotted paths for nested ones): Axion shows no
@@ -571,6 +591,25 @@ mod tests {
         assert!(config.preferences.accessibility.reduce_motion, "the old switch moved");
         assert_eq!(config.glass, crate::Glass::default());
         assert_eq!(config.motion, crate::Motion::default());
+        std::fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_the_removed_tab_drag_out_keys_still_loads() {
+        let paths = ConfigPaths::in_dir(temp_dir("tab-drag-out"));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(
+            &paths.config,
+            "[tabs]\ndrag_tear_window = false\ndrag_out_links = true\ndrag_out_new_window = false\n\
+             tear_off_distance = 30.0\ndrop_on_other_windows = false\nmerge_hover_ms = 10\n\
+             drag_out_image = false\ndrag_threshold = 9.0\n",
+        )
+        .unwrap();
+        let config = load_config(&paths).unwrap();
+        assert_eq!(config.tabs.drag_threshold, 9.0, "the other keys still count");
+        save_config(&paths, &config).unwrap();
+        let text = std::fs::read_to_string(&paths.config).unwrap();
+        assert!(!text.contains("tear") && !text.contains("merge_hover"), "{text}");
         std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 

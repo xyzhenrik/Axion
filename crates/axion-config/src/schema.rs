@@ -2574,90 +2574,31 @@ pub struct Tabs {
     /// the pointer leaves the bar, so the next close button stays under the pointer.
     #[serde(alias = "keep_widths_while_closing")]
     pub keep_width_while_closing: bool,
-    /// Dragging a tab out of the window into another app drops its link there (a text field gets
-    /// the address). Off (default): other apps get nothing to paste, so letting go outside Axion
-    /// is free for `drag_out_new_window`.
-    pub drag_out_links: bool,
-    /// A tab dragged out of the window and dropped where nothing takes it (the desktop, an app
-    /// without a matching drop target) opens in a new Axion window.
-    pub drag_out_new_window: bool,
-    /// A tab dragged out of the window travels with its state (address, title, back/forward
-    /// history, scroll position, zoom, pinned, muted): dropped on another Axion window of the
-    /// account it is adopted there, dropped elsewhere it opens in a new window with that state.
-    /// The source tab goes only after the receiver acknowledged. Off: only the address travels.
-    /// Not for private tabs. Works where the display server delivers drops (X11/XWayland).
+    /// "Open Tab in New Window" moves the tab with its state (address, title, back/forward
+    /// history, scroll position, zoom, pinned, muted): the new window adopts it and the source
+    /// tab goes only after the new window acknowledged. Off: the new window just opens the
+    /// address. Not for private tabs unless `drag_handoff_private`.
     pub drag_handoff: bool,
     /// The hand-off carries the back/forward list (replayed in the receiving tab: the pages load
     /// once more, in the background, until the tab stands on the current one).
     pub drag_handoff_history: bool,
     /// At most this many history entries travel (the ones around the current page).
     pub drag_handoff_history_max: u32,
-    /// A drop on another app waits this long (ms) for an Axion window to acknowledge; no answer
-    /// means nobody adopted the tab and it stays where it is.
-    pub drag_handoff_ack_ms: u32,
     /// The hand-off carries the cookies of the sites the tab visited (logins survive the move
     /// to a window with its own Chromium profile).
     pub drag_handoff_cookies: bool,
     /// At most this many cookies travel with a tab.
     pub drag_handoff_cookies_max: u32,
-    /// Private tabs may be dragged out into a new private window (or onto another private
-    /// window). The record, with the tab's cookies, is a file in the profile (owner only) that
+    /// A private tab may move into a new private window ("Open Tab in New Window"). The record, with the tab's cookies, is a file in the profile (owner only) that
     /// is removed as soon as the move is answered.
     pub drag_handoff_private: bool,
-    /// A new window started for a dropped tab has this long (ms) to adopt it.
+    /// A new window started for a tab has this long (ms) to adopt it.
     pub drag_handoff_new_window_ack_ms: u32,
-    /// A dragged tab counts as leaving the window once the pointer is this far outside it
-    /// (logical px).
-    pub drag_out_distance: f32,
-    /// A tab dragged this far (logical px) off the tab bar's strip or the sidebar's list, inside
-    /// the window, tears off: let go there, it opens in a window of its own at that place (as
-    /// "Open Tab in New Window"). From then on the strip shows no gap or landing slot for it.
-    /// 0: only dragging it out of the window does.
-    pub tear_off_distance: f32,
-    /// A torn-off tab goes back onto the strip (reordering again) only once it is this much
-    /// closer than `tear_off_distance` (logical px), so it does not flicker at the boundary.
-    pub tear_off_hysteresis: f32,
-    /// A tab dragged off its strip or list becomes a window of its own at once (Brave and
-    /// Chrome): no system drag-and-drop, no ghost card. Where the display server lets a
-    /// client place its windows (X11, XWayland) the window follows the pointer until the
-    /// button goes up; on native Wayland it opens where the compositor puts it when the
-    /// button goes up. Off: the older behaviour (a system drag out of the window, a window at
-    /// the place where it is let go inside it).
-    pub drag_tear_window: bool,
-    /// The new window's process starts when the tab drag starts (and quits again if the drag
-    /// ends on the strip), so it is up when the tab is torn off. Chromium needs about a second
-    /// to come up; without this the window cannot appear within a fraction of a second.
-    pub drag_prewarm_window: bool,
-    /// A window of a torn-off tab shows this long (ms) after it took the tab, at the earliest
-    /// (its toolbar lays out first); its page fills in behind it.
-    pub tear_reveal_settle_ms: u32,
-    /// How often (ms) a prepared window looks for the source's markers, and a following one
-    /// for the pointer.
-    pub tear_poll_ms: u32,
-    /// A prepared window whose tab was never torn off quits after this long (seconds), should
-    /// the source go without telling it.
-    pub tear_hold_limit_s: u32,
-    /// A torn-off tab dropped on another window's tab strip (or sidebar list) joins that
-    /// window: the windows of an account tell each other where their strips are
-    /// (`window_geometry_ms`) and the dragged tab's window asks, so the target shows the slot
-    /// and adopts the tab. Needs the pointer's place on the screen (X11, XWayland); on native
-    /// Wayland a tab can only be dropped inside its own window. Private windows only meet
-    /// private ones. Off: a torn-off tab stays a window of its own.
-    pub drop_on_other_windows: bool,
-    /// How often (ms) at most a window publishes its place and tab strip for the others.
-    pub window_geometry_ms: u32,
-    /// How often (ms) at most a dragged tab tells the window under it where it is.
-    pub merge_hover_ms: u32,
-    /// A window that stops hearing from a tab hovering over it closes its gap after this long (ms).
-    pub merge_hover_timeout_ms: u32,
-    /// A tab let go over another window waits this long (ms) for its history and cookies
-    /// before it is offered with what is there.
-    pub merge_ready_wait_ms: u32,
-    /// "Open Tab in New Window" (and a torn-off tab) waits this long (ms) for the tab's
+    /// "Open Tab in New Window" waits this long (ms) for the tab's
     /// back/forward list, scroll position and cookies: the new window starts at once and
     /// takes the tab when this has passed or everything arrived, whichever is first.
     pub new_window_state_wait_ms: u32,
-    /// "Open Tab in New Window" without a drag opens the window this far (logical px) right and
+    /// "Open Tab in New Window" opens the window this far (logical px) right and
     /// down from this one (where the desktop lets a window be placed).
     pub new_window_offset: f32,
     /// A new window made for a tab stays unseen until the tab's first picture is there; it
@@ -2666,12 +2607,7 @@ pub struct Tabs {
     /// ... and not before this long (ms) after the window took the tab, so the window's own
     /// toolbar and bars have laid out (no half-built first frame).
     pub new_window_reveal_settle_ms: u32,
-    /// A tab dragged out of the window carries a small card of the page (a preview with the
-    /// site icon and title) beside the pointer, as drag image.
-    pub drag_out_image: bool,
-    /// Width of that card (logical px).
-    pub drag_out_image_width: f32,
-    /// How opaque the card is (0 invisible .. 1 solid).
+    /// How opaque the drag image of a downloaded file is (0 invisible .. 1 solid).
     pub drag_out_image_opacity: f32,
     /// Pages draw at most this many frames per second; 0 follows the display's refresh rate.
     pub max_frame_rate: u32,
@@ -2807,35 +2743,17 @@ impl Default for Tabs {
             check_interval_seconds: 5.0,
             drag_threshold: 6.0,
             keep_width_while_closing: false,
-            drag_out_links: false,
-            drag_out_new_window: true,
             drag_handoff: true,
             drag_handoff_history: true,
             drag_handoff_history_max: 25,
-            drag_handoff_ack_ms: 3000,
             drag_handoff_cookies: true,
             drag_handoff_cookies_max: 2000,
             drag_handoff_private: true,
             drag_handoff_new_window_ack_ms: 30_000,
-            drag_out_distance: 12.0,
-            tear_off_distance: 24.0,
-            tear_off_hysteresis: 8.0,
-            drag_tear_window: true,
-            drag_prewarm_window: true,
-            tear_reveal_settle_ms: 30,
-            tear_poll_ms: 8,
-            tear_hold_limit_s: 300,
-            drop_on_other_windows: true,
-            window_geometry_ms: 250,
-            merge_hover_ms: 33,
-            merge_hover_timeout_ms: 800,
-            merge_ready_wait_ms: 800,
             new_window_state_wait_ms: 600,
             new_window_offset: 30.0,
             new_window_reveal_timeout_ms: 5000,
             new_window_reveal_settle_ms: 250,
-            drag_out_image: true,
-            drag_out_image_width: 200.0,
             drag_out_image_opacity: 0.9,
             max_frame_rate: 0,
             max_frame_rate_cap: 120,
