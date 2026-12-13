@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Touchpad gestures: a two-finger (or three-finger) sideways swipe goes back and forward with the
+  page sliding along, an arrow and a spring back or out; pinch zooms the page (Wayland), Ctrl and
+  the wheel zoom in steps. Settings › Keyboard › Trackpad, `[input]` and `[input.gestures]`.
+  (The README claimed swipes and pinching before; now it is true, with the platform limits listed.)
+
 ### Changed
 
 - The interface is plain and static: all glass, visual effects (including hover and press effects),

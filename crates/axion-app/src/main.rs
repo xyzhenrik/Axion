@@ -45,6 +45,7 @@ mod filechooser;
 mod filedrop;
 mod find;
 mod frame_rate;
+mod gestures;
 mod gpu;
 mod group_sheet;
 mod handoff;

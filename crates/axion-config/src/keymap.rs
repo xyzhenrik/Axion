@@ -172,6 +172,21 @@ impl Action {
     }
 }
 
+impl crate::GestureAction {
+    /// The keymap action a gesture runs (the same one its shortcut would). `Zoom` is the pinch's
+    /// own continuous action and `None` does nothing: neither is a command.
+    pub fn action(self) -> Option<Action> {
+        match self {
+            Self::Back => Some(Action::Back),
+            Self::Forward => Some(Action::Forward),
+            Self::TabOverview => Some(Action::TabOverview),
+            Self::PreviousTab => Some(Action::PreviousTab),
+            Self::NextTab => Some(Action::NextTab),
+            Self::None | Self::Zoom => None,
+        }
+    }
+}
+
 const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
     (Action::NewTab, "new_tab"),

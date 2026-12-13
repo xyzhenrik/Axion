@@ -28,7 +28,7 @@ use axion_kit::controls::picker::Hue;
 use axion_kit::{ColorRole, Icon, PaintOp, Ui};
 
 use super::Msg;
-use super::schema::{Ctx, Pane, PaneId, Section, custom, section};
+use super::schema::{Ctx, Pane, PaneId, Section, bind, custom, popup, section, slider, switch};
 use super::shared::{shortcut_actions, shortcut_source_group, shortcut_title};
 
 /// The action waiting for a key (its name).
@@ -58,7 +58,58 @@ pub fn pane() -> Pane {
     ];
     sections
         .extend(GROUPS.iter().map(|(key, title, draw, visible)| group_section(key, title, *draw, *visible)));
+    sections.push(trackpad());
     Pane::new(PaneId::Keyboard, tr_mark("Keyboard"), Icon::Keyboard, Hue::Graphite, sections)
+}
+
+/// What the touchpad's swipes and pinches do (`[input]`).
+fn trackpad() -> Section {
+    section(
+        "trackpad",
+        tr_mark("Trackpad"),
+        vec![
+            switch(tr_mark("Swipe to go back and forward"), bind!(input.swipe_navigation))
+                .words("gesture touchpad swipe history back forward wischen verlauf zurück vor"),
+            popup(
+                tr_mark("Swipe with"),
+                bind!(input.swipe_fingers),
+                vec![(2, tr_mark("Two Fingers")), (3, tr_mark("Three Fingers"))],
+            )
+            .words("fingers finger touchpad gesture zwei drei")
+            .when(|c, _| c.input.swipe_navigation),
+            slider(tr_mark("Swipe distance"), bind!(input.swipe_threshold), 0.1..=0.8, 0.05)
+                .value(percent)
+                .words("threshold swipe schwelle strecke")
+                .when(|c, _| c.input.swipe_navigation),
+            slider(tr_mark("Swipe speed"), bind!(input.swipe_velocity), 300.0..=3000.0, 100.0)
+                .value(speed)
+                .words("velocity flick schwung geschwindigkeit")
+                .when(|c, _| c.input.swipe_navigation),
+            switch(tr_mark("Pinch to zoom"), bind!(input.pinch_zoom))
+                .words("gesture touchpad pinch zoom zoomen kneifen"),
+            slider(tr_mark("Pinch speed"), bind!(input.pinch_sensitivity), 0.5..=2.0, 0.1)
+                .value(times)
+                .words("sensitivity pinch empfindlichkeit")
+                .when(|c, _| c.input.pinch_zoom),
+            switch(tr_mark("Zoom with Ctrl and the scroll wheel"), bind!(input.ctrl_scroll_zoom))
+                .words("mouse wheel strg mausrad zoom"),
+        ],
+    )
+    .note(tr_mark(
+        "Pinching and three-finger swipes need a Wayland desktop that passes them on to apps. Two-finger swipes work wherever the touchpad scrolls sideways.",
+    ))
+}
+
+fn percent(v: f32) -> String {
+    format!("{} %", (v * 100.0).round())
+}
+
+fn speed(v: f32) -> String {
+    format!("{} px/s", v.round())
+}
+
+fn times(v: f32) -> String {
+    format!("{v:.1}x")
 }
 
 fn group_section(

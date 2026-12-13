@@ -39,6 +39,7 @@ pub struct Config {
     pub sync: SyncSettings,
     pub find: Find,
     pub zoom: Zoom,
+    pub input: Input,
     pub command_palette: CommandPalette,
     pub search_everything: SearchEverything,
     pub address: Address,
@@ -1646,6 +1647,121 @@ impl Default for Zoom {
             max_percent: 500.0,
             remember_per_site: true,
             show_indicator: true,
+        }
+    }
+}
+
+/// What a touchpad gesture does (`[input.gestures]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GestureAction {
+    /// Nothing: the gesture goes to the page (or is ignored).
+    None,
+    /// History back, with the page sliding along with the fingers.
+    #[default]
+    Back,
+    /// History forward, with the page sliding along.
+    Forward,
+    /// Page zoom (pinch only).
+    Zoom,
+    TabOverview,
+    PreviousTab,
+    NextTab,
+}
+
+/// What each gesture does. Swipes need the fingers (`input.swipe_fingers`) on a touchpad;
+/// `swipe_up` and `swipe_down` only exist for three or more fingers on Wayland (two fingers
+/// moving up or down are page scrolling).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Gestures {
+    /// Fingers moving right (the page follows them: back in Safari's direction).
+    pub swipe_right: GestureAction,
+    /// Fingers moving left.
+    pub swipe_left: GestureAction,
+    pub swipe_up: GestureAction,
+    pub swipe_down: GestureAction,
+    /// Two fingers spreading or pinching: `zoom` or `none`.
+    pub pinch: GestureAction,
+}
+
+impl Default for Gestures {
+    fn default() -> Self {
+        Self {
+            swipe_right: GestureAction::Back,
+            swipe_left: GestureAction::Forward,
+            swipe_up: GestureAction::None,
+            swipe_down: GestureAction::None,
+            pinch: GestureAction::Zoom,
+        }
+    }
+}
+
+/// Touchpad gestures: swiping through history, pinching to zoom.
+///
+/// Two-finger swipes arrive as horizontal scrolling (any platform); pinches and three-finger
+/// swipes come from the Wayland pointer-gestures protocol (Wayland only, and only what the
+/// compositor leaves to applications; X11 has neither).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Input {
+    /// Swiping sideways moves through history, with the page sliding along.
+    pub swipe_navigation: bool,
+    /// How many fingers swipe through history: 2 (a horizontal scroll that the page does not
+    /// use) or 3 (the compositor's swipe gesture, Wayland only).
+    pub swipe_fingers: u32,
+    /// A swipe goes through when the page was dragged this far (share of the page's width)
+    /// ...
+    pub swipe_threshold: f32,
+    /// ... or was let go faster than this (px/s).
+    pub swipe_velocity: f32,
+    /// Pixels the page slides per pixel the fingers move.
+    pub swipe_gain: f32,
+    /// Pixels of sideways travel (and twice as much as the vertical) before a swipe starts.
+    pub swipe_min_travel: f32,
+    /// How far the page stretches where there is no history in that direction (0: not at all).
+    pub swipe_resistance: f32,
+    /// A swipe without phases (X11, mice) ends after this long without events (ms).
+    pub swipe_idle_ms: u32,
+    /// How long a swipe waits for the page to say it does not scroll sideways itself; then it
+    /// starts anyway (pages without Axion's script).
+    pub swipe_verdict_timeout_ms: u32,
+    /// After a swipe went through, the old page stays away until the new one is there, at most
+    /// this long (ms) ...
+    pub swipe_reveal_timeout_ms: u32,
+    /// ... and then this much longer (ms).
+    pub swipe_reveal_delay_ms: u32,
+    /// Diameter of the arrow that shows what the swipe will do (pt).
+    pub swipe_indicator_size: f32,
+    /// Pinching zooms the page.
+    pub pinch_zoom: bool,
+    /// How many zoom steps (see `zoom.step`) a doubling of the finger distance is worth.
+    pub pinch_sensitivity: f32,
+    /// Ctrl and the scroll wheel zoom the page.
+    pub ctrl_scroll_zoom: bool,
+    /// Gesture to action table.
+    pub gestures: Gestures,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            swipe_navigation: true,
+            swipe_fingers: 2,
+            swipe_threshold: 0.30,
+            swipe_velocity: 900.0,
+            swipe_gain: 1.0,
+            swipe_min_travel: 14.0,
+            swipe_resistance: 0.35,
+            swipe_idle_ms: 140,
+            swipe_verdict_timeout_ms: 120,
+            swipe_reveal_timeout_ms: 1200,
+            swipe_reveal_delay_ms: 90,
+            swipe_indicator_size: 44.0,
+            pinch_zoom: true,
+            pinch_sensitivity: 1.0,
+            ctrl_scroll_zoom: true,
+            gestures: Gestures::default(),
         }
     }
 }
