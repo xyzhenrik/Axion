@@ -127,6 +127,80 @@ fn native_key_code(physical: PhysicalKey, pressed: bool) -> i32 {
     lparam as i32
 }
 
+/// Windows: the virtual key the active keyboard layout gives the key, for the keys whose
+/// meaning moves between layouts (letters, digits, punctuation): `KeyY` is `VK_Z` on a German
+/// layout, so page shortcuts (Ctrl+Z) and `event.keyCode` match what the key says. Other keys
+/// (and other systems, where Chromium wants the US-position code) use the fixed table.
+#[cfg(windows)]
+fn layout_key_code(physical: PhysicalKey, code: KeyCode) -> Option<i32> {
+    use KeyCode::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW,
+    };
+    let layout_dependent = matches!(
+        code,
+        KeyA | KeyB
+            | KeyC
+            | KeyD
+            | KeyE
+            | KeyF
+            | KeyG
+            | KeyH
+            | KeyI
+            | KeyJ
+            | KeyK
+            | KeyL
+            | KeyM
+            | KeyN
+            | KeyO
+            | KeyP
+            | KeyQ
+            | KeyR
+            | KeyS
+            | KeyT
+            | KeyU
+            | KeyV
+            | KeyW
+            | KeyX
+            | KeyY
+            | KeyZ
+            | Digit0
+            | Digit1
+            | Digit2
+            | Digit3
+            | Digit4
+            | Digit5
+            | Digit6
+            | Digit7
+            | Digit8
+            | Digit9
+            | Minus
+            | Equal
+            | BracketLeft
+            | BracketRight
+            | Backslash
+            | Semicolon
+            | Quote
+            | Backquote
+            | Comma
+            | Period
+            | Slash
+            | IntlBackslash
+    );
+    if !layout_dependent {
+        return None;
+    }
+    let scancode = physical.to_scancode()?;
+    // SAFETY: plain lookups in the calling thread's (the event loop's) active keyboard layout.
+    let vk = unsafe { MapVirtualKeyExW(scancode, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0)) };
+    (vk != 0).then_some(vk as i32)
+}
+
+#[cfg(not(windows))]
+fn layout_key_code(_physical: PhysicalKey, _code: KeyCode) -> Option<i32> {
+    None
+}
+
 /// The events a key sends to the page: the key itself (down/up, with its Windows key code)
 /// and, on a press, the text it types, unless it's a shortcut chord.
 fn key_events(
@@ -137,7 +211,7 @@ fn key_events(
 ) -> Vec<InputEvent> {
     let mut events = Vec::with_capacity(2);
     let key = match physical {
-        PhysicalKey::Code(code) => windows_key_code(code),
+        PhysicalKey::Code(code) => layout_key_code(physical, code).or_else(|| windows_key_code(code)),
         PhysicalKey::Unidentified(_) => None,
     };
     let native_code = native_key_code(physical, pressed);
