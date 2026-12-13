@@ -220,8 +220,8 @@ impl RequestPolicy for UpgradePolicy {
         self.inner.allow_navigation_initiator(page_url, initiator, url)
     }
 
-    fn page_script(&self, url: &str) -> Option<String> {
-        self.inner.page_script(url)
+    fn page_script(&self, url: &str, page_url: &str) -> Option<String> {
+        self.inner.page_script(url, page_url)
     }
 
     fn allow_popup(
