@@ -31,6 +31,7 @@ pub use internal::{INTERNAL_SCHEME, InternalPages, InternalRequest, InternalResp
 pub use permission::{PermissionAnswer, PermissionId, PermissionKind};
 pub use policy::{
     MediaViewOptions, NavigationRequest, RequestPolicy, RequestVerdict, ResourceKind, ResourceRequest,
+    Substitute,
 };
 pub use prefs::{ContentKind, ContentValue};
 pub use proxy::{ProxyLogin, ProxySetting, is_proxy_error};

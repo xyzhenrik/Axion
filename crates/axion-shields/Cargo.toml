@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+base64 = "0.22"
 addr = { version = "0.15", default-features = false, features = ["psl"] }
+serde_json = "1"
 thiserror.workspace = true
 tracing.workspace = true
 ureq = "3"
