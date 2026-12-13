@@ -53,6 +53,10 @@ pub enum Target {
     Toolbar(ToolbarButton),
     /// The bare toolbar.
     ToolbarBar,
+    /// The free space of the tab bar.
+    TabBar,
+    /// The sidebar's Private row.
+    PrivateSet,
     /// A setting's row in Settings.
     Setting(crate::settings::SettingRef),
     /// Row `i` of the extensions list.
@@ -81,6 +85,9 @@ pub enum Verb {
     Open,
     OpenInNewTab,
     OpenInPrivateTab,
+    NewTab,
+    /// New Private Tab (`Action::NewPrivateTab`).
+    NewPrivateTab,
     CopyLink,
     /// Deletes a history entry, removes a bookmark.
     Delete,
@@ -198,8 +205,17 @@ pub fn items(target: &Target, facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
             items.extend(selection_items(*list, facts));
             items
         }
-        Target::Toolbar(button) => toolbar_items(*button, facts),
+        Target::Toolbar(button) => toolbar_items(*button, facts, keymap),
         Target::ToolbarBar => toolbar_bar_items(facts),
+        Target::TabBar => vec![
+            keyed(keymap, Icon::Plus, tr("New Tab"), Verb::NewTab, Action::NewTab),
+            keyed(keymap, Icon::Hand, tr("New Private Tab"), Verb::NewPrivateTab, Action::NewPrivateTab)
+                .enabled(facts.private_ok),
+        ],
+        Target::PrivateSet => vec![
+            keyed(keymap, Icon::Hand, tr("New Private Tab"), Verb::NewPrivateTab, Action::NewPrivateTab)
+                .enabled(facts.private_ok),
+        ],
         Target::Setting(_) => vec![
             row(Icon::Reload, tr("Reset to Default"), Verb::ResetSetting).enabled(!facts.setting_is_default),
         ],
@@ -344,9 +360,13 @@ fn selection_items(list: ListKind, facts: &Facts) -> Vec<MenuItem> {
     items
 }
 
-fn toolbar_items(button: ToolbarButton, facts: &Facts) -> Vec<MenuItem> {
+fn toolbar_items(button: ToolbarButton, facts: &Facts, keymap: &Keymap) -> Vec<MenuItem> {
     let mut items = Vec::new();
     match button {
+        ToolbarButton::NewTab => items.push(
+            keyed(keymap, Icon::Hand, tr("New Private Tab"), Verb::NewPrivateTab, Action::NewPrivateTab)
+                .enabled(facts.private_ok),
+        ),
         ToolbarButton::Downloads => {
             items.push(row(Icon::Download, tr("Show All Downloads"), Verb::Open));
             items.push(row(Icon::Folder, tr("Open Downloads Folder"), Verb::OpenDownloadsFolder));
@@ -592,6 +612,21 @@ mod tests {
                 assert_eq!(item.destructive, destructive.contains(&verb), "{target:?}: {}", item.label);
             }
         }
+    }
+
+    #[test]
+    fn menus_offer_new_private_tab() {
+        let ok = Facts { private_ok: true, ..Facts::default() };
+        for target in [Target::Toolbar(ToolbarButton::NewTab), Target::TabBar, Target::PrivateSet] {
+            let all = items(&target, &ok, &Keymap::default());
+            let row =
+                all.iter().find(|i| i.label == "New Private Tab").unwrap_or_else(|| panic!("{target:?}"));
+            assert_eq!(row.action, MenuAction::Context(Verb::NewPrivateTab));
+            assert!(!row.disabled, "{target:?}");
+            let locked = items(&target, &Facts::default(), &Keymap::default());
+            assert!(!locked.iter().any(|i| i.label == "New Private Tab" && !i.disabled), "{target:?}");
+        }
+        assert!(labels(&Target::TabBar, &ok).contains(&"New Tab".into()));
     }
 
     #[test]

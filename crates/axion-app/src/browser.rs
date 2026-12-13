@@ -1792,7 +1792,7 @@ impl Browser {
         let view = self.active_view();
         if self.is_locked() && !allowed_while_locked(action) {
             // A new tab in locked private browsing asks for the password first.
-            if action == Action::NewTab {
+            if matches!(action, Action::NewTab | Action::NewPrivateTab) {
                 self.show_unlock_alert();
             }
             return;
@@ -1822,6 +1822,7 @@ impl Browser {
                 }
                 self.edit_address();
             }
+            Action::NewPrivateTab => self.new_private_tab(),
             Action::NewWindow => {
                 self.open_new_window(&[], None);
             }
@@ -6860,6 +6861,16 @@ impl Browser {
             self.open_registry_menu(crate::context_registry::Target::ToolbarBar, p);
             return;
         }
+        // A right click on the tab bar's free space: New Tab, New Private Tab.
+        if pressed
+            && button == winit::event::MouseButton::Right
+            && !self.is_locked()
+            && self.config.layout.tab_bar == axion_config::TabBarStyle::Separate
+            && self.chrome.kit_slot(&self.ui, crate::chrome::KitSlot::TabBar).is_some_and(|s| s.contains(p))
+        {
+            self.open_registry_menu(crate::context_registry::Target::TabBar, p);
+            return;
+        }
         // Free toolbar space: a drag moves the window, a double click maximizes it, a right
         // click elsewhere opens the system window menu (custom decorations).
         if pressed
@@ -8339,6 +8350,14 @@ impl Browser {
                     let i: usize = set["show-set:".len()..].parse().unwrap_or(0);
                     let id = i.checked_sub(1).and_then(|i| self.tabs.groups().get(i)).map(|g| g.id);
                     self.show_tab_set(id);
+                }
+                // Capture aid: the toolbar plus button's context menu (near the toolbar's right).
+                "new-tab-menu" => {
+                    let at = Vec2::new(self.logical_size().x - 140.0, 40.0);
+                    self.open_registry_menu(
+                        crate::context_registry::Target::Toolbar(axion_config::ToolbarItem::NewTab),
+                        at,
+                    );
                 }
                 // Capture aid: the tab group capsule's popover.
                 "tab-groups" => self.open_popover(PopoverKind::TabGroups),

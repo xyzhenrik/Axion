@@ -33,6 +33,8 @@ use crate::ConfigError;
 pub enum Action {
     FocusAddressBar,
     NewTab,
+    /// A new tab in the window's private tab set (selected; the set is created if needed).
+    NewPrivateTab,
     /// Open another Axion window.
     NewWindow,
     /// Open a private window (private browsing lives in windows of its own).
@@ -167,6 +169,7 @@ impl Action {
 const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
     (Action::NewTab, "new_tab"),
+    (Action::NewPrivateTab, "new_private_tab"),
     (Action::NewWindow, "new_window"),
     (Action::NewPrivateWindow, "new_private_window"),
     (Action::CloseTab, "close_tab"),
@@ -769,6 +772,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     };
     // Tabs
     bind(Action::NewTab, "Ctrl+T"); // ⌘T
+    bind(Action::NewPrivateTab, "Ctrl+Alt+Shift+N"); // Safari has none; next to ⇧⌘N, New Private Window
     bind(Action::CloseTab, "Ctrl+W"); // ⌘W
     bind(Action::ReopenClosedTab, "Ctrl+Shift+T"); // ⇧⌘T
     bind(Action::NextTab, "Ctrl+Tab"); // ⌃Tab (also ⇧⌘])
@@ -857,6 +861,14 @@ mod tests {
         assert_eq!(chord("Shift+Ctrl+Alt+v").to_string(), "Ctrl+Alt+Shift+V");
         assert_eq!(chord("Ctrl++").to_string(), "Ctrl++");
         assert_eq!(chord("Ctrl+Super+l").to_string(), "Ctrl+Super+L");
+    }
+
+    #[test]
+    fn new_private_tab_has_its_own_default_chord() {
+        let keymap = Keymap::default();
+        assert_eq!(keymap.chord_for(Action::NewPrivateTab), Some(&chord("Ctrl+Alt+Shift+N")));
+        assert_eq!(keymap.action_for(&chord("Ctrl+Alt+Shift+N")), Some(Action::NewPrivateTab));
+        assert_eq!("new_private_tab".parse::<Action>().ok(), Some(Action::NewPrivateTab));
     }
 
     #[test]
