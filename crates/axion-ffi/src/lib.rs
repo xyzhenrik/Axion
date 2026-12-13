@@ -1,0 +1,332 @@
+//! UniFFI bindings of Axion's UI-free core, for the native SwiftUI apps (macOS, iOS, iPadOS).
+//!
+//! This is the first slice: a [`Profile`] (the bookmarks and history database plus the search
+//! index over it), the settings schema as JSON, and the interface translations. More of the
+//! core (shields, vault, sync, tabs planner) follows the same pattern: a thin wrapper type with
+//! plain records, errors through [`FfiError`], no UI or windowing types in the signatures.
+//!
+//! The crate depends on core crates only (`tools/check-core-deps.sh` enforces it).
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axion_config::{Config, ConfigPaths};
+use axion_i18n::Language;
+use axion_store::Store;
+use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
+
+uniffi::setup_scaffolding!();
+
+/// The file of the bookmarks and history database inside a profile directory (the same name the
+/// desktop browser uses, so one profile can be opened by both).
+pub const DATABASE_FILE: &str = "axion.sqlite";
+
+/// What the API reports when a call fails. Swift sees it as an `Error` enum.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum FfiError {
+    /// The database could not be opened or a query failed.
+    #[error("store: {message}")]
+    Store { message: String },
+    /// `config.toml` could not be read or parsed.
+    #[error("config: {message}")]
+    Config { message: String },
+    /// An argument was not usable (an empty address, an unknown id).
+    #[error("invalid input: {message}")]
+    InvalidInput { message: String },
+}
+
+impl From<axion_store::StoreError> for FfiError {
+    fn from(e: axion_store::StoreError) -> Self {
+        Self::Store { message: e.to_string() }
+    }
+}
+
+impl From<axion_config::ConfigError> for FfiError {
+    fn from(e: axion_config::ConfigError) -> Self {
+        Self::Config { message: e.to_string() }
+    }
+}
+
+/// A bookmark.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookmarkRecord {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    /// "Dev / Rust"; empty for the top level.
+    pub folder_path: String,
+}
+
+/// A visited page.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct HistoryRecord {
+    pub url: String,
+    pub title: String,
+    pub visit_count: u32,
+    /// Unix seconds.
+    pub last_visit: i64,
+}
+
+/// Where a search hit comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum HitSource {
+    Tab,
+    Bookmark,
+    History,
+    ReadingList,
+    Download,
+    Playlist,
+    Setting,
+    Command,
+}
+
+impl From<Source> for HitSource {
+    fn from(source: Source) -> Self {
+        match source {
+            Source::Tab => Self::Tab,
+            Source::Bookmark => Self::Bookmark,
+            Source::History => Self::History,
+            Source::ReadingList => Self::ReadingList,
+            Source::Download => Self::Download,
+            Source::Playlist => Self::Playlist,
+            Source::Setting => Self::Setting,
+            Source::Command => Self::Command,
+        }
+    }
+}
+
+/// A match of "search everything".
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct SearchHit {
+    pub source: HitSource,
+    pub title: String,
+    pub url: String,
+    /// More text to show (a bookmark's folder).
+    pub detail: String,
+    pub score: f32,
+}
+
+/// A language the interface is translated into.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LanguageRecord {
+    /// The tag (`de`, `pt-BR`).
+    pub code: String,
+    pub native_name: String,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The search side: its own connection to the file (the index notices commits of the other one
+/// through SQLite's data version) and the index.
+struct SearchState {
+    store: Store,
+    syncer: Syncer,
+    index: SearchIndex,
+}
+
+/// An opened profile: its bookmarks and history, searchable.
+#[derive(uniffi::Object)]
+pub struct Profile {
+    store: Mutex<Store>,
+    search: Mutex<SearchState>,
+    config: Config,
+}
+
+#[uniffi::export]
+impl Profile {
+    /// Opens (creating it if needed) the database of `profile_dir`, and reads the settings from
+    /// `config_dir/config.toml` (missing file: the defaults).
+    #[uniffi::constructor]
+    pub fn open(profile_dir: String, config_dir: String) -> Result<Arc<Self>, FfiError> {
+        let config = axion_config::load_config(&ConfigPaths::in_dir(config_dir.into()))?;
+        let timeout = std::time::Duration::from_millis(u64::from(config.data.db_busy_timeout_ms));
+        let path = Path::new(&profile_dir).join(DATABASE_FILE);
+        let store = Store::open_with_busy_timeout(&path, timeout)?;
+        let search_store = Store::open_with_busy_timeout(&path, timeout)?;
+        Ok(Arc::new(Self {
+            store: Mutex::new(store),
+            search: Mutex::new(SearchState {
+                store: search_store,
+                syncer: Syncer::new(),
+                index: SearchIndex::new(),
+            }),
+            config,
+        }))
+    }
+
+    /// All bookmarks, in their order.
+    pub fn bookmarks(&self) -> Result<Vec<BookmarkRecord>, FfiError> {
+        Ok(lock(&self.store)
+            .bookmarks()?
+            .into_iter()
+            .map(|b| BookmarkRecord { id: b.id, url: b.url, title: b.title, folder_path: b.folder_path })
+            .collect())
+    }
+
+    /// Adds a bookmark and returns its id.
+    pub fn add_bookmark(&self, url: String, title: String) -> Result<i64, FfiError> {
+        let url = url.trim();
+        if url.is_empty() {
+            return Err(FfiError::InvalidInput { message: "the address is empty".into() });
+        }
+        Ok(lock(&self.store).add_bookmark(url, title.trim(), now())?)
+    }
+
+    /// Removes a bookmark by id (an unknown id is not an error).
+    pub fn remove_bookmark(&self, id: i64) -> Result<(), FfiError> {
+        Ok(lock(&self.store).remove_bookmark(id)?)
+    }
+
+    /// Records a visit (internal pages are ignored by the store).
+    pub fn record_visit(&self, url: String, title: String) -> Result<(), FfiError> {
+        Ok(lock(&self.store).record_visit(&url, &title, now())?)
+    }
+
+    /// The most recently visited pages, newest first.
+    pub fn recent_history(&self, limit: u32) -> Result<Vec<HistoryRecord>, FfiError> {
+        Ok(history_records(lock(&self.store).recent_history(limit as usize)?))
+    }
+
+    /// History matching `query` (title or address), best first.
+    pub fn search_history(&self, query: String, limit: u32) -> Result<Vec<HistoryRecord>, FfiError> {
+        let found = lock(&self.store).search_history(&query, limit as usize, now())?;
+        Ok(history_records(found))
+    }
+
+    /// "Search everything" over bookmarks and history (what the desktop panel lists from the
+    /// same index), ranked; at most `search_everything.max_results` hits, each section at most
+    /// `search_everything.per_section`.
+    pub fn search_everything(&self, query: String) -> Result<Vec<SearchHit>, FfiError> {
+        let settings = &self.config.search_everything;
+        let mut state = lock(&self.search);
+        let SearchState { store, syncer, index } = &mut *state;
+        syncer.sync(store, index)?;
+        let sources = Sources::NONE.with(Source::Bookmark, true).with(Source::History, true);
+        let params = Params {
+            now: now(),
+            half_life_days: self.config.address.suggest_half_life_days,
+            per_source: settings.per_section as usize,
+            sources,
+        };
+        let mut hits = index.search(&query, &params);
+        hits.truncate(settings.max_results as usize);
+        Ok(hits
+            .into_iter()
+            .map(|h| SearchHit {
+                source: h.entry.source.into(),
+                title: h.entry.title,
+                url: h.entry.url,
+                detail: h.entry.detail,
+                score: h.score,
+            })
+            .collect())
+    }
+}
+
+fn history_records(entries: Vec<axion_store::HistoryEntry>) -> Vec<HistoryRecord> {
+    entries
+        .into_iter()
+        .map(|e| HistoryRecord { url: e.url, title: e.title, visit_count: e.visit_count, last_visit: e.last_visit })
+        .collect()
+}
+
+/// The settings schema as a JSON array: `{key, section, kind, default, label}` per key
+/// (`kind` is `bool`, `int`, `float`, `string`, `list`, `map` or `optional`). Every frontend
+/// renders the same keys from this.
+#[uniffi::export]
+pub fn config_schema_json() -> String {
+    axion_config::schema_json()
+}
+
+/// The translation of the English text `key` into the language `language` (a tag such as `de`);
+/// `key` itself when the language is unknown, English, or has no translation for it.
+#[uniffi::export]
+pub fn tr(language: String, key: String) -> String {
+    match Language::from_code(&language).and_then(|l| axion_i18n::translation(l, &key)) {
+        Some(text) => text.to_owned(),
+        None => key,
+    }
+}
+
+/// The languages the interface is translated into.
+#[uniffi::export]
+pub fn languages() -> Vec<LanguageRecord> {
+    Language::all()
+        .map(|l| {
+            let info = l.info();
+            LanguageRecord { code: info.code.to_owned(), native_name: info.native_name.to_owned() }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(dir: &Path) -> Arc<Profile> {
+        let path = dir.to_string_lossy().into_owned();
+        Profile::open(path.clone(), path).expect("open")
+    }
+
+    fn temp() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("axion-ffi-{}-{}", std::process::id(), now()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn bookmarks_roundtrip() {
+        let dir = temp();
+        let p = profile(&dir);
+        let id = p.add_bookmark("https://example.org/".into(), "Example".into()).unwrap();
+        let all = p.bookmarks().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, id);
+        assert_eq!(all[0].title, "Example");
+        assert!(matches!(p.add_bookmark("  ".into(), String::new()), Err(FfiError::InvalidInput { .. })));
+        p.remove_bookmark(id).unwrap();
+        assert!(p.bookmarks().unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn history_and_search_everything() {
+        let dir = temp();
+        let p = profile(&dir);
+        p.record_visit("https://rust-lang.org/".into(), "Rust Programming Language".into()).unwrap();
+        p.record_visit("https://example.org/".into(), "Example".into()).unwrap();
+        p.add_bookmark("https://docs.rs/".into(), "Rust docs".into()).unwrap();
+        assert_eq!(p.recent_history(10).unwrap().len(), 2);
+        assert_eq!(p.search_history("rust".into(), 10).unwrap().len(), 1);
+        let hits = p.search_everything("rust".into()).unwrap();
+        assert!(hits.iter().any(|h| h.source == HitSource::Bookmark && h.url == "https://docs.rs/"));
+        assert!(hits.iter().any(|h| h.source == HitSource::History && h.url == "https://rust-lang.org/"));
+        // A later write is seen by the next search.
+        p.add_bookmark("https://rustup.rs/".into(), "rustup".into()).unwrap();
+        assert!(p.search_everything("rustup".into()).unwrap().iter().any(|h| h.url == "https://rustup.rs/"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn schema_is_json_with_keys() {
+        let json = config_schema_json();
+        assert!(json.starts_with('['));
+        assert!(json.contains("\"key\":\"tabs."));
+        assert!(json.contains("\"kind\":\"bool\""));
+    }
+
+    #[test]
+    fn translations_fall_back_to_the_key() {
+        assert_eq!(tr("xx".into(), "Bookmarks".into()), "Bookmarks");
+        assert_eq!(tr("en".into(), "Bookmarks".into()), "Bookmarks");
+        assert_ne!(tr("de".into(), "Bookmarks".into()), "");
+        assert!(languages().iter().any(|l| l.code == "de"));
+    }
+}

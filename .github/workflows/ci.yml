@@ -53,6 +53,10 @@ jobs:
           path: third_party/cef
           key: cef-${{ runner.os }}-${{ steps.cef.outputs.version }}
 
+      # The UI-free core rule (docs/roadmap.md, WP2).
+      - name: Core crates are UI-free
+        run: tools/check-core-deps.sh
+
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -60,4 +64,4 @@ jobs:
       # The release scripts must at least parse.
       - name: Shell scripts
         run: |
-          for f in tools/package.sh tools/install.sh tools/install-desktop.sh tools/package/AppRun; do bash -n "$f"; done
+          for f in tools/check-core-deps.sh tools/package.sh tools/install.sh tools/install-desktop.sh tools/package/AppRun; do bash -n "$f"; done

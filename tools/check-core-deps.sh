@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 CORE=(
   axion-store axion-config axion-shields axion-vault axion-sync axion-tabs axion-i18n
   axion-reader axion-translate axion-mediadl axion-net axion-media axion-accounts
-  axion-import axion-update axion-extensions axion-safebrowsing
+  axion-import axion-update axion-extensions axion-safebrowsing axion-ffi
 )
 # Dependencies a core crate must not pull in.
 FORBIDDEN='^(winit|wgpu|wgpu-core|wgpu-hal|glyphon|cosmic-text|taffy|raw-window-handle|axion-kit|axion-glass|axion-anim|axion-ui|axion-app|axion-compositor|axion-icons|axion-engine) '
