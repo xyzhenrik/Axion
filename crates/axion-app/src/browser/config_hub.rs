@@ -13,6 +13,11 @@
 //!   ([`ConfigHub::changes_since`]), through the same path a reload always used. A change made
 //!   in one window therefore reaches the others at their next frame; the window that made it
 //!   has applied it already.
+//! - windows' edits are merged by key: a window publishes its copy together with the settings
+//!   it started from (its base), and only the keys it changed against that base go onto the
+//!   process's settings ([`merge_edits`]); a window with unsaved edits that sees another
+//!   window's change rebases its edits onto it the same way. Two windows editing different
+//!   keys at once keep both changes; the same key edited in both: the later save wins.
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -105,15 +110,18 @@ impl ConfigHub {
         self.state.borrow().generation
     }
 
-    /// A window's settings changed: they become the process's. Returns the new generation
-    /// (the window has applied it already).
-    pub(crate) fn publish(&self, config: &Config) -> u64 {
+    /// A window's settings changed: `config` is its copy, `base` the process's settings its
+    /// edits started from. The keys it changed go onto the process's settings (the others
+    /// keep what other windows saved meanwhile). Returns the new generation and the process's
+    /// settings now (the window applies them if they differ from its copy).
+    pub(crate) fn publish(&self, config: &Config, base: &Config) -> (u64, Config) {
         let mut state = self.state.borrow_mut();
-        state.config = config.clone();
+        let merged = if state.config == *base { config.clone() } else { merge_edits(base, config, &state.config) };
+        state.config = merged.clone();
         state.generation += 1;
         state.change = Change::Edited;
         state.full_generation = state.generation;
-        state.generation
+        (state.generation, merged)
     }
 
     /// Writes the process's settings to `config.toml` now; `remember`: the watcher is told to
@@ -176,6 +184,67 @@ impl ConfigHub {
     }
 }
 
+/// `ours` with only the keys it changed against `base` applied onto `theirs` (a three-way
+/// merge by key; lists and other values are taken whole). If the result is not valid
+/// settings, `ours` (as before the merge existed).
+pub(crate) fn merge_edits(base: &Config, ours: &Config, theirs: &Config) -> Config {
+    fn table(config: &Config) -> Option<toml::Table> {
+        toml::Table::try_from(config).inspect_err(|e| tracing::warn!("settings as TOML failed: {e}")).ok()
+    }
+    /// The changes from `base` to `ours`: `Some` sets a key, `None` removes it.
+    fn diff(base: &toml::Table, ours: &toml::Table, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Option<toml::Value>)>) {
+        for (key, value) in ours {
+            path.push(key.clone());
+            match (base.get(key), value) {
+                (Some(toml::Value::Table(b)), toml::Value::Table(o)) => diff(b, o, path, out),
+                (Some(b), o) if b == o => {}
+                (_, o) => out.push((path.clone(), Some(o.clone()))),
+            }
+            path.pop();
+        }
+        for key in base.keys().filter(|k| !ours.contains_key(*k)) {
+            path.push(key.clone());
+            out.push((path.clone(), None));
+            path.pop();
+        }
+    }
+    fn apply(target: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
+        let Some((last, parents)) = path.split_last() else { return };
+        let mut at = target;
+        for key in parents {
+            let entry = at.entry(key.clone()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if !entry.is_table() {
+                *entry = toml::Value::Table(toml::Table::new());
+            }
+            let Some(next) = entry.as_table_mut() else { return };
+            at = next;
+        }
+        match value {
+            Some(value) => {
+                at.insert(last.clone(), value);
+            }
+            None => {
+                at.remove(last);
+            }
+        }
+    }
+    let (Some(base), Some(ours_table), Some(mut merged)) = (table(base), table(ours), table(theirs)) else {
+        return ours.clone();
+    };
+    let mut changes = Vec::new();
+    diff(&base, &ours_table, &mut Vec::new(), &mut changes);
+    for (path, value) in changes {
+        apply(&mut merged, &path, value);
+    }
+    match toml::Value::Table(merged).try_into::<Config>() {
+        Ok(config) => config,
+        Err(e) => {
+            tracing::warn!("merging the settings of two windows failed ({e}); the later window's win");
+            ours.clone()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,15 +259,55 @@ mod tests {
     fn a_published_change_reaches_the_other_windows_once() {
         let (_dir, hub) = hub();
         let window_b = hub.generation();
-        let mut config = hub.config();
+        let base = hub.config();
+        let mut config = base.clone();
         config.general.homepage = "https://example.org/".into();
-        let window_a = hub.publish(&config);
+        let (window_a, _) = hub.publish(&config, &base);
         // Window A applied its own change; B sees it once.
         assert!(hub.changes_since(window_a).is_none());
         let (generation, seen, change) = hub.changes_since(window_b).unwrap();
         assert_eq!(seen.general.homepage, "https://example.org/");
         assert_eq!(change, Change::Edited);
         assert!(hub.changes_since(generation).is_none());
+    }
+
+    #[test]
+    fn two_windows_editing_at_once_keep_both_changes() {
+        let (_dir, hub) = hub();
+        // Both windows start from the same settings and change different keys.
+        let base = hub.config();
+        let mut a = base.clone();
+        a.tabs.open_links_in_background = !base.tabs.open_links_in_background;
+        let mut b = base.clone();
+        b.general.homepage = "https://b.example/".into();
+        b.keymap.insert("new_tab".into(), "Ctrl+Alt+T".into());
+        let (_, after_a) = hub.publish(&a, &base);
+        assert_eq!(after_a, a);
+        // B saves later: A's change is not undone.
+        let (_, after_b) = hub.publish(&b, &base);
+        assert_eq!(after_b.tabs.open_links_in_background, a.tabs.open_links_in_background);
+        assert_eq!(after_b.general.homepage, "https://b.example/");
+        assert!(after_b.keymap.contains_key("new_tab"));
+        assert_eq!(hub.config(), after_b);
+    }
+
+    #[test]
+    fn a_removed_key_and_the_same_key_merge_as_expected() {
+        let mut base = Config::default();
+        base.keymap.insert("new_tab".into(), "Ctrl+Alt+T".into());
+        // Ours removed the shortcut and set the homepage; theirs set the homepage too.
+        let mut ours = base.clone();
+        ours.keymap.clear();
+        ours.general.homepage = "https://ours.example/".into();
+        let mut theirs = base.clone();
+        theirs.general.homepage = "https://theirs.example/".into();
+        theirs.tabs.open_links_in_background = !base.tabs.open_links_in_background;
+        let merged = merge_edits(&base, &ours, &theirs);
+        assert!(merged.keymap.is_empty(), "our removal goes through");
+        assert_eq!(merged.general.homepage, "https://ours.example/", "the same key: ours (the later save)");
+        assert_eq!(merged.tabs.open_links_in_background, theirs.tabs.open_links_in_background, "theirs stays");
+        // Nothing changed on our side: theirs as it is.
+        assert_eq!(merge_edits(&base, &base, &theirs), theirs);
     }
 
     #[test]
@@ -216,9 +325,10 @@ mod tests {
     #[test]
     fn saving_writes_the_published_settings() {
         let (_dir, hub) = hub();
-        let mut config = hub.config();
+        let base = hub.config();
+        let mut config = base.clone();
         config.general.homepage = "https://example.net/".into();
-        hub.publish(&config);
+        hub.publish(&config, &base);
         hub.save(true).unwrap();
         let loaded = axion_config::load_config(hub.paths()).unwrap();
         assert_eq!(loaded.general.homepage, "https://example.net/");

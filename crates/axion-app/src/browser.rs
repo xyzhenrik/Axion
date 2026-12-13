@@ -595,6 +595,9 @@ pub struct Browser {
     config_dirty_since: Option<Instant>,
     /// The process settings' generation this window's `config` is at (see `config_hub.rs`).
     config_seen: u64,
+    /// The process's settings this window's copy started from: its unsaved edits are the keys
+    /// that differ from it (merged by key, see `config_hub::merge_edits`).
+    config_base: Config,
     /// URLs of the open sidebar panel's rows, by index.
     panel_urls: Vec<String>,
     /// The open sidebar panel, and whether its clear button asks for confirmation.
@@ -1114,6 +1117,7 @@ impl Browser {
             menu_target: None,
             config_dirty_since: None,
             config_seen,
+            config_base: config.clone(),
             panel_urls: Vec::new(),
             panel: None,
             site_zoom: process.site_zoom.clone(),
@@ -6091,7 +6095,7 @@ impl Browser {
     /// Writes the settings now and starts Axion again (the Hardware settings are read at start).
     fn restart_to_apply_settings(&mut self) {
         self.config_dirty_since = None;
-        self.config_seen = self.process.config_hub.publish(&self.config);
+        self.publish_config();
         match self.process.config_hub.save(true) {
             Ok(()) => {}
             Err(e) => {
@@ -6107,7 +6111,7 @@ impl Browser {
     /// latest changes) in the desktop's editor. Saved edits come back by live reload.
     fn open_config_file(&mut self) {
         self.config_dirty_since = None;
-        self.config_seen = self.process.config_hub.publish(&self.config);
+        self.publish_config();
         match self.process.config_hub.save(true) {
             Ok(()) => {}
             Err(e) => {
@@ -6266,12 +6270,22 @@ impl Browser {
         }
     }
 
+    /// Hands this window's settings to the process (merged by key with what other windows
+    /// saved meanwhile, see `config_hub.rs`). If the merge brought in another window's change,
+    /// this window applies the result at its next frame, through the reload path.
+    fn publish_config(&mut self) {
+        let (generation, merged) = self.process.config_hub.publish(&self.config, &self.config_base);
+        let changed = merged != self.config;
+        self.config_base = merged;
+        self.config_seen = if changed { generation.saturating_sub(1) } else { generation };
+    }
+
     /// Writes unsaved settings now (instead of a moment later).
     pub(crate) fn save_config_now(&mut self) {
         if self.config_dirty_since.take().is_some() {
             // The window's settings become the process's (the other windows follow), then
             // the process writes them.
-            self.config_seen = self.process.config_hub.publish(&self.config);
+            self.publish_config();
             if let Err(e) = self.process.config_hub.save(true) {
                 tracing::error!("saving settings failed: {e}");
             }
@@ -6303,6 +6317,15 @@ impl Browser {
         }
         match change {
             config_hub::Change::Edited | config_hub::Change::Reloaded => {
+                // Unsaved edits of this window stay: they go on top of the new settings.
+                let config = if self.config_dirty_since.is_some() {
+                    let mine = config_hub::merge_edits(&self.config_base, &self.config, &config);
+                    self.config_base = config;
+                    mine
+                } else {
+                    self.config_base = config.clone();
+                    config
+                };
                 self.config = config;
                 self.keymap = load_keymap(&self.config);
                 self.settings.invalidate();
@@ -6318,6 +6341,7 @@ impl Browser {
             // An old keymap.toml put back into the folder moved into config.toml: its
             // shortcuts join this window's (where it has none of its own).
             config_hub::Change::Keymap => {
+                self.config_base = config.clone();
                 for (action, chord) in config.keymap {
                     self.config.keymap.entry(action).or_insert(chord);
                 }
@@ -9629,7 +9653,7 @@ impl Browser {
         self.track_window_state(true);
         self.playlist_flush_all();
         if self.config_dirty_since.take().is_some() {
-            self.config_seen = self.process.config_hub.publish(&self.config);
+            self.publish_config();
             if let Err(e) = self.process.config_hub.save(false) {
                 tracing::error!("saving settings failed: {e}");
             }
