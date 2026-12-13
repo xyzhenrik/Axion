@@ -840,10 +840,13 @@ fn transparent_windows(event_loop: &ActiveEventLoop) -> bool {
         use winit::platform::wayland::ActiveEventLoopExtWayland as _;
         event_loop.is_wayland()
     }
+    // Windows: the DX12 swap chain is opaque, so Axion never rounds the corners itself (DWM
+    // does, see `platform::windows::frame_attributes`), and a transparent window would only
+    // cost DWM a blur-behind surface.
     #[cfg(not(target_os = "linux"))]
     {
         let _ = event_loop;
-        true
+        !cfg!(windows)
     }
 }
 

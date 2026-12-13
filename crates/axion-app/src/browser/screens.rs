@@ -452,6 +452,8 @@ impl Browser {
             self.kit.window_focused(active);
         }
         self.kit_capture_pointer();
+        #[cfg(windows)]
+        self.sync_snap_button();
         self.sync_now_playing_art();
         self.passwords_before_kit();
         self.sync_overview_images();
@@ -791,6 +793,23 @@ impl Browser {
                 self.kit_images.1.insert(id);
             }
         }
+    }
+
+    /// Windows: tells the frame hook where the zoom button is (as last laid out), so resting
+    /// the pointer on it shows Windows 11's snap layouts.
+    #[cfg(windows)]
+    fn sync_snap_button(&mut self) {
+        let shown = crate::window_frame::lights_wanted(&self.config, self.window_fullscreen());
+        let ui = self.kit.ui();
+        let rect = ["toolbar/content/lights/zoom", "sidebar/lights/zoom"]
+            .into_iter()
+            .map(Ui::<Msg>::key_for)
+            .filter(|_| shown)
+            .filter(|&key| ui.key_path(key).is_some())
+            .find_map(|key| ui.rect_of(key))
+            .filter(|r| r.w > 0.0 && r.h > 0.0)
+            .map(|r| (r.x as i32, r.y as i32, (r.x + r.w).ceil() as i32, (r.y + r.h).ceil() as i32));
+        crate::platform::windows::set_zoom_button(&self.window, rect);
     }
 
     /// Capture aids (`lights-hover`, `lights-press-*`): the pointer rests on (or holds) a window
