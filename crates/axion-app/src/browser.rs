@@ -1069,8 +1069,10 @@ impl Browser {
         }
         let suggestions = SuggestionList::default();
         let reading = reading::ReadingUi::build(&profile, &config);
-        // The popup's card first: the extensions list is drawn above it.
-        let ext_popup_card = ExtensionPopupCard::build(&mut ui, chrome.bar_node());
+        // The popup's card is a plane of its own on the root, built after the chrome's anchor
+        // planes: the kit draws between the anchors and the planes after them, so the card is
+        // above the kit's screens (Start page, sidebar, toolbar) and not hidden under them.
+        let ext_popup_card = ExtensionPopupCard::build(&mut ui);
         let permissions = permissions::PermissionsUi::build(store.as_ref());
         let find = FindBar::default();
         let palette = CommandPalette::default();
@@ -5337,7 +5339,7 @@ impl Browser {
                 // The popup opens under the puzzle piece; without one the details show.
                 match nth(self, i).and_then(|id| self.extensions.get(&id).cloned()) {
                     Some(ext) if ext.has_popup() => {
-                        let anchor = self.toolbar_frame("extensions");
+                        let anchor = self.extensions_anchor();
                         self.extension_clicked(&ext.id, anchor);
                         return;
                     }

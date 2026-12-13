@@ -1342,6 +1342,14 @@ impl Browser {
             .unwrap_or_else(|| self.address_frame())
     }
 
+    /// Where the extensions popup hangs from: the extensions button, else the "\u{bb}" button
+    /// it moved into when the toolbar is narrow, else the address field.
+    pub(crate) fn extensions_anchor(&self) -> Frame {
+        let mut paths = super::popovers::button_paths("extensions");
+        paths.push("toolbar/content/overflow".into());
+        paths.iter().find_map(|p| self.kit_frame_of(p)).unwrap_or_else(|| self.address_frame())
+    }
+
     /// The room the toolbar's sidebar toggle needs at the window's left (the Playlist page
     /// keeps clear of it).
     pub(crate) fn sidebar_button_room(&self) -> f32 {

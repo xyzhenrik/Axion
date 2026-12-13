@@ -447,7 +447,7 @@ impl Browser {
         tracing::info!(aid, open = self.ext_popup.is_some(), "extension popup test aid");
         if aid == "extension-popup" {
             self.ui.layout();
-            let anchor = self.toolbar_frame("extensions");
+            let anchor = self.extensions_anchor();
             if let Some(id) = self.extensions.views().iter().find(|e| e.has_popup()).map(|e| e.id.clone()) {
                 self.extension_clicked(&id, anchor);
             }

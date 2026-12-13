@@ -55,11 +55,12 @@ pub fn place_clear(natural: Frame, list: Option<Frame>, window: Vec2) -> Frame {
 }
 
 impl ExtensionPopupCard {
-    /// `parent` is the toolbar.
-    pub fn build(ui: &mut Ui, parent: NodeId) -> Self {
+    /// A plane on the root of `ui`: build it after the chrome (see [`crate::browser`]).
+    pub fn build(ui: &mut Ui) -> Self {
+        let root = ui.root();
         let popover = Popover::build(
             ui,
-            parent,
+            root,
             RADIUS,
             Style {
                 flex_direction: FlexDirection::Column,
@@ -154,5 +155,70 @@ impl ExtensionPopupCard {
     /// Whether `p` is on the card (its page or its border).
     pub fn contains(&self, ui: &Ui, p: Vec2) -> bool {
         self.popover.contains(ui, p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chrome::Chrome;
+    use axion_ui::Theme;
+
+    const WINDOW: Vec2 = Vec2::new(1200.0, 800.0);
+
+    #[test]
+    fn card_is_right_aligned_below_the_anchor() {
+        let anchor = Frame::new(1000.0, 10.0, 40.0, 40.0);
+        let card = ExtensionPopupCard::natural(anchor, WINDOW, Vec2::new(420.0, 480.0), GAP);
+        assert_eq!(card.size, Vec2::new(432.0, 492.0));
+        assert_eq!(card.origin.y, 10.0 + 40.0 + GAP);
+        assert_eq!(card.origin.x + card.size.x, 1000.0 + 40.0 + PADDING);
+    }
+
+    #[test]
+    fn card_stays_inside_the_window() {
+        // An anchor near the left edge: the card is pushed in, never off-screen.
+        let anchor = Frame::new(4.0, 10.0, 40.0, 40.0);
+        let card = ExtensionPopupCard::natural(anchor, WINDOW, Vec2::new(420.0, 480.0), GAP);
+        assert_eq!(card.origin.x, EDGE);
+        // A small window: the room limits the page, the card fits.
+        let small = Vec2::new(640.0, 480.0);
+        let anchor = Frame::new(590.0, 10.0, 40.0, 40.0);
+        let room = ExtensionPopupCard::room(anchor, small, GAP);
+        assert!(room.x <= small.x - 2.0 * (EDGE + PADDING));
+        let card = ExtensionPopupCard::natural(anchor, small, room, GAP);
+        assert!(card.origin.x >= EDGE && card.origin.x + card.size.x <= small.x - EDGE + 0.5);
+        assert!(card.origin.y + card.size.y <= small.y - EDGE + 0.5);
+    }
+
+    #[test]
+    fn card_gives_way_to_the_extensions_list() {
+        let natural = Frame::new(700.0, 76.0, 432.0, 300.0);
+        let list = Frame::new(800.0, 60.0, 300.0, 200.0);
+        let placed = place_clear(natural, Some(list), WINDOW);
+        assert_eq!(placed.origin.y, 60.0 + 200.0 + CLEARANCE);
+        assert_eq!(place_clear(natural, None, WINDOW), natural);
+    }
+
+    /// The card must be a plane after the chrome's anchor planes: the kit draws between the
+    /// anchors and the planes stacked after them, so a card inside (or before) an anchor is
+    /// drawn under the kit's Start page, sidebar and toolbar.
+    #[test]
+    fn card_plane_is_above_the_kit_anchors() {
+        let config = Config::default();
+        let mut ui = Ui::new(Theme::new(&config, true), 1.0);
+        let chrome = Chrome::build(&mut ui, &config);
+        let card = ExtensionPopupCard::build(&mut ui);
+        let root = ui.root();
+        let planes = ui.children(root);
+        let at =
+            planes.iter().position(|&n| n == card.popover.root()).expect("the card is a plane on the root");
+        let last_anchor = chrome
+            .kit_anchor_planes()
+            .iter()
+            .map(|a| planes.iter().position(|n| n == a).expect("anchor is a plane"))
+            .max()
+            .unwrap_or(0);
+        assert!(at > last_anchor, "the card (plane {at}) must follow the anchors (last: {last_anchor})");
     }
 }
