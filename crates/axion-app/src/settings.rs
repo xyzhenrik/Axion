@@ -181,6 +181,8 @@ pub enum Outcome {
     Changed,
     /// Show `config.toml` in the desktop's editor (written first, so it exists).
     OpenConfigFile,
+    /// Open `axion://drm/`: the Widevine and codec diagnostics.
+    OpenDrmPage,
     ClearHistory,
     /// Delete the downloaded translation models.
     RemoveTranslationModels,

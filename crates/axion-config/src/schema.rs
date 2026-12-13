@@ -2838,6 +2838,14 @@ pub struct Media {
     /// Decode video on the GPU (VA-API). Needs `hardware.enabled`; shown in Settings › Media and
     /// Settings › Hardware (applies after a restart).
     pub hardware_decoding: bool,
+    /// Protected video (Widevine): look for a Widevine module that Chrome, Chromium, Brave,
+    /// Edge, Vivaldi, Opera or a `chromium-widevine` package already put on this computer and
+    /// register it for Axion at the start. Axion never downloads the module itself.
+    pub widevine_auto_register: bool,
+    /// A folder with a Widevine module (it holds `manifest.json` and
+    /// `_platform_specific/linux_x64/libwidevinecdm.so`, or version folders with those). Used
+    /// instead of the search above. Empty: search.
+    pub widevine_path: String,
     /// Show what plays in the desktop's media controls and take the media keys (MPRIS).
     pub desktop_integration: bool,
     /// The Picture in Picture window can only be resized with the video's aspect, so the whole
@@ -3023,6 +3031,8 @@ impl Default for Media {
             tab_media_menu: true,
             menu_overlay_top: 12.0,
             hardware_decoding: true,
+            widevine_auto_register: true,
+            widevine_path: String::new(),
             desktop_integration: true,
             pip_lock_aspect: true,
             pip_aspect_settle_seconds: None,
@@ -3648,6 +3658,18 @@ mod tests {
         assert!(!media.add_trusted_site("example.com"));
         assert!(!media.add_trusted_site("  "));
         assert!(!toml::to_string(&media).unwrap().contains("own_controls"));
+    }
+
+    #[test]
+    fn widevine_keys_default_to_the_local_search() {
+        let m = Media::default();
+        assert!(m.widevine_auto_register);
+        assert!(m.widevine_path.is_empty());
+        let c: Config =
+            toml::from_str("[media]\nwidevine_auto_register = false\nwidevine_path = \"/x/WidevineCdm\"")
+                .unwrap();
+        assert!(!c.media.widevine_auto_register);
+        assert_eq!(c.media.widevine_path, "/x/WidevineCdm");
     }
 
     #[test]

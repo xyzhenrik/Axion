@@ -6,7 +6,10 @@ use axion_i18n::tr_mark;
 use axion_kit::Icon;
 use axion_kit::controls::picker::Hue;
 
-use super::schema::{Pane, PaneId, bind, popup, section, switch, text};
+use axion_kit::Ui;
+
+use super::schema::{Ctx, Pane, PaneId, bind, button, custom, popup, section, switch, text, value_label};
+use super::{Msg, Outcome};
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -96,6 +99,28 @@ pub fn pane() -> Pane {
             )
             .note(tr_mark("Captions turn on when a track's name matches, like “Deutsch” or “en”.")),
             section(
+                "drm",
+                tr_mark("Protected Video and Codecs"),
+                vec![
+                    custom("drm.widevine", tr_mark("Protected video (Widevine)"), widevine_state)
+                        .words("drm widevine netflix disney spotify prime cdm geschützt"),
+                    custom("drm.codecs", tr_mark("H.264 and AAC"), codec_state)
+                        .words("codec h264 avc aac mp4 proprietary codecs"),
+                    switch(tr_mark("Use Widevine from other browsers"), bind!(media.widevine_auto_register))
+                        .words("widevine chrome brave chromium search module suchen"),
+                    text(tr_mark("Widevine folder"), bind!(media.widevine_path))
+                        .placeholder(tr_mark("Automatic"))
+                        .words("widevine path folder libwidevinecdm manifest pfad ordner"),
+                    button("drm.open", tr_mark("Install Widevine"), tr_mark("Show Steps and Diagnostics"), || {
+                        Outcome::OpenDrmPage
+                    })
+                    .words("widevine install drm diagnostics probe installieren"),
+                ],
+            )
+            .note(tr_mark(
+                "Axion never downloads Widevine itself. It uses the copy that Chrome, Chromium or Brave keep on this computer, or the folder above; changes apply after a restart.",
+            )),
+            section(
                 "system",
                 "",
                 vec![
@@ -111,4 +136,17 @@ pub fn pane() -> Pane {
             ),
         ],
     )
+}
+
+fn widevine_state(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
+    let (text, _) = crate::internal::about::widevine_state(
+        &axion_engine::drm::registration(),
+        &axion_engine::components::Widevine::Missing,
+    );
+    value_label(ui, &text);
+}
+
+fn codec_state(ui: &mut Ui<Msg>, _ctx: &mut Ctx<'_>) {
+    let (text, _) = crate::internal::about::codec_state(axion_engine::drm::codec_build_if_ready());
+    value_label(ui, text);
 }

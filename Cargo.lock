@@ -730,6 +730,7 @@ dependencies = [
  "cef",
  "glam",
  "libc",
+ "memchr",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",

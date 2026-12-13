@@ -218,7 +218,23 @@ tools/install-desktop.sh [--bin PATH]
 The prebuilt CEF has no proprietary codecs, so H.264/AAC video will not play. `tools/build-cef.sh`
 builds a matching CEF with `proprietary_codecs=true`. **This takes hours and about 100 GB of disk
 space**, so run it in the background (`CEF_BUILD_DIR` selects the work directory, default
-`~/cef-build`). VP8/VP9/AV1 and Opus/Vorbis work out of the box.
+`~/cef-build`). VP8/VP9/AV1 and Opus/Vorbis work out of the box. The release builds use this CEF.
+Check what a build plays with `axion --open=drm-probe` (or Settings > Media > Protected Video and
+Codecs: "H.264 and AAC"). HEVC (H.265) is not played either way: Chromium decodes it only through
+the graphics card's video decoder.
+
+### Protected video (Widevine DRM)
+
+Netflix, Disney+, Prime Video and Spotify's web player need Google's Widevine module, which no
+Chromium-based engine ships. **Axion never downloads it** (Google's licence only allows Chrome and
+Chromium's own component updater to fetch it). Instead, at every start Axion looks for a copy that
+another browser already has (Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Flatpak/Snap builds, a
+distribution's `chromium-widevine` package) and points the profile at it. To get one: install Chrome,
+Brave or `chromium-widevine`, open a Widevine page once so it fetches the module, then restart Axion.
+Or set `widevine_path` under `[media]` to a folder with `manifest.json` and
+`_platform_specific/linux_x64/libwidevinecdm.so`. Firefox's copy (`gmp-widevinecdm`) lacks the manifest
+entries Chromium needs and cannot be used. `axion --open=drm-probe` (`axion://drm/`) shows the module,
+where it came from, and what this Chromium reports for key systems and codecs.
 
 ### Command line
 

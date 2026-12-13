@@ -4,6 +4,9 @@
 #
 #   tools/build-cef.sh            # builds into ~/cef-build (override with CEF_BUILD_DIR)
 #
+# Check the result with `axion --open=drm-probe`: "H.264 and AAC" must read supported. Widevine (DRM)
+# is not part of this build; Axion registers a module that another browser installed (see README).
+#
 # The CEF commit must match the version the `cef` crate binds (third_party/cef/*/archive.json).
 set -euo pipefail
 
