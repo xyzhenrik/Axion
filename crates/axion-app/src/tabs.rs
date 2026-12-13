@@ -307,6 +307,29 @@ pub struct Tabs {
     pub ungrouped_collapsed: bool,
     /// The other sets' tabs.
     stash: Vec<Stashed>,
+    /// The view the window put on screen last (`note_shown`, set by the window each time it
+    /// shows the selected tab): what the user looks at, whatever the lists say.
+    shown: Option<ViewId>,
+    /// The last [`Self::check_selection`] found the selection and the shown view apart (so it
+    /// is reported once per transition, not once per frame).
+    selection_reported: bool,
+}
+
+/// How the selected tab and the page on screen relate (see [`Tabs::check_selection`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Selection {
+    /// Fine: the selected tab is the one on screen (or there is nothing to show yet).
+    Fine,
+    /// The shown set has tabs but none is selected.
+    NothingSelected,
+    /// A set that is not shown points its selection outside its tabs.
+    StashedOutOfRange,
+    /// The page on screen belongs to another tab set than the one shown.
+    ShownInSet(Option<u32>),
+    /// The page on screen is a tab of the shown set that is not the selected one.
+    ShownNotSelected,
+    /// The page on screen belongs to no tab any more.
+    ShownGone,
 }
 
 impl Default for Tabs {
@@ -322,6 +345,8 @@ impl Default for Tabs {
             set: None,
             ungrouped_collapsed: false,
             stash: Vec::new(),
+            shown: None,
+            selection_reported: false,
         }
     }
 }
@@ -776,6 +801,98 @@ impl Tabs {
         self.active = active.and_then(|v| self.tabs.iter().position(|t| t.view == v)).unwrap_or(0);
     }
 
+    // ---- the selection invariant ----
+
+    /// Records the view the window put on screen (`None`: nothing).
+    pub fn note_shown(&mut self, view: Option<ViewId>) {
+        self.shown = view;
+    }
+
+    /// The view the window put on screen last.
+    pub fn shown_view(&self) -> Option<ViewId> {
+        self.shown
+    }
+
+    /// Whether the shown set's selected tab is the page on screen. Nothing is wrong while the
+    /// set has no tabs (the window opens one) or nothing was put on screen yet.
+    pub fn check_selection(&self) -> Selection {
+        if self.stash.iter().any(|s| !s.tabs.is_empty() && s.active >= s.tabs.len()) {
+            return Selection::StashedOutOfRange;
+        }
+        if self.tabs.is_empty() {
+            return Selection::Fine;
+        }
+        let Some(selected) = self.tabs.get(self.active) else { return Selection::NothingSelected };
+        match self.shown {
+            None => Selection::Fine,
+            Some(view) if view == selected.view => Selection::Fine,
+            Some(view) if self.tabs.iter().any(|t| t.view == view) => Selection::ShownNotSelected,
+            Some(view) => match self.stashed_by_view(view) {
+                Some((set, _)) => Selection::ShownInSet(set),
+                None => Selection::ShownGone,
+            },
+        }
+    }
+
+    /// `true` the first time a bad `selection` is seen after a good one (log it once).
+    pub fn selection_transition(&mut self, selection: Selection) -> bool {
+        let bad = selection != Selection::Fine;
+        let edge = bad && !self.selection_reported;
+        self.selection_reported = bad;
+        edge
+    }
+
+    /// Gives a set without a valid selected tab one: `prefer` if it is among them, else the
+    /// tab viewed most recently. Every set (also the stashed ones) keeps `active` in range.
+    /// Returns whether the shown set's selection changed.
+    pub fn repair_selection(&mut self, prefer: Option<ViewId>) -> bool {
+        for s in &mut self.stash {
+            s.active = if s.tabs.is_empty() { 0 } else { s.active.min(s.tabs.len() - 1) };
+        }
+        let before = self.tabs.get(self.active).map(|t| t.view);
+        if self.tabs.is_empty() {
+            self.active = 0;
+        } else if let Some(i) = prefer.and_then(|v| self.tabs.iter().position(|t| t.view == v)) {
+            self.active = i;
+        } else if self.active >= self.tabs.len() {
+            // The latest one wins a tie (a restored session shares its times).
+            self.active =
+                self.tabs.iter().enumerate().max_by_key(|(i, t)| (t.last_viewed, *i)).map_or(0, |(i, _)| i);
+        }
+        self.tabs.get(self.active).map(|t| t.view) != before
+    }
+
+    /// Whether the bookkeeping is consistent: every set's selected index is in range, no set
+    /// is stashed twice or while shown, no view is in two places, and no tab carries a group.
+    #[cfg(test)]
+    pub fn is_consistent(&self) -> bool {
+        let mut views: HashSet<ViewId> = HashSet::new();
+        let mut sets: HashSet<Option<u32>> = HashSet::new();
+        sets.insert(self.set);
+        let in_range = |tabs: &[Tab], active: usize| tabs.is_empty() || active < tabs.len();
+        if !in_range(&self.tabs, self.active) {
+            return false;
+        }
+        if self.tabs.iter().any(|t| !views.insert(t.view)) {
+            return false;
+        }
+        if self.set.is_some_and(|g| self.group(g).is_none()) {
+            return false;
+        }
+        for s in &self.stash {
+            if !sets.insert(s.set) || !in_range(&s.tabs, s.active) {
+                return false;
+            }
+            if s.set.is_some_and(|g| self.group(g).is_none()) {
+                return false;
+            }
+            if s.tabs.iter().any(|t| !views.insert(t.view)) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn select(&mut self, index: usize) -> bool {
         if index < self.tabs.len() && index != self.active {
             self.active = index;
@@ -1051,5 +1168,164 @@ mod tests {
         assert_eq!(t.active_index(), 0);
         t.select_relative(-1);
         assert_eq!(t.active_index(), 2);
+    }
+    // ---- the selection invariant ----
+
+    /// A small deterministic generator for the operation fuzz below.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n.max(1) as u64) as usize
+        }
+    }
+
+    /// No sequence of the tab operations leaves a set without a valid selected tab, a view in
+    /// two sets, or a set stashed twice: "no tab selected while a page shows" cannot come
+    /// from the tab lists themselves.
+    #[test]
+    fn no_operation_sequence_breaks_the_selection() {
+        for seed in 1..=40u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut t = Tabs::default();
+            let mut next_view = 0u32;
+            let mut fresh = |pinned: bool| {
+                next_view += 1;
+                let mut tab = Tab::new(ViewId(next_view), "https://x.example");
+                tab.pinned = pinned;
+                tab.last_viewed = i64::from(next_view);
+                tab
+            };
+            for step in 0..400 {
+                let sets: Vec<Option<u32>> =
+                    std::iter::once(None).chain(t.groups().iter().map(|g| Some(g.id))).collect();
+                let set = sets[rng.next(sets.len())];
+                let n = t.len();
+                let op = rng.next(18);
+                match op {
+                    0 => {
+                        let tab = fresh(rng.next(5) == 0);
+                        t.insert(tab, rng.next(2) == 0);
+                    }
+                    1 => {
+                        let tab = fresh(false);
+                        t.insert_at(rng.next(n + 2), tab, rng.next(2) == 0);
+                    }
+                    2 => {
+                        t.remove(rng.next(n + 1));
+                    }
+                    3 => {
+                        t.take(rng.next(n + 1));
+                    }
+                    4 => {
+                        t.move_tab(rng.next(n + 1), rng.next(n + 1));
+                    }
+                    5 => {
+                        t.set_pinned(rng.next(n + 1), rng.next(2) == 0);
+                    }
+                    6 => {
+                        t.place(rng.next(n + 1), rng.next(n + 1), None);
+                    }
+                    7 => {
+                        t.set_tab_group(rng.next(n + 1), set);
+                    }
+                    8 | 9 => {
+                        t.switch_set(set);
+                    }
+                    10 | 11 => {
+                        let tab = fresh(rng.next(6) == 0);
+                        t.push_to_set(set, tab, rng.next(2) == 0);
+                    }
+                    12 => {
+                        let views: Vec<ViewId> = t.stashed().map(|x| x.view).collect();
+                        if !views.is_empty() {
+                            t.take_stashed(views[rng.next(views.len())]);
+                        }
+                    }
+                    13 => {
+                        if t.groups().len() < 4 {
+                            t.create_group("G", GroupColor::Blue);
+                        }
+                    }
+                    14 => {
+                        if let Some(id) = set {
+                            t.remove_group(id);
+                        }
+                    }
+                    15 => {
+                        if let Some(id) = set {
+                            t.ungroup(id);
+                        }
+                    }
+                    16 => {
+                        let len = t.set_tabs(set).len();
+                        t.select_in_set(set, rng.next(len + 1));
+                    }
+                    _ => {
+                        t.select_relative(if rng.next(2) == 0 { 1 } else { -1 });
+                    }
+                }
+                assert!(t.is_consistent(), "seed {seed} step {step} op {op}");
+                if !t.is_empty() {
+                    assert!(t.active().is_some(), "seed {seed} step {step} op {op}: nothing selected");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_check_names_each_way_the_page_and_the_selection_part() {
+        let mut t = tabs(3);
+        let g = t.create_group("Work", GroupColor::Green);
+        t.push_to_set(Some(g), Tab::new(ViewId(10), "https://g.example"), true);
+        // Nothing on screen yet: nothing to compare.
+        assert_eq!(t.check_selection(), Selection::Fine);
+        t.note_shown(Some(ViewId(2)));
+        assert_eq!(t.check_selection(), Selection::Fine);
+        t.select(0);
+        assert_eq!(t.check_selection(), Selection::ShownNotSelected);
+        t.note_shown(Some(ViewId(10)));
+        assert_eq!(t.check_selection(), Selection::ShownInSet(Some(g)));
+        t.note_shown(Some(ViewId(77)));
+        assert_eq!(t.check_selection(), Selection::ShownGone);
+        // The report comes once per transition.
+        assert!(t.selection_transition(Selection::ShownGone));
+        assert!(!t.selection_transition(Selection::ShownGone));
+        assert!(!t.selection_transition(Selection::Fine));
+        assert!(t.selection_transition(Selection::ShownGone));
+    }
+
+    #[test]
+    fn a_set_without_a_selected_tab_gets_the_shown_one_or_the_latest_viewed() {
+        let mut t = tabs(3);
+        for (i, tab) in t.all_mut().iter_mut().enumerate() {
+            tab.last_viewed = [10, 30, 20][i];
+        }
+        // An index that points past the tabs (what no operation should leave behind).
+        t.active = 9;
+        assert_eq!(t.check_selection(), Selection::NothingSelected);
+        assert!(t.repair_selection(None));
+        assert_eq!(t.active().map(|t| t.view), Some(ViewId(1)), "the most recently viewed");
+        t.active = 9;
+        assert!(t.repair_selection(Some(ViewId(2))));
+        assert_eq!(t.active().map(|t| t.view), Some(ViewId(2)), "the one on screen wins");
+        // Nothing is on screen for this set's tabs yet, so the check has nothing to compare.
+        assert_eq!(t.check_selection(), Selection::Fine);
+    }
+
+    #[test]
+    fn stashed_selections_are_kept_in_range_by_the_repair() {
+        let mut t = tabs(1);
+        let g = t.create_group("G", GroupColor::Red);
+        t.push_to_set(Some(g), Tab::new(ViewId(5), "https://a.example"), true);
+        t.stash[0].active = 7;
+        assert_eq!(t.check_selection(), Selection::StashedOutOfRange);
+        assert!(!t.is_consistent());
+        t.repair_selection(None);
+        assert!(t.is_consistent());
+        assert_eq!(t.set_active_index(Some(g)), 0);
     }
 }
