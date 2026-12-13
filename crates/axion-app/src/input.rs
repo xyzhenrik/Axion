@@ -14,6 +14,7 @@ use winit::window::CursorIcon;
 const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(500);
 const DOUBLE_CLICK_DISTANCE: f32 = 4.0;
 /// X11/XKB keycodes are evdev scancodes offset by 8; Chromium expects those on Linux.
+#[cfg(not(windows))]
 const XKB_KEYCODE_OFFSET: u32 = 8;
 
 pub fn modifiers(state: ModifiersState) -> Modifiers {
@@ -104,6 +105,28 @@ pub fn page_key_events(event: &KeyEvent, modifiers: Modifiers) -> Vec<InputEvent
     key_events(event.physical_key, event.text.as_deref(), event.state.is_pressed(), modifiers)
 }
 
+/// The key's native code as Chromium expects it from this platform: the XKB keycode on Linux.
+#[cfg(not(windows))]
+fn native_key_code(physical: PhysicalKey, _pressed: bool) -> i32 {
+    physical.to_scancode().map_or(0, |s| s + XKB_KEYCODE_OFFSET) as i32
+}
+
+/// The key's native code as Chromium expects it from this platform: on Windows the `lParam` of
+/// the key's window message (repeat count 1, scan code in bits 16-23, the extended-key flag
+/// in bit 24, and for a release the previous-state and transition bits 30 and 31).
+#[cfg(windows)]
+fn native_key_code(physical: PhysicalKey, pressed: bool) -> i32 {
+    let Some(scancode) = physical.to_scancode() else { return 0 };
+    let mut lparam: u32 = 1 | ((scancode & 0xFF) << 16);
+    if scancode & 0xE000 == 0xE000 {
+        lparam |= 1 << 24;
+    }
+    if !pressed {
+        lparam |= (1 << 30) | (1 << 31);
+    }
+    lparam as i32
+}
+
 /// The events a key sends to the page: the key itself (down/up, with its Windows key code)
 /// and, on a press, the text it types, unless it's a shortcut chord.
 fn key_events(
@@ -117,7 +140,7 @@ fn key_events(
         PhysicalKey::Code(code) => windows_key_code(code),
         PhysicalKey::Unidentified(_) => None,
     };
-    let native_code = physical.to_scancode().map_or(0, |s| s + XKB_KEYCODE_OFFSET) as i32;
+    let native_code = native_key_code(physical, pressed);
     if let Some(key_code) = key {
         events.push(InputEvent::Key {
             pressed,

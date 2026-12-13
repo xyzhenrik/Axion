@@ -5,6 +5,19 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo::rustc-link-arg-bins=-Wl,-rpath,$ORIGIN");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        // The main thread's stack: Windows gives 1 MiB by default, Linux 8 MiB; the UI's
+        // layout and build passes recurse deeper than 1 MiB allows.
+        println!("cargo::rustc-link-arg-bins=/STACK:8388608");
+        // Application manifest (supported OS versions, DPI awareness, common controls 6).
+        let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+        let manifest = std::path::Path::new(&dir).join("windows").join("axion.exe.manifest");
+        println!("cargo::rerun-if-changed={}", manifest.display());
+        println!("cargo::rustc-link-arg-bins=/MANIFEST:EMBED");
+        println!("cargo::rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
+    }
     embed_git_describe();
 }
 

@@ -72,7 +72,9 @@ impl InputState {
                     // key events: CEF takes `windows_key_code` as the key of the `keypress`.
                     // With the character there instead, "." arrived as the Delete key (0x2E),
                     // "h" as Numpad 8, and pages that act on `keypress` keys misbehaved.
-                    let from_key = *key_code != 0;
+                    // On Windows CEF turns a char event into a `WM_CHAR` message, whose `wParam`
+                    // (`windows_key_code`) is the character itself, not the key.
+                    let from_key = *key_code != 0 && cfg!(not(windows));
                     host.send_key_event(Some(&KeyEvent {
                         type_: cef_key_event_type_t::KEYEVENT_CHAR.into(),
                         modifiers: self.flags(*modifiers),

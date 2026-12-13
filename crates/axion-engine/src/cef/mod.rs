@@ -401,6 +401,12 @@ pub struct CefEngine {
 impl CefEngine {
     /// Initializes CEF. Must be called on the main thread, once per process.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, options: CefOptions) -> Result<Self, EngineError> {
+        // Windows: the Chromium sandbox needs `cef_sandbox.lib` and CEF's `bootstrap.exe` (the
+        // browser then runs as a DLL inside it). Until Axion ships that, Chromium must be told
+        // there is no sandbox: with a null sandbox info and `no_sandbox` off it refuses to start
+        // (`ContentMainInitialize` exit code 38, invalid sandbox state).
+        #[cfg(windows)]
+        let options = CefOptions { no_sandbox: true, ..options };
         let args = args::Args::new();
         let schedule = Arc::new(PumpSchedule::default());
         schedule.set_waker(options.waker.clone());
@@ -429,6 +435,18 @@ impl CefEngine {
             ..Default::default()
         };
         if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+            // Windows: started elevated (as administrator), Chromium relaunches the browser
+            // without elevation and leaves this process with exit code 38
+            // (`CEF_RESULT_CODE_NORMAL_EXIT_AUTO_DE_ELEVATED`). The new process is the browser:
+            // this one just ends.
+            #[cfg(windows)]
+            {
+                const NORMAL_EXIT_AUTO_DE_ELEVATED: i32 = 38;
+                if get_exit_code() == NORMAL_EXIT_AUTO_DE_ELEVATED {
+                    tracing::info!("started elevated: Chromium relaunched Axion without elevation");
+                    std::process::exit(0);
+                }
+            }
             return Err(EngineError::Init("cef_initialize returned an error; see the log above".into()));
         }
         tracing::info!(accelerated = options.accelerated, render_node = ?options.render_node, "Chromium ready");
@@ -1765,6 +1783,7 @@ impl Engine for CefEngine {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_main_context_iteration(context: *mut std::ffi::c_void, may_block: i32) -> i32;
@@ -1774,6 +1793,7 @@ unsafe extern "C" {
 /// Wayland connection (windows it opens itself, like DevTools) is watched by a GLib source
 /// that only fires when somebody iterates that context; CEF's external message pump does
 /// not, so without this such windows never receive a configure event and never appear.
+#[cfg(target_os = "linux")]
 fn dispatch_glib_sources() {
     // Bounded: a source that is always ready must not stall the pump.
     for _ in 0..16 {
@@ -1784,6 +1804,10 @@ fn dispatch_glib_sources() {
         }
     }
 }
+
+/// No GLib main loop off Linux (Windows: Chromium's own windows run on its message loop).
+#[cfg(not(target_os = "linux"))]
+fn dispatch_glib_sources() {}
 
 /// The initial size of Chromium's DevTools window (logical pixels).
 const DEVTOOLS_SIZE: glam::Vec2 = glam::Vec2::new(1100.0, 760.0);

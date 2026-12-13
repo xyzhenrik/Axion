@@ -11,13 +11,12 @@ use crate::hardware::{self, AdapterChoice};
 /// The GPU objects the browser's windows share.
 pub type Gpu = (wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter, wgpu::Device, wgpu::Queue);
 
-/// Creates the surface and a Vulkan device. Picks the card `hardware.gpu` (or `AXION_GPU`)
+/// Creates the surface and a device ([`backends`]: Vulkan on Linux, DX12 on Windows). Picks the card `hardware.gpu` (or `AXION_GPU`)
 /// asks for, else the discrete GPU, and enables zero-copy frame import from Chromium when the
 /// driver supports it.
 pub fn init(event_loop: &ActiveEventLoop, window: &Arc<Window>, choice: &AdapterChoice) -> Result<Gpu> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        // CEF's frame sharing on Linux needs Vulkan external memory.
-        backends: wgpu::Backends::VULKAN,
+        backends: backends(),
         ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ))
@@ -25,7 +24,7 @@ pub fn init(event_loop: &ActiveEventLoop, window: &Arc<Window>, choice: &Adapter
     crate::nwtrace::mark("gpu.instance");
     let surface = instance.create_surface(window.clone())?;
     crate::nwtrace::mark("gpu.surface");
-    let listed = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
+    let listed = pollster::block_on(instance.enumerate_adapters(backends()));
     let summaries: Vec<(String, wgpu::DeviceType)> = listed
         .iter()
         .map(|a| {
@@ -75,9 +74,23 @@ pub fn init(event_loop: &ActiveEventLoop, window: &Arc<Window>, choice: &Adapter
     Ok((instance, surface, adapter, device, queue))
 }
 
-/// Every Vulkan adapter on this machine.
+/// The wgpu backends the window uses. Linux: Vulkan only (CEF's frame sharing needs Vulkan
+/// external memory). Windows: DirectX 12 (WARP in VMs without a GPU driver); `WGPU_BACKEND`
+/// (e.g. `vulkan`) overrides it there.
+pub fn backends() -> wgpu::Backends {
+    #[cfg(windows)]
+    {
+        wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12)
+    }
+    #[cfg(not(windows))]
+    {
+        wgpu::Backends::VULKAN
+    }
+}
+
+/// Every adapter of [`backends`] on this machine.
 pub fn adapters(instance: &wgpu::Instance) -> Vec<hardware::AdapterLine> {
-    pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
+    pollster::block_on(instance.enumerate_adapters(backends()))
         .iter()
         .map(|a| hardware::AdapterLine::of(&a.get_info()))
         .collect()

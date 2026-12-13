@@ -13,6 +13,8 @@ pub mod pointer;
 #[cfg(target_os = "linux")]
 pub mod screens;
 pub mod stall;
+#[cfg(windows)]
+pub mod windows;
 
 /// Raising the window for another instance's link (Windows: foreground rules are looser for the
 /// process the user just started; `focus_window` is enough for now).

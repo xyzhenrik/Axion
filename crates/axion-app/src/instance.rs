@@ -680,7 +680,16 @@ mod transport {
         pub fn bind(path: &Path) -> io::Result<Self> {
             let inner = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
             let secret = random_secret();
-            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+            // An existing endpoint file is what a bound Unix socket is to `bind`: "address in
+            // use", so `claim_at` asks whether anybody listens and removes a stale one.
+            let mut file =
+                std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| {
+                    if e.kind() == io::ErrorKind::AlreadyExists {
+                        io::Error::new(io::ErrorKind::AddrInUse, e)
+                    } else {
+                        e
+                    }
+                })?;
             write!(file, "{} {secret}", inner.local_addr()?.port())?;
             Ok(Self { inner, secret })
         }

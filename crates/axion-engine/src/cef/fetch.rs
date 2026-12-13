@@ -95,6 +95,8 @@ wrap_task! {
             if self.request.cookies {
                 flags |= cef_urlrequest_flags_t::UR_FLAG_ALLOW_STORED_CREDENTIALS.0;
             }
+            // CEF's flag enums are `u32` on Linux and `i32` on Windows.
+            #[allow(clippy::unnecessary_cast)]
             request.set_flags(flags as i32);
             let mut client = FetchClient::new(
                 self.id,

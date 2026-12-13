@@ -359,9 +359,13 @@ impl Process {
             None if placement.as_ref().is_some_and(|p| p.position.is_some()) => {}
             None => place_on_monitor(event_loop, &window),
         }
+        #[cfg(windows)]
+        if options.position.is_none() && placement.is_none() && std::env::var_os("AXION_MONITOR").is_none() {
+            crate::platform::windows::fit_to_work_area(&window);
+        }
         // Test runs go straight to the taskbar: neither focus nor a visible window for the user.
         if options.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some() {
-            window.set_minimized(true);
+            minimize_test_window(&window);
         }
         let hardware_env = crate::hardware::Overrides::from_env();
         let adapter_choice = crate::hardware::adapter_choice(&config.hardware, &hardware_env);
@@ -788,10 +792,14 @@ impl Process {
         crate::nwtrace::mark("inproc.window_created");
         if position.is_none() {
             place_on_monitor(event_loop, &window);
+            #[cfg(windows)]
+            if std::env::var_os("AXION_MONITOR").is_none() {
+                crate::platform::windows::fit_to_work_area(&window);
+            }
         }
         // Test runs go straight to the taskbar, as the first window does.
         if test_run {
-            window.set_minimized(true);
+            minimize_test_window(&window);
         }
         let surface = self.instance.create_surface(window.clone())?;
         let inner = window.inner_size();
@@ -834,4 +842,14 @@ impl Process {
             restore: false,
         })
     }
+}
+
+/// Sends a test run's window (`--capture`, `AXION_NO_FOCUS`) to the taskbar. Not on Windows: a
+/// minimized window there has no client area (the surface shrinks to the taskbar button's size),
+/// so the capture would be empty; it stays an inactive window behind the user's.
+fn minimize_test_window(window: &Window) {
+    if cfg!(windows) {
+        return;
+    }
+    window.set_minimized(true);
 }

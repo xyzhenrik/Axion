@@ -6745,12 +6745,16 @@ impl Browser {
             self.chrome.sync_bar_backgrounds(&mut self.ui, &self.config);
         }
         let t = &self.bar_tint;
-        // Draw on while gliding, and until the latest page frame is measured and back.
-        let waiting = t
+        // Draw on while gliding, and until the latest page frame is measured and back. While a
+        // measurement is in flight on the GPU the next look comes a display refresh later (the
+        // skipped frame's wakeup, see `render`), not at once: an unchanged frame presents
+        // nothing, so nothing would pace the loop (a slow GPU, such as WARP on Windows, kept it
+        // spinning at thousands of redraws a second).
+        let in_flight = self.compositor.band_pending();
+        let unmeasured = t
             .measured
-            .is_some_and(|(v, serial, ..)| frame.is_some_and(|f| f.serial != serial) && Some(v) == view)
-            || self.compositor.band_pending();
-        if moving || waiting || t.changed {
+            .is_some_and(|(v, serial, ..)| frame.is_some_and(|f| f.serial != serial) && Some(v) == view);
+        if moving || t.changed || (unmeasured && !in_flight) {
             self.request_redraw();
         }
     }
@@ -9570,6 +9574,10 @@ impl Browser {
             if let Some(at) = self.player.hide_at(&self.config) {
                 // The fullscreen player's controls hide then (a paused page sends no frames).
                 next = next.min(at.max(now));
+            }
+            if self.compositor.band_pending() {
+                // The bars' tint measurement comes back: look at the display's rate.
+                next = next.min(now + self.frame_interval);
             }
             self.idle_redraw_at = Some(next);
             return Ok(());
