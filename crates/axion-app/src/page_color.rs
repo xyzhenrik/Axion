@@ -196,6 +196,23 @@ pub fn band_mix(chrome: [f32; 3], page: [f32; 3], strength: f32) -> [f32; 3] {
     std::array::from_fn(|i| chrome[i] + (mixed[i] - chrome[i]) * k)
 }
 
+/// A page colour made fit for the band: dark but coloured cells (a black page with red shapes,
+/// averaged with the black around them) are lifted toward `floor` (HSV value, 0-1) by their
+/// saturation times `lift` (0-1), keeping hue and saturation, so they show as a faint glow
+/// instead of vanishing next to the chrome's grey. Greys and black stay as they are: a uniform
+/// dark page keeps a dark band.
+pub fn band_lift(page: [f32; 3], lift: f32, floor: f32) -> [f32; 3] {
+    let max = page[0].max(page[1]).max(page[2]);
+    let min = page[0].min(page[1]).min(page[2]);
+    if max <= 0.0 || max >= floor {
+        return page;
+    }
+    let saturation = (max - min) / max;
+    let value = max + (floor - max) * saturation * lift.clamp(0.0, 1.0);
+    let k = value / max;
+    page.map(|c| (c * k).clamp(0.0, 1.0))
+}
+
 /// The page's top band as a blurred `cols` x `rows` grid of colours (sRGB 0-1, row by row, top
 /// first) from the probe's grid (`cells`, the same layout): a [1 2 1] blur `radius` times in
 /// both directions (edges clamped), so the bars get a soft, frosted copy of what lies at the
@@ -640,6 +657,22 @@ mod tests {
             assert!((lightness(m) - lightness(chrome)).abs() <= BAND_MAX_SHIFT + 1e-4, "{m:?}");
         }
         assert_eq!(band_mix(LIGHT_CHROME, [0.3, 0.2, 0.9], 0.0), LIGHT_CHROME);
+    }
+
+    #[test]
+    fn dark_coloured_cells_are_lifted_and_greys_are_not() {
+        let dim_red = [0.12, 0.0, 0.0];
+        let lifted = band_lift(dim_red, 0.5, 0.5);
+        assert!(lifted[0] > 0.25 && lifted[1] == 0.0, "{lifted:?}");
+        // The lifted red shows on the dark chrome, the unlifted one hardly does.
+        let shown = band_mix(DARK_CHROME, lifted, 0.3);
+        let plain = band_mix(DARK_CHROME, dim_red, 0.3);
+        assert!(shown[0] - shown[1] > 0.05 && shown[0] - shown[1] > 2.0 * (plain[0] - plain[1]).abs());
+        // Black, grey and bright colours are left alone; no lift, no change.
+        assert_eq!(band_lift([0.0; 3], 0.5, 0.5), [0.0; 3]);
+        assert_eq!(band_lift([0.1; 3], 0.5, 0.5), [0.1; 3]);
+        assert_eq!(band_lift([0.8, 0.1, 0.1], 0.5, 0.5), [0.8, 0.1, 0.1]);
+        assert_eq!(band_lift(dim_red, 0.0, 0.5), dim_red);
     }
 
     #[test]

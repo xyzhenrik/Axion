@@ -765,6 +765,18 @@ pub struct Appearance {
     pub tint_from_page: bool,
     /// `top` mode: how much of the blurred page shows through the chrome's grey (0-1).
     pub tint_strength: f32,
+    /// `top` mode: dark but coloured parts of the page's top (red shapes on a black page) are
+    /// lifted this far (0-1) toward `tint_lift_floor` before they are mixed in, so they show as
+    /// a faint glow; 0 mixes the measured colours as they are. Greys and black are never lifted.
+    pub tint_chroma_lift: f32,
+    /// `top` mode: the brightness (0-1) a fully saturated dark colour is lifted toward.
+    pub tint_lift_floor: f32,
+    /// `top` mode: how much of the tint the band's bottom edge keeps (0-1) relative to its top
+    /// (1), so the tint fades out downward like content under a frosted bar.
+    pub band_bottom_weight: f32,
+    /// `top` mode: how much of the tint shows through glass (0-1; the rest of the glass sits on
+    /// the chrome's plain grey). 1 tints glass as much as the bar around it.
+    pub tint_glass_share: f32,
     /// `top` mode: how long the chrome takes to glide to a new colour (ms): a new page or tab,
     /// and (smoothed) what scrolls under the bar.
     pub tint_fade_ms: f32,
@@ -842,9 +854,13 @@ impl Default for Appearance {
             tint_from_page: true,
             tint_strength: 0.30,
             tint_fade_ms: 250.0,
-            tint_top_strip: 56.0,
+            tint_chroma_lift: 0.6,
+            tint_lift_floor: 0.5,
+            band_bottom_weight: 0.5,
+            tint_glass_share: 0.8,
+            tint_top_strip: 128.0,
             tint_band_cells: 32,
-            band_rows: 6,
+            band_rows: 8,
             band_blur_radius: 2,
             tint_glass_clearance: 0.0,
             page_color_delay_ms: 350.0,
@@ -3520,7 +3536,13 @@ mod tests {
         assert_eq!(a.tint_mode, TintMode::Top);
         assert!(a.tint_from_page && !a.adapt_to_page);
         assert!(a.tint_strength >= 0.25 && a.tint_strength <= 0.35);
-        assert!((48.0..=64.0).contains(&a.tint_top_strip));
+        assert!((96.0..=160.0).contains(&a.tint_top_strip));
+        assert!(
+            a.tint_chroma_lift > 0.0
+                && a.tint_lift_floor > 0.0
+                && a.band_bottom_weight > 0.0
+                && a.tint_glass_share > 0.0
+        );
         assert!((16..=48).contains(&a.tint_band_cells) && a.band_rows >= 4 && a.band_blur_radius >= 1);
         assert_eq!(a.app_icon, AppIconStyle::Auto);
         assert_eq!(a.theme, ThemeMode::Auto);
