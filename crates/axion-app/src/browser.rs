@@ -2,6 +2,7 @@
 //! between the chrome and the page.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,6 @@ use axion_compositor::{Compositor, ImageDraw, Layer, Rect, Scene};
 use axion_config::{
     Action, Config, ConfigPaths, ConfigWatcher, Key, Keymap, Modifiers, TabBarStyle, ThemeMode, UiLanguage,
 };
-use axion_engine::cef::CefEngine;
 use axion_engine::{
     CursorKind, DevToolsOptions, DevToolsPanel, Engine, EngineEvent, InputEvent, MouseButton, NewViewKind,
     ViewId, ViewSize,
@@ -114,6 +114,7 @@ mod registry;
 mod safe_browsing;
 pub(crate) mod screens;
 mod search;
+mod shared;
 mod sheets;
 mod site_settings;
 mod spelling;
@@ -122,6 +123,7 @@ mod start_widgets;
 mod tabgroups;
 mod volume;
 mod web_select;
+mod window_engine;
 mod window_sync;
 
 const DEFAULT_WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
@@ -385,7 +387,8 @@ pub struct Browser {
     sidebar_images: std::collections::HashSet<u64>,
     /// What the old layers under the kit were when last drawn (see `screens::UnderTracker`).
     under: screens::UnderTracker,
-    engine: CefEngine,
+    /// The process's engine, as this window reaches it (see `window_engine.rs`).
+    engine: window_engine::WindowEngine,
     ui: Ui,
     chrome: Chrome,
     /// The tab overview (`screens::overview`).
@@ -811,6 +814,9 @@ pub struct Browser {
     /// `AXION_TRACE_NEWWINDOW`: the window made for a tab was just revealed; the next present
     /// is logged (see `nwtrace`).
     revealed_trace: bool,
+    /// The process this window belongs to (its state is shared with the account's other
+    /// windows through the handles above; see `browser/process.rs`).
+    process: Rc<process::Process>,
 }
 
 /// Whether windows can be transparent here (Wayland): X11 drivers offer no alpha for a surface.
@@ -829,15 +835,15 @@ fn transparent_windows(event_loop: &ActiveEventLoop) -> bool {
 
 impl Browser {
     pub fn new(event_loop: &ActiveEventLoop, mut options: Options) -> Result<Self> {
-        let process = process::Process::start(event_loop, &mut options)?;
-        Self::open(process, options)
+        let (process, startup) = process::Process::start(event_loop, &mut options)?;
+        Self::open(&Rc::new(process), startup, options)
     }
 
     /// Builds the window on a started process (see `browser/process.rs`: what is process
-    /// state and what is window state). Today it takes the whole `Process` and the first
-    /// window's native window and surface made by the process start.
-    fn open(process: process::Process, options: Options) -> Result<Self> {
-        let process::Process {
+    /// state and what is window state). Today it also takes what the process start made for
+    /// the first window (its native window and surface, and the state not shared by handle yet).
+    fn open(process: &Rc<process::Process>, startup: process::Startup, options: Options) -> Result<Self> {
+        let process::Startup {
             accounts_file,
             config_file,
             accounts,
@@ -874,7 +880,6 @@ impl Browser {
             safe,
             downloads,
             extensions,
-            mut engine,
             https_state,
             net,
             passwords,
@@ -890,7 +895,8 @@ impl Browser {
             sync,
             importer,
             default_browser,
-        } = process;
+        } = startup;
+        let mut engine = process.window_engine();
         let desktop_theme = DesktopTheme::start();
         let dark = is_dark(&config, &window, desktop_theme.dark());
         let scale = window.scale_factor() as f32;
@@ -1236,6 +1242,7 @@ impl Browser {
             perf_log,
             present_mode,
             revealed_trace: false,
+            process: Rc::clone(process),
             engine_icons: None,
             password_icons: None,
             svg_icons: crate::svg_icons::SvgIcons::new(),
@@ -1343,6 +1350,12 @@ impl Browser {
             browser.open_tab(url, false)?;
         }
         Ok(browser)
+    }
+
+    /// This window's id in its process (see `browser/shared.rs`, `ViewOwners`).
+    #[allow(dead_code)] // step 3: event routing by window
+    pub(crate) fn window_id(&self) -> shared::WindowId {
+        self.engine.window()
     }
 
     fn logical_size(&self) -> Vec2 {
@@ -4638,6 +4651,8 @@ impl Browser {
     /// Runs the engine and applies what happened. Call often (every loop iteration).
     pub fn pump(&mut self) {
         let _op = crate::stall::op("pump");
+        // No borrow of shared process state outlives the code that took it.
+        debug_assert!(self.process.is_free(), "process state still borrowed at the start of a pump");
         let started = Instant::now();
         self.open_forwarded_launches();
         if crate::nwtrace::click_due()

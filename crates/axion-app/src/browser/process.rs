@@ -44,6 +44,7 @@
 //! window and surface on the process's device.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,8 @@ use axion_tabs::MemoryMonitor;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
+use super::shared::{Shared, ViewOwners};
+use super::window_engine::WindowEngine;
 use super::{
     DEFAULT_WINDOW_SIZE, Forwarded, Options, bridge_secret, default_browser, focus_allowed, frame,
     load_keymap, migrate_keymap, page_frame_rate, page_script, place_on_monitor, restored_placement,
@@ -89,10 +92,21 @@ pub(super) struct FirstWindow {
     pub(super) restore: bool,
 }
 
-/// Everything a start builds that belongs to the process (the account), not to one window.
-/// The field names are those of the `Browser` fields they end up in (or of the locals
-/// `Browser::new` used for them); see the module docs for the classification.
-pub(super) struct Process {
+/// The process state that lives for the whole run (one per account process): every window
+/// holds handles to it (`Browser::process` and the fields of the same names). See the module
+/// docs for the classification.
+pub(crate) struct Process {
+    /// The engine (one Chromium per account); windows reach it through a `WindowEngine`.
+    pub(super) engine: Shared<CefEngine>,
+    /// Which window owns each view.
+    pub(super) views: Rc<ViewOwners>,
+}
+
+/// What a process start hands to its first window once (`Browser::open` takes it apart):
+/// the first window's native window and surface, and the state that is not shared by handle
+/// yet. The field names are those of the `Browser` fields they end up in (or of the locals
+/// `Browser::new` used for them).
+pub(super) struct Startup {
     /// Whether `accounts.toml` and the account's `config.toml` existed before this start
     /// (the welcome tour shows on a first start).
     pub(super) accounts_file: bool,
@@ -122,7 +136,6 @@ pub(super) struct Process {
     pub(super) safe: Arc<axion_safebrowsing::SafeBrowsing>,
     pub(super) downloads: Downloads,
     pub(super) extensions: Extensions,
-    pub(super) engine: CefEngine,
     pub(super) https_state: crate::interstitial::HttpsState,
     pub(super) net: crate::network::NetworkState,
     pub(super) passwords: Passwords,
@@ -149,7 +162,7 @@ impl Process {
     /// UI pieces, before the split: their order among themselves is kept).
     ///
     /// A launch on a profile another Axion holds hands its URLs over and returns [`Forwarded`].
-    pub(super) fn start(event_loop: &ActiveEventLoop, options: &mut Options) -> Result<Self> {
+    pub(super) fn start(event_loop: &ActiveEventLoop, options: &mut Options) -> Result<(Self, Startup)> {
         let bases = Bases::discover()?;
         let accounts_file = bases.config.join(axion_accounts::ACCOUNTS_FILE).exists();
         let mut accounts = Accounts::load(bases, unix_now())?;
@@ -562,7 +575,8 @@ impl Process {
         let sync = crate::sync::SyncRunner::new(&profile, store_path.clone());
         let importer = Importer::new(store_path, Some(profile.join("favicons")));
         let default_browser = default_browser::DefaultBrowser::new();
-        Ok(Self {
+        let process = Self { engine: Shared::new("engine", engine), views: Rc::default() };
+        let startup = Startup {
             accounts_file,
             config_file,
             accounts,
@@ -598,7 +612,6 @@ impl Process {
             safe,
             downloads,
             extensions,
-            engine,
             https_state,
             net,
             passwords,
@@ -614,6 +627,17 @@ impl Process {
             sync,
             importer,
             default_browser,
-        })
+        };
+        Ok((process, startup))
+    }
+
+    /// Whether no window borrows the process's shared state now (debug assertions).
+    pub(super) fn is_free(&self) -> bool {
+        self.engine.is_free()
+    }
+
+    /// A new window's handle to the engine.
+    pub(super) fn window_engine(&self) -> WindowEngine {
+        WindowEngine::new(self.engine.clone(), self.views.new_window(), Rc::clone(&self.views))
     }
 }
