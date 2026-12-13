@@ -110,6 +110,7 @@ mod update_alert;
 mod url;
 mod web_select;
 mod window_frame;
+mod window_registry;
 mod window_resize;
 mod zoom;
 

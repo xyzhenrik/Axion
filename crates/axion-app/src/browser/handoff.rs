@@ -15,9 +15,9 @@ const STEP_STALL: Duration = Duration::from_secs(12);
 
 /// A tab that was dragged out with its state: kept until the receiver answers.
 pub(super) struct HandoffOut {
-    out: handoff::Outgoing,
+    pub(super) out: handoff::Outgoing,
     record: Record,
-    view: ViewId,
+    pub(super) view: ViewId,
     /// An empty drop (nothing took it) starts a new window for the tab.
     new_window: bool,
     /// The back/forward list and scroll position were read (they arrive a moment after the
@@ -34,7 +34,7 @@ pub(super) struct HandoffOut {
     scroll_read: bool,
     cookies_read: bool,
     state_deadline: Instant,
-    marked_ready: bool,
+    pub(super) marked_ready: bool,
 }
 
 /// A window made for a tab that is not shown yet: it shows when `gate` says so, and only then
@@ -374,6 +374,10 @@ impl Browser {
         if self.bar_drag.is_some() || self.sidebar_drag.is_some() {
             return;
         }
+        // A tab offered to another window: `merge_poll` closes it only when that window answered.
+        if self.merge_poll() {
+            return;
+        }
         let Some(h) = &self.handoff_out else { return };
         match h.out.poll(Instant::now()) {
             Wait::Pending => {}
@@ -401,10 +405,14 @@ impl Browser {
         let from_reveal =
             self.reveal_pending.as_ref().map(|r| (Instant::now() + ANSWER_POLL).min(r.gate.deadline()));
         let from_out = self.handoff_out.as_ref().and_then(|h| h.out.next_check(Instant::now(), ANSWER_POLL));
-        [from_replay, from_out, from_aid, from_state, from_reveal, from_hold].into_iter().flatten().min()
+        let from_merge = self.merge_wakeup();
+        [from_replay, from_out, from_aid, from_state, from_reveal, from_hold, from_merge]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
-    fn close_handed_off_tab(&mut self, view: ViewId) {
+    pub(super) fn close_handed_off_tab(&mut self, view: ViewId) {
         let Some(index) = self.tabs.index_of(view) else { return };
         if handoff::closes_with_last_tab(self.tabs.len(), self.parked.len(), self.private_window) {
             // Its window held nothing else: it goes with the tab.
@@ -500,9 +508,9 @@ impl Browser {
                     self.drop_handoff("the drag ended on the strip");
                 }
                 TearAction::Merge => {
-                    // Not wired: handing the tab to the window under the pointer needs that
-                    // window's strip position (see docs/macos/multi-window.md).
-                    tracing::info!("tab tear: letting go over another window's strip is not supported yet");
+                    // Not used: a tab torn off is a window of its own, and that window offers
+                    // its tab to the window under the pointer (`browser/merge.rs`).
+                    tracing::debug!("tab tear: merging is the torn window's part");
                 }
             }
         }
@@ -601,16 +609,32 @@ impl Browser {
         if !h.shown {
             return;
         }
-        // Shown and following: under the pointer until the button goes up.
-        match self.follow_place() {
-            Some(place) => {
-                self.window.set_outer_position(winit::dpi::PhysicalPosition::new(place.0, place.1))
-            }
-            None => {
-                tracing::info!("tab tear: the button is up, the window stays here");
-                self.hold = None;
-            }
+        // Shown and following: under the pointer until the button goes up, unless that is over
+        // another window's tab strip (it hides there, the strip shows the slot, and letting go
+        // offers the tab to that window).
+        if self.merge_poll() {
+            return;
         }
+        let grab = self.hold.as_ref().and_then(|h| h.follow);
+        if self.pointer_probe.is_none() {
+            self.pointer_probe = PointerProbe::connect(&self.window);
+        }
+        let global = self.pointer_probe.as_ref().and_then(PointerProbe::global);
+        if let Some((p, true)) = global {
+            if !self.merge_pointer(p)
+                && let Some(grab) = grab
+            {
+                let place = crate::tabtear::follow_from_pointer(p, grab, self.scale());
+                self.window.set_outer_position(winit::dpi::PhysicalPosition::new(place.0, place.1));
+            }
+            return;
+        }
+        if self.merge_release() {
+            return;
+        }
+        tracing::info!("tab tear: the button is up, the window stays here");
+        self.hold = None;
+        self.merge_run = None;
     }
 
     // ---- receiving ----

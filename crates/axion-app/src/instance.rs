@@ -45,6 +45,8 @@ const HELLO: &str = "AXION-OPEN 1";
 /// A cookie batch between the windows of an account (see `crate::cookie_sync`): this line,
 /// then the batch as one line of JSON.
 const SYNC_HELLO: &str = "AXION-SYNC 1";
+/// A message of the window registry (see `crate::window_registry`): this line, then one line of JSON.
+const WINDOW_HELLO: &str = "AXION-WIN 1";
 const ANSWER: &str = "ok";
 /// Longest cookie batch accepted (bytes): a whole profile's cookies.
 const MAX_SYNC_LINE: u64 = 64 * 1024 * 1024;
@@ -248,6 +250,9 @@ enum Message {
     Open(Request),
     /// A cookie batch, still as its line of JSON.
     Sync(String),
+    /// A window registry message (a tab hovering over this window, a tab offered to it), still
+    /// as its line of JSON.
+    Window(String),
 }
 
 /// One line of at most `max` bytes, without its line break; `None` at the end of the stream.
@@ -265,6 +270,7 @@ fn decode_message(reader: &mut impl BufRead) -> io::Result<Option<Message>> {
     match read_line(reader, MAX_LINE)?.as_deref() {
         Some(HELLO) => Ok(decode_request(reader)?.map(Message::Open)),
         Some(SYNC_HELLO) => Ok(read_line(reader, MAX_SYNC_LINE)?.map(Message::Sync)),
+        Some(WINDOW_HELLO) => Ok(read_line(reader, MAX_LINE)?.map(Message::Window)),
         _ => Ok(None),
     }
 }
@@ -328,6 +334,8 @@ pub struct Inbox {
     queue: Arc<Mutex<Vec<Request>>>,
     /// Cookie batches of the account's other windows (lines of JSON, see `crate::cookie_sync`).
     sync: Arc<Mutex<Vec<String>>>,
+    /// Window registry messages (lines of JSON, see `crate::window_registry`).
+    window: Arc<Mutex<Vec<String>>>,
     path: PathBuf,
 }
 
@@ -340,6 +348,11 @@ impl Inbox {
     /// Takes the cookie batches that have arrived.
     pub fn drain_sync(&self) -> Vec<String> {
         std::mem::take(&mut *self.sync.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Takes the window registry messages that have arrived.
+    pub fn drain_window(&self) -> Vec<String> {
+        std::mem::take(&mut *self.window.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Stops being the instance (the socket goes) and returns the URLs nobody acted on, from
@@ -471,6 +484,14 @@ pub fn send_sync(socket: &Path, batch: &str) -> io::Result<()> {
     send_text(socket, &format!("{SYNC_HELLO}\n{batch}\n"))
 }
 
+/// Hands a window registry message (one line of JSON) to the window listening on `socket`.
+pub fn send_window(socket: &Path, message: &str) -> io::Result<()> {
+    if message.contains(['\n', '\r']) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a message is one line"));
+    }
+    send_text(socket, &format!("{WINDOW_HELLO}\n{message}\n"))
+}
+
 fn send_text(path: &Path, text: &str) -> io::Result<()> {
     let mut stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
@@ -488,7 +509,9 @@ fn send_text(path: &Path, text: &str) -> io::Result<()> {
 fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + 'static) -> Inbox {
     let queue = Arc::new(Mutex::new(Vec::new()));
     let sync = Arc::new(Mutex::new(Vec::new()));
-    let inbox = Inbox { queue: queue.clone(), sync: sync.clone(), path: path.to_owned() };
+    let window = Arc::new(Mutex::new(Vec::new()));
+    let inbox =
+        Inbox { queue: queue.clone(), sync: sync.clone(), window: window.clone(), path: path.to_owned() };
     let spawned = std::thread::Builder::new().name("instance-socket".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
             // Queued before the launcher is answered: once it has `ok`, the URLs are ours.
@@ -498,6 +521,7 @@ fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + '
                         queue.lock().unwrap_or_else(PoisonError::into_inner).push(request)
                     }
                     Message::Sync(batch) => sync.lock().unwrap_or_else(PoisonError::into_inner).push(batch),
+                    Message::Window(line) => window.lock().unwrap_or_else(PoisonError::into_inner).push(line),
                 }
                 wake();
             });
@@ -608,6 +632,18 @@ mod tests {
         // `send_sync` returns once the batch is queued.
         assert_eq!(inbox.drain_sync(), [r#"{"from":7}"#]);
         assert!(inbox.drain().is_empty(), "not a launch");
+    }
+
+    #[test]
+    fn window_messages_arrive_apart_from_launches_and_batches() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("w.sock");
+        let inbox = listen_as_window(&path, || {}).expect("listens");
+        send_window(&path, r#"{"kind":"end","from":7}"#).expect("sent");
+        assert!(send_window(&path, "two\nlines").is_err(), "a message is one line");
+        assert_eq!(inbox.drain_window(), [r#"{"kind":"end","from":7}"#]);
+        assert!(inbox.drain_window().is_empty());
+        assert!(inbox.drain().is_empty() && inbox.drain_sync().is_empty());
     }
 
     #[test]

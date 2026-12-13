@@ -120,6 +120,15 @@ pub(crate) struct Landing {
     pub target: (usize, Option<u32>),
 }
 
+/// A tab of another window hovering over this strip (see `crate::window_registry`): a gap opens
+/// where it would be adopted and its pill shows there.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct External {
+    /// The pointer's place along the strip (window pt).
+    pub x: f32,
+    pub title: String,
+}
+
 /// The tab bar's widths (pt), from `[layout]` and `controls.tab_bar`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Metrics {
@@ -156,6 +165,8 @@ pub(crate) struct State {
     pub strip_in: bool,
     /// The torn tab's window shows and follows the pointer: no floating copy here.
     pub tear_window: bool,
+    /// A tab of another window is over the strip.
+    pub external: Option<External>,
     pub metrics: Metrics,
 }
 
@@ -181,6 +192,7 @@ pub(crate) fn state(b: &Browser) -> State {
         hold: b.tab_hold,
         strip_in: b.chrome.strip_aimed_in(),
         tear_window: b.tear_window_shown(),
+        external: b.incoming.as_ref().map(|i| External { x: i.at.0, title: i.title.clone() }),
         metrics: metrics(config),
         ..State::default()
     };
@@ -305,7 +317,10 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
     let room = (slot.size.x - 2.0 * t.inset_x).max(0.0);
     let chips_w = s.chips.len() as f32 * chip_width(ui, s);
     let pinned = s.tabs.iter().filter(|t| t.pinned).count();
-    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
+    // A tab of another window hovering here takes a place too: the others make room for it.
+    let extra = usize::from(s.external.is_some());
+    let w0 = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned, pinned, cell_h, s.hold);
+    let w = separate_widths(&s.metrics, room - chips_w, s.tabs.len() - pinned + extra, pinned, cell_h, s.hold);
     // Clipped to the slot: while the sidebar slides, the tabs' layout animation must not draw
     // them over it.
     let slide = (1.0 - content.clamp(0.0, 1.0)) * ui.theme().theme.motion.tab_bar_slide;
@@ -318,7 +333,15 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         let offset = offset.clamp(0.0, max_offset);
         let track = ui.element("track").height(cell_h).grow(1.0).sense(Sense::SCROLL);
         let track = track.clip().children(|ui| {
-            ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot))
+            // Where the hovering tab would go: by the tabs' places before it made room (so the
+            // gap opening does not move the slot under the pointer).
+            let ext = s.external.as_ref().map(|e| {
+                let widths: Vec<f32> =
+                    s.tabs.iter().map(|t| if t.pinned { w0.pinned } else { w0.tab }).collect();
+                let start = slot.origin.x + t.inset_x + chips_w - offset;
+                (crate::window_registry::slot_at(e.x, start, &widths), e)
+            });
+            ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot, ext))
                 .height(cell_h)
                 .scroll_offset([offset, slide])
                 .opacity(content)
@@ -432,7 +455,15 @@ fn chip_width(ui: &Ui<ScreenMsg>, s: &State) -> f32 {
 }
 
 /// The separate strip's tabs (and chips), with the dragged one floating at the pointer.
-fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f32, slot: Frame) {
+fn tab_row(
+    ui: &mut Ui<ScreenMsg>,
+    s: &State,
+    w: Widths,
+    cell_h: f32,
+    offset: f32,
+    slot: Frame,
+    ext: Option<(usize, &External)>,
+) {
     let chip_w = chip_width(ui, s);
     let chips_w = chip_w * s.chips.len() as f32;
     let dragging = s.drag.and_then(|d| s.tabs.iter().position(|t| t.view == d.view).map(|i| (i, d)));
@@ -462,6 +493,9 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         if dragging.is_some_and(|(i, _)| i == k) {
             continue;
         }
+        if ext.is_some_and(|(at, _)| at == shown) {
+            ui.element("ext-gap").width(w.tab).height(cell_h);
+        }
         if let Some((i, _)) = dragging.filter(|_| gap_at == Some(shown)) {
             let gap_w = if s.tabs[i].pinned { w.pinned } else { w.tab };
             ui.element("drop-gap").width(gap_w).height(cell_h);
@@ -486,6 +520,29 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, s: &State, w: Widths, cell_h: f32, offset: f3
         let lift = if lifted { Lift::Lifted } else { Lift::Flat };
         tab_widget(ui, s, tab, width, cell_h, w.titles, separator, None, lift, landing);
         shown += 1;
+    }
+    if let Some((at, e)) = ext {
+        if at >= shown {
+            ui.element("ext-gap").width(w.tab).height(cell_h);
+        }
+        // Its pill floats over the gap, like a dragged tab does.
+        let before: f32 = s.tabs.iter().take(at).map(|t| if t.pinned { w.pinned } else { w.tab }).sum();
+        let inset = ui.theme().theme.controls.tab_bar.inset_x;
+        let x = slot.origin.x + inset + before - offset;
+        let y = slot.origin.y + (slot.size.y - cell_h) / 2.0;
+        let pill = Tab {
+            view: ViewId(u32::MAX - 1),
+            index: usize::MAX,
+            title: e.title.clone(),
+            favicon: None,
+            active: true,
+            pinned: false,
+            audio: None,
+            recording: None,
+            group: None,
+            group_color: None,
+        };
+        tab_widget(ui, s, &pill, w.tab, cell_h, w.titles, false, Some([x, y]), Lift::Lifted, None);
     }
     if let Some((i, d)) = dragging {
         if gap_at.is_some_and(|g| g >= shown) {
@@ -1542,6 +1599,44 @@ mod tests {
 
     /// The strip's height eases from full to nothing and back with `motion.tab_bar`: it only
     /// ever moves one way, ends exactly on its resting value and the contents fade with it.
+    /// A tab of another window hovering over the strip opens a gap at its slot and the others
+    /// make room; its pill floats over the gap.
+    #[test]
+    fn a_tab_of_another_window_opens_a_gap_at_its_slot() {
+        let mut rig = Rig::new(bar_state(3));
+        let before: Vec<f32> = (1..=3).map(|i| rig.rect(&format!("tabbar/track/tabs/tab-{i}")).w).collect();
+        // Over the second tab's right half: the slot is between tab 2 and tab 3.
+        let x = rig.rect("tabbar/track/tabs/tab-2").x + before[1] * 0.75;
+        rig.s.external = Some(External { x, title: "Dragged".into() });
+        for _ in 0..40 {
+            rig.frame();
+        }
+        let gap = rig.rect("tabbar/track/tabs/ext-gap");
+        let (t2, t3) = (rig.rect("tabbar/track/tabs/tab-2"), rig.rect("tabbar/track/tabs/tab-3"));
+        assert!(gap.x >= t2.x + t2.w - 0.5 && gap.x + gap.w <= t3.x + 0.5, "the gap lies between 2 and 3");
+        let after: Vec<f32> = (1..=3).map(|i| rig.rect(&format!("tabbar/track/tabs/tab-{i}")).w).collect();
+        assert!(after.iter().zip(&before).all(|(a, b)| a < b), "the tabs make room: {after:?} < {before:?}");
+        assert!((gap.w - after[0]).abs() < 1.0, "the gap is a tab wide");
+        // The pointer far left: before the first tab; far right: after the last.
+        rig.s.external = Some(External { x: 2.0, title: "Dragged".into() });
+        for _ in 0..40 {
+            rig.frame();
+        }
+        assert!(rig.rect("tabbar/track/tabs/ext-gap").x < rig.rect("tabbar/track/tabs/tab-1").x);
+        rig.s.external = Some(External { x: 990.0, title: "Dragged".into() });
+        for _ in 0..40 {
+            rig.frame();
+        }
+        assert!(rig.rect("tabbar/track/tabs/ext-gap").x > rig.rect("tabbar/track/tabs/tab-3").x);
+        // It leaves: the tabs have their width back.
+        rig.s.external = None;
+        for _ in 0..40 {
+            rig.frame();
+        }
+        let back: Vec<f32> = (1..=3).map(|i| rig.rect(&format!("tabbar/track/tabs/tab-{i}")).w).collect();
+        assert_eq!(back, before);
+    }
+
     #[test]
     fn the_strip_eases_its_height_in_and_out() {
         let mut rig = Rig::new(bar_state(3));
