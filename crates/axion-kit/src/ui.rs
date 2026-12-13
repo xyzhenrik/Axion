@@ -110,6 +110,9 @@ pub struct Ui<M = ()> {
     /// Where sheets and alerts built now go (pt): a modal panel's frame while its content is
     /// built ([`Ui::modal_panel`]), else the window.
     pub(crate) sheet_area: Option<(Rect, f32)>,
+    /// The highest glass level a sheet or alert built so far this frame uses: the next one goes
+    /// above it, so a confirmation opened from a sheet lies over the sheet (and dims it).
+    pub(crate) sheet_floor: u8,
     /// Form sections built now are iOS inset grouped cards on the grouped background
     /// ([`Ui::inset_form`]); sheets clear it for their content.
     pub(crate) inset_form: bool,
@@ -147,6 +150,7 @@ impl<M> Ui<M> {
             ime_area: None,
             clipboard: Box::new(LocalClipboard::default()),
             sheet_area: None,
+            sheet_floor: 0,
             inset_form: false,
         }
     }
@@ -276,6 +280,7 @@ impl<M> Ui<M> {
         self.cursor = CursorShape::Default;
         self.ime_area = None;
         self.sheet_area = None;
+        self.sheet_floor = 0;
         self.arena.clear();
         self.parents.clear();
         self.violations.clear();
@@ -397,6 +402,7 @@ impl<M> Ui<M> {
             ime_area,
             clipboard,
             sheet_area,
+            sheet_floor,
             inset_form,
         } = self;
         let ui = Ui {
@@ -429,6 +435,7 @@ impl<M> Ui<M> {
             ime_area,
             clipboard,
             sheet_area,
+            sheet_floor,
             inset_form,
         };
         (ui, old)

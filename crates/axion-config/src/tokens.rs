@@ -949,11 +949,8 @@ tokens! {
         print_label_width: f32 = 140.0,
         /// The lock screen's padlock.
         lock_glyph: f32 = 56.0,
-        /// The History sheet's size (at most the window less the sheet's inset).
-        list_width: f32 = 720.0,
-        list_height: f32 = 600.0,
-        /// A History row and its site glyph.
-        list_row_height: f32 = 36.0,
+        /// A site glyph in a list (the Tor circuit's relays). The History sheet is the Downloads
+        /// sheet's size and row (`controls.downloads`).
         list_glyph: f32 = 16.0,
         /// The tab group sheet's colour dots.
         color_dot: f32 = 20.0,
