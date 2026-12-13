@@ -3171,6 +3171,12 @@ pub struct Media {
     pub download_use_ffmpeg: bool,
     /// The `ffmpeg` program to use; empty: the first one on `PATH`.
     pub ffmpeg_path: String,
+    /// One desktop notification (freedesktop `Notifications`) when a media download fails, with
+    /// the file and the reason. Cancelled downloads never notify; several failures at once are
+    /// one notification. The app has no other notifications of its own.
+    pub download_failure_notification: bool,
+    /// Failures that arrive within this long of the first one are one notification (seconds).
+    pub download_failure_group_seconds: f32,
 }
 
 impl Media {
@@ -3309,6 +3315,8 @@ impl Default for Media {
             download_retry_seconds: 1.0,
             download_use_ffmpeg: true,
             ffmpeg_path: String::new(),
+            download_failure_notification: true,
+            download_failure_group_seconds: 1.5,
         }
     }
 }
@@ -3361,6 +3369,10 @@ pub struct Playlist {
     /// How long a download waits for the profile's cookies from the engine before it starts
     /// without them (seconds).
     pub cookie_wait_seconds: f32,
+    /// A video that is still not playable (no frames, no data) after this long gives up and the
+    /// player shows the load failure with *Retry* instead of turning the spinner forever
+    /// (seconds; 0 waits for ever).
+    pub load_timeout_seconds: f32,
     /// A page whose videos look unplayable outside it (assembled by the page, DASH) is given
     /// up on after this long (seconds), since the network may still show a source.
     pub resolve_settle_seconds: f32,
@@ -3670,6 +3682,7 @@ impl Default for Playlist {
             forward_clicks: true,
             resolve_timeout_seconds: 25.0,
             cookie_wait_seconds: 3.0,
+            load_timeout_seconds: 45.0,
             resolve_settle_seconds: 6.0,
             resolve_click_seconds: 2.0,
             sniff_limit: 40,

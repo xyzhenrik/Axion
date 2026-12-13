@@ -516,6 +516,8 @@ pub struct Browser {
     /// The Now Playing card's artwork.
     now_art: ArtStore,
     mpris: Option<Mpris>,
+    /// The desktop notification for failed media downloads (started with the first failure).
+    download_notice: Option<crate::download_notice::Notifier>,
     memory: MemoryMonitor,
     /// Axion's own pages (task manager, bookmark manager, flags ...), see `internal_pages.rs`.
     internal: crate::internal::State,
@@ -1331,6 +1333,7 @@ impl Browser {
             now_playing: None,
             now_art: ArtStore::default(),
             mpris: if config.media.desktop_integration { Mpris::start() } else { None },
+            download_notice: None,
             internal,
             memory: MemoryMonitor::start(Duration::from_secs_f32(
                 config.tabs.check_interval_seconds.max(0.5),
@@ -5183,8 +5186,8 @@ impl Browser {
                     self.find.set_result(&mut self.engine, view, (active, count, final_update));
                     self.kit.invalidate();
                 }
-                EngineEvent::MediaSniffed { view, url, mime, referer } => {
-                    self.playlist_sniffed(view, url, mime, referer);
+                EngineEvent::MediaSniffed { view, url, mime, referer, headers } => {
+                    self.playlist_sniffed(view, url, mime, referer, headers);
                 }
                 EngineEvent::PermissionRequest { view, id, origin, kinds } => {
                     self.permission_requested(view, id, origin, kinds);
@@ -5267,6 +5270,7 @@ impl Browser {
         self.sync_account_lock();
         self.save_session_if_due(false);
         self.handle_mpris();
+        self.handle_download_notice();
     }
 
     fn settings_outcome(&mut self, outcome: Outcome) {
@@ -7742,7 +7746,12 @@ impl Browser {
                 "downloads-popover" => self.toggle_downloads_popover(),
                 // Test aids for the Playlist: "playlist-add" / "playlist-add-download" add the
                 // shown tab's first video (and download it), "playlist-status" logs the items.
-                aid if aid.starts_with("playlist-") => self.playlist_aid(aid),
+                aid if matches!(aid, "playlist-add" | "playlist-add-download" | "playlist-status")
+                    || aid.starts_with("playlist-start")
+                    || aid.starts_with("playlist-state:") =>
+                {
+                    self.playlist_aid(aid);
+                }
                 // Capture aids for the downloads list (`browser/screens/downloads.rs`).
                 n if n.starts_with("seed-downloads") && std::env::var_os("AXION_PROFILE_DIR").is_some() => {
                     self.seed_downloads_for_test(n.strip_prefix("seed-downloads:").unwrap_or("0"));

@@ -108,6 +108,7 @@ pub(super) struct RowModel {
     pub selected: bool,
     /// A download in progress (0–1), or `Some(None)` when its size is unknown.
     pub progress: Option<Option<f32>>,
+    pub failed: bool,
 }
 
 /// The video's picture: a frame of the view showing it.
@@ -141,7 +142,13 @@ struct PlayerModel<'a> {
     note: Option<&'a str>,
     /// The note comes with *Open Page* and *Retry*.
     open_page: bool,
+    /// The reason under a failure's headline.
+    detail: Option<&'a str>,
     video: Option<VideoPicture>,
+    /// The item's thumbnail, faint behind the spinner while the video loads.
+    backdrop: Option<VideoPicture>,
+    /// The item the area is about (its download shows under the video).
+    current: Option<i64>,
 }
 
 /// "1", "1.25", "0.5".
@@ -750,13 +757,21 @@ impl Browser {
                     return;
                 }
                 let directory = playlist::download_directory(&self.config, &self.playlist.download_dir);
-                let request = self.playlist_download_request(&item, &source, &directory);
+                let mut request = self.playlist_download_request(&item, &source, &directory);
                 self.playlist.progress.insert(id, None);
                 self.set_item_download(id, dl::QUEUED, "", 0, "");
-                // The cookies of the profile come from the engine; the view playing this very
-                // item (or any shown page of the normal profile) asks for them. Cookies a
-                // site's Shields policy refuses are not sent.
+                // Cookies a site's Shields policy refuses are not sent.
                 let cookies_allowed = self.shields.policy().allow_cookies(&source.url, &item.page_url);
+                // The right way: Chromium's own network stack does the requests, with the profile's
+                // cookie store, user agent and TLS, as the page's own request would.
+                if let Some(transport) = crate::media_transport::BrowserTransport::shared(cookies_allowed) {
+                    request.identity.transport = Some(transport);
+                    self.playlist_start_job(id, request);
+                    return;
+                }
+                // Without the engine (never in the running browser): the cookies of the profile come
+                // from the engine's list, asked by the view playing this very item (or any shown page
+                // of the normal profile).
                 let view = self
                     .playlist
                     .playback
@@ -928,6 +943,15 @@ impl Browser {
         request.kind = Some(source.kind);
         request.identity.referer =
             if source.referer.is_empty() { item.page_url.clone() } else { source.referer.clone() };
+        // After a refusal the page's own address is the second try (the frame's was the first).
+        if item.page_url.starts_with("http") && item.page_url != request.identity.referer {
+            request.identity.fallback_referers.push(item.page_url.clone());
+        }
+        // What the page's player sent with its own request for the video.
+        request.identity.headers.clone_from(&source.request_headers);
+        request.identity.user_agent = axion_engine::fetch::browser_user_agent();
+        request.identity.accept_language =
+            crate::settings::accept_languages(&self.config.preferences.languages.accept);
         request.max_height = media.download_max_height;
         request.parallel = media.download_parallel.max(1) as usize;
         request.retries = media.download_retries;
@@ -962,6 +986,7 @@ impl Browser {
                     domain: c.domain.clone(),
                     path: c.path.clone(),
                     secure: c.secure,
+                    same_site: c.same_site,
                 })
                 .collect();
             self.playlist_start_job(job.item, job.request);
@@ -1054,6 +1079,10 @@ impl Browser {
             axion_mediadl::Phase::Merging => dl::MERGING,
             _ => dl::DOWNLOADING,
         };
+        // The numbers of the player's progress bar (it redraws with the next frame).
+        let now = self.playlist.clock.elapsed().as_secs_f64();
+        self.playlist.stats.entry(id).or_insert_with(|| crate::transfer::Stat::new(now)).update(now, p);
+        self.playlist.dirty = true;
         let percent = p.fraction.map(|f| format!("{:.0}", f * 100.0));
         let status = match (p.phase, &percent) {
             (axion_mediadl::Phase::Preparing, _) => tr("Preparing…").to_owned(),
@@ -1093,6 +1122,7 @@ impl Browser {
     ) {
         use axion_mediadl::Failure as F;
         self.playlist.progress.remove(&id);
+        self.playlist.stats.remove(&id);
         let Some(item) = self.playlist.item(id).cloned() else {
             // Removed while it ran: its files are not wanted.
             if let Ok(out) = &result {
@@ -1142,8 +1172,34 @@ impl Browser {
                 let state =
                     if matches!(failure, F::Protected | F::Live) { dl::STREAMING } else { dl::FAILED };
                 self.set_item_download(id, state, "", 0, &text);
+                // One desktop notification (never for a download the user cancelled).
+                self.notify_download_failed(&item, &text);
             }
         }
+    }
+
+    /// Tells the desktop that a download failed (`media.download_failure_notification`).
+    fn notify_download_failed(&mut self, item: &PlaylistItem, reason: &str) {
+        if !self.config.media.download_failure_notification {
+            return;
+        }
+        let group = Duration::from_secs_f32(self.config.media.download_failure_group_seconds.max(0.0));
+        let notifier =
+            self.download_notice.get_or_insert_with(|| crate::download_notice::Notifier::desktop(group));
+        notifier.failed(crate::download_notice::Failed {
+            file: axion_mediadl::sanitize(&item.title),
+            reason: reason.to_owned(),
+        });
+    }
+
+    /// A click on the notification shows the downloads.
+    pub(super) fn handle_download_notice(&mut self) {
+        let Some(notifier) = &self.download_notice else { return };
+        if notifier.reactions().is_empty() {
+            return;
+        }
+        self.window.focus_window();
+        self.show_all_downloads();
     }
 
     fn set_item_download(&mut self, id: i64, state: &str, path: &str, size: i64, note: &str) {
@@ -1354,6 +1410,7 @@ impl Browser {
                     progress: progress.filter(|_| {
                         matches!(item.dl_state.as_str(), dl::DOWNLOADING | dl::QUEUED | dl::MERGING)
                     }),
+                    failed: item.dl_state == dl::FAILED,
                 }
             })
             .collect();
@@ -1413,9 +1470,20 @@ impl Browser {
             let uv = axion_kit::Rect::new(v.uv.origin.x, v.uv.origin.y, v.uv.size.x, v.uv.size.y);
             page::Video { image, uv, aspect: v.aspect }
         });
-        if video.is_none() {
+        // The thumbnail behind the spinner takes the picture's place among the kit's images
+        // (the area shows one or the other).
+        let backdrop = m.backdrop.filter(|_| video.is_none()).map(|v| {
+            let image = page::image_id("backdrop", &v.view);
+            if self.playlist_ui.video_texture.as_ref().is_none_or(|(id, _)| *id != image) {
+                self.playlist_ui.video_texture = Some((image, v.view.clone()));
+            }
+            let uv = axion_kit::Rect::new(v.uv.origin.x, v.uv.origin.y, v.uv.size.x, v.uv.size.y);
+            page::Video { image, uv, aspect: v.aspect }
+        });
+        if video.is_none() && backdrop.is_none() {
             self.playlist_ui.video_texture = None;
         }
+        let transfer = self.playlist_transfer(m.current);
         self.playlist_ui.player = PlayerView {
             title: m.title.to_owned(),
             site: m.site.to_owned(),
@@ -1432,8 +1500,58 @@ impl Browser {
             muted: m.muted || m.volume <= 0.0,
             note: m.note.map(str::to_owned),
             open_page: m.open_page,
+            detail: m.detail.map(str::to_owned),
             video,
+            backdrop,
+            transfer,
         };
+    }
+
+    /// The download under the video: the item in the player (running or failed), else the
+    /// first item that downloads in the background.
+    fn playlist_transfer(&self, current: Option<i64>) -> Option<page::Transfer> {
+        let running = |id: i64| -> Option<page::Transfer> {
+            let item = self.playlist.item(id)?;
+            match item.dl_state.as_str() {
+                dl::QUEUED | dl::DOWNLOADING | dl::MERGING => {
+                    let stat = self.playlist.stats.get(&id);
+                    let queued = item.dl_state == dl::QUEUED;
+                    Some(page::Transfer {
+                        item: id,
+                        title: (current != Some(id)).then(|| item.title.clone()),
+                        fraction: stat.and_then(crate::transfer::Stat::bar),
+                        text: match stat {
+                            Some(s) => s.text(),
+                            None if queued => tr("Queued").to_owned(),
+                            None => tr("Preparing…").to_owned(),
+                        },
+                        failed: false,
+                    })
+                }
+                _ => None,
+            }
+        };
+        if let Some(id) = current {
+            if let Some(t) = running(id) {
+                return Some(t);
+            }
+            let item = self.playlist.item(id)?;
+            if item.dl_state == dl::FAILED {
+                let reason = first_sentence(&item.dl_note);
+                return Some(page::Transfer {
+                    item: id,
+                    title: None,
+                    fraction: None,
+                    text: if reason.is_empty() {
+                        tr("Download failed").to_owned()
+                    } else {
+                        tr_fmt!("Download failed: {reason}", reason = reason)
+                    },
+                    failed: true,
+                });
+            }
+        }
+        self.playlist.items.iter().find_map(|i| running(i.id))
     }
 
     /// The item the player area is about: playing, being looked for, or failed.
@@ -1446,26 +1564,59 @@ impl Browser {
             .or_else(|| self.playlist.failure.as_ref().map(|f| f.item))
     }
 
+    /// The item's thumbnail as the faint backdrop of the loading area.
+    fn playlist_backdrop(&mut self, item: &PlaylistItem) -> Option<VideoPicture> {
+        let mut pending = false;
+        let thumb = self.playlist_ui.thumbs.get(item.id, &item.thumbnail, &mut pending);
+        if pending {
+            self.playlist.dirty = true;
+        }
+        thumb.map(|(view, size)| VideoPicture {
+            view,
+            uv: Rect { origin: Vec2::ZERO, size: Vec2::ONE },
+            aspect: size.0 as f32 / size.1.max(1) as f32,
+        })
+    }
+
+    /// A video that stays unplayable gives up after `playlist.load_timeout_seconds`: the player
+    /// shows the load failure with *Retry* instead of a spinner that never ends.
+    fn playlist_load_watchdog(&mut self, view: ViewId, loading: bool) {
+        let limit = self.config.playlist.load_timeout_seconds;
+        let Some(pb) = self.playlist.playback.as_mut() else { return };
+        if !loading {
+            pb.loading_since = None;
+            return;
+        }
+        let since = *pb.loading_since.get_or_insert_with(Instant::now);
+        // (The clock of a buffering stall restarts whenever frames play again.)
+        if limit > 0.0 && since.elapsed().as_secs_f32() > limit {
+            self.playlist_view_failed(view, "timeout", "the video never became playable");
+        }
+    }
+
     /// The player half with nothing playing: idle, looking for a video, or a message with
     /// *Open page*.
     fn playlist_player_idle(&mut self) {
         self.playlist_views.clear();
         let current = self.playlist_current_item().and_then(|id| self.playlist.item(id)).cloned();
         let site = current.as_ref().map(|i| display_host(&i.page_url)).unwrap_or_default();
-        let (note, open_page) = if self.playlist.resolving.is_some() {
-            (Some(tr("Finding video…").to_owned()), false)
+        let loading = self.playlist.resolving.is_some();
+        let (note, detail, open_page) = if loading {
+            (Some(tr("Finding video…").to_owned()), None, false)
         } else if let Some(f) = &self.playlist.failure {
-            (Some(f.message.clone()), true)
+            // A headline and the reason under it, with Retry and Open Page.
+            (Some(playlist::load_failed_headline().to_owned()), Some(f.message.clone()), true)
         } else {
-            (None, false)
+            (None, None, false)
         };
+        let backdrop = current.as_ref().filter(|_| loading).and_then(|i| self.playlist_backdrop(i));
         let model = PlayerModel {
             title: current.as_ref().map_or("", |i| i.title.as_str()),
             site: &site,
             elapsed: current.as_ref().map_or(0.0, |i| i.position),
             duration: current.as_ref().map_or(0.0, |i| i.duration),
             live: false,
-            loading: self.playlist.resolving.is_some(),
+            loading,
             playing: false,
             shuffle: self.playlist.shuffle,
             repeat: self.playlist.repeat,
@@ -1475,7 +1626,10 @@ impl Browser {
             muted: self.config.playlist.muted,
             note: note.as_deref(),
             open_page,
+            detail: detail.as_deref(),
             video: None,
+            backdrop,
+            current: current.as_ref().map(|i| i.id),
         };
         self.set_player_view(model);
         // Nothing left to show full screen.
@@ -1505,7 +1659,6 @@ impl Browser {
         let Some(pb) = self.playlist.playback.as_ref() else { return };
         let view = pb.view;
         let player = pb.player().cloned();
-        let opened = pb.opened;
         // The view follows the video area (the window in fullscreen).
         if box_size.x > 1.0 && (box_size - self.playlist_ui.view_size).abs().max_element() > 1.0 {
             self.playlist_ui.view_size = box_size;
@@ -1549,20 +1702,38 @@ impl Browser {
                 let time = live_origin.map_or(p.time, |origin| (p.time - origin).max(0.0));
                 (time, if p.live { 0.0 } else { p.duration.max(item.duration) }, p.is_playing())
             });
+        // Loading, ready or failed, from what the media view reports (not from the picture:
+        // pausing, or a thumbnail, must not look like a video that is there).
+        let phase = playlist::load_phase(&playlist::LoadInput {
+            failed: false,
+            reported: player.is_some(),
+            ended: player.as_ref().is_some_and(|p| p.ended),
+            ready_state: player.as_ref().and_then(|p| p.ready),
+            buffering: player.as_ref().is_some_and(|p| p.loading),
+            has_size: player.as_ref().is_some_and(|p| p.vw > 0.0 || p.kind == axion_media::Kind::Audio),
+            audio_only,
+        });
+        let loading = phase == playlist::LoadPhase::Loading;
+        // A frame of the video itself stays under a buffering spinner; before the first frame
+        // the area is dark with the item's thumbnail faint behind the spinner.
+        let has_frame = player.as_ref().is_some_and(|p| p.vw > 0.0);
+        let show_video = player.is_some() && (!loading || has_frame);
+        let backdrop = if loading && !show_video { self.playlist_backdrop(&item) } else { None };
         let note = if audio_only && picture.is_none() {
             Some(tr("Audio only"))
-        } else if picture.is_none() || (player.is_none() && opened.elapsed() < Duration::from_secs(1)) {
+        } else if loading && !show_video {
             Some(tr("Loading…"))
         } else {
             None
         };
+        self.playlist_load_watchdog(view, loading);
         let model = PlayerModel {
             title: &item.title,
             site: &display_host(&item.page_url),
             elapsed,
             duration,
             live: player.as_ref().is_some_and(|p| p.live),
-            loading: !audio_only && player.as_ref().is_none_or(|p| p.loading),
+            loading,
             playing,
             shuffle: self.playlist.shuffle,
             repeat: self.playlist.repeat,
@@ -1572,13 +1743,16 @@ impl Browser {
             muted: self.config.playlist.muted,
             note,
             open_page: false,
-            video: if player.is_some() { picture } else { None },
+            detail: None,
+            video: if show_video { picture } else { None },
+            backdrop,
+            current: Some(item.id),
         };
         self.set_player_view(model);
 
         let Some(player) = player else { return };
         // The play button over the picture asked for the fullscreen player.
-        if self.playlist_ui.fullscreen_when_ready && !player.loading {
+        if self.playlist_ui.fullscreen_when_ready && !loading {
             self.playlist_ui.fullscreen_when_ready = false;
             self.playlist_set_fullscreen(true);
         }
@@ -1884,7 +2058,6 @@ impl Browser {
                     media: None,
                     seek: Some(playlist::resume_position(item, &self.config.playlist)),
                     autoplay: true,
-                    opened: Instant::now(),
                     thumb_done: !item.thumbnail.is_empty(),
                     local,
                     token,
@@ -1893,6 +2066,7 @@ impl Browser {
                     saved_at: Instant::now(),
                     ended_handled: false,
                     was_playing: false,
+                    loading_since: None,
                 });
                 // This is the video to continue watching next time.
                 if let Some(store) = &self.store
@@ -2058,6 +2232,44 @@ impl Browser {
         }
     }
 
+    /// Capture aid (`playlist-state:download:45`, `playlist-state:failed`): the first item shows
+    /// a download at 45 % (with bytes and speed), or a failed one with its reason. Seed items
+    /// first (`playlist-seed:6`).
+    pub(super) fn capture_playlist_state(&mut self, what: &str) {
+        self.open_playlist();
+        let Some(id) = self.playlist.items.first().map(|i| i.id) else { return };
+        match what.split_once(':').unwrap_or((what, "")) {
+            ("download", percent) => {
+                let fraction = percent.parse::<f32>().unwrap_or(45.0).clamp(0.0, 100.0) / 100.0;
+                let total = 27_300_000u64;
+                let mut stat = crate::transfer::Stat::new(0.0);
+                stat.update(
+                    4.0,
+                    &axion_mediadl::Progress {
+                        phase: axion_mediadl::Phase::Downloading,
+                        received: (total as f32 * fraction) as u64,
+                        total: Some(total),
+                        fraction: Some(fraction),
+                    },
+                );
+                self.playlist.stats.insert(id, stat);
+                self.playlist.progress.insert(id, Some(fraction));
+                self.set_item_download(id, dl::DOWNLOADING, "", 0, "");
+                // A second item waits in the queue.
+                if let Some(second) = self.playlist.items.get(1).map(|i| i.id) {
+                    self.playlist.progress.insert(second, None);
+                    self.set_item_download(second, dl::QUEUED, "", 0, "");
+                }
+            }
+            ("failed", _) => {
+                let note = axion_mediadl::Failure::Forbidden(403).text();
+                self.set_item_download(id, dl::FAILED, "", 0, &note);
+            }
+            (other, _) => tracing::warn!("playlist-state:{other} is not a known state"),
+        }
+        self.playlist.dirty = true;
+    }
+
     /// Capture aid (`playlist-seed:N`): N made-up videos with painted thumbnails (some
     /// downloaded, watched or half seen), for pictures of the page.
     pub(super) fn capture_playlist_seed(&mut self, n: usize) {
@@ -2161,11 +2373,18 @@ impl Browser {
     // ---- engine reports ----
 
     /// A media response passed a view's network stack.
-    pub(super) fn playlist_sniffed(&mut self, view: ViewId, url: String, mime: String, referer: String) {
+    pub(super) fn playlist_sniffed(
+        &mut self,
+        view: ViewId,
+        url: String,
+        mime: String,
+        referer: String,
+        headers: Vec<(String, String)>,
+    ) {
         tracing::debug!(?view, %url, %mime, %referer, "media response sniffed");
         let limit = self.config.playlist.sniff_limit as usize;
         let list = self.playlist.sniffed.entry(view).or_default();
-        playlist::remember_sniffed(list, Sniffed { url, mime, referer }, limit);
+        playlist::remember_sniffed(list, Sniffed { url, mime, referer, headers }, limit);
     }
 
     /// A view starts a new page: what its network showed before is no longer about it.
@@ -2319,6 +2538,8 @@ impl Browser {
                     self.playlist_play(id);
                 }
             }
+            PageAction::CancelDownload(id) => self.playlist_cancel_download(id),
+            PageAction::RetryDownload(id) => self.playlist_download(id),
             PageAction::OpenPage => {
                 if let Some(id) = self.playlist.failure.as_ref().map(|f| f.item) {
                     self.playlist_open_in_tab(id, false);
@@ -2487,6 +2708,19 @@ impl Browser {
             self.tabs.active().map(|t| (self.tab_candidates(t).len(), t.media.is_some(), t.url.clone()));
         tracing::info!(aid, ?found, "Playlist test aid");
         match aid {
+            // Opens the page and plays the first item, or item N (`playlist-start:N`, counting
+            // from 1).
+            play if play == "playlist-start" || play.starts_with("playlist-start:") => {
+                let n =
+                    play.strip_prefix("playlist-start:").and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
+                self.open_playlist();
+                if let Some(id) = self.playlist.items.get(n.saturating_sub(1)).map(|i| i.id) {
+                    self.playlist_play(id);
+                }
+            }
+            state if state.starts_with("playlist-state:") => {
+                self.capture_playlist_state(&state["playlist-state:".len()..]);
+            }
             "playlist-add" => self.playlist_add_resting(0, false),
             "playlist-add-download" => self.playlist_add_resting(0, true),
             "playlist-status" => {

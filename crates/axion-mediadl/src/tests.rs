@@ -112,6 +112,7 @@ fn a_plain_file_arrives_through_a_redirect_with_the_tabs_identity() {
         domain: domain.into(),
         path: "/".into(),
         secure: false,
+        same_site: 1,
     };
     r.identity = Identity {
         referer: "https://embed.example/player?id=7".into(),
@@ -121,6 +122,7 @@ fn a_plain_file_arrives_through_a_redirect_with_the_tabs_identity() {
             cookie("other", "2", "127.0.0.1"),
             cookie("elsewhere", "x", "other.example"),
         ],
+        ..Default::default()
     };
     let out = run(&r).expect("the download works");
     assert_eq!(out.path, dir.join("Test Video.mp4"));
@@ -188,7 +190,7 @@ fn a_download_that_breaks_off_continues_with_a_range_request() {
     let dir = scratch("cut");
     let out = run(&request(&server.url("/v.mp4"), &dir, "k")).expect("it continues");
     assert_eq!(std::fs::read(&out.path).unwrap(), mp4);
-    assert_eq!(*ranges.lock().unwrap(), ["", "bytes=5000-"]);
+    assert_eq!(*ranges.lock().unwrap(), ["bytes=0-", "bytes=5000-"]);
 }
 
 #[test]

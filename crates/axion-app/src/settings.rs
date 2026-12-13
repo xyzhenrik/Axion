@@ -67,7 +67,7 @@ pub use accounts::AccountEntry;
 pub use exchange::{ExchangeRequest, ExchangeView};
 pub use fonts::font_prefs;
 pub use import::{ImportRequest, ImportSource, ImportStatus, ImportView};
-pub use languages::spell_dictionaries;
+pub use languages::{accept_languages, spell_dictionaries};
 pub use network::{ConnectionDraft, ConnectionRow, NetRequest};
 pub use performance::{capped_rate, dns_prefs, energy_saver_active, on_battery, read_supplies};
 pub use prefs::PrefsRequest;

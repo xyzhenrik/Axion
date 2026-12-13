@@ -17,10 +17,12 @@ mod dash;
 mod error;
 mod hls;
 mod http;
+mod identity;
 mod mux;
 mod plain;
 mod record;
 mod segments;
+mod transport;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,10 +36,12 @@ pub use hls::{
     Key, Master, MediaPlaylist, Piece, Playlist, Rendition, Variant, attributes, parse as parse_hls,
     pick_audio, pick_variant, resolve,
 };
-pub use http::{Cookie, Identity};
+pub use http::Reply;
+pub use identity::{Cookie, DEFAULT_USER_AGENT, Identity, cross_site, host_of, site_of};
 pub use mux::{Ffmpeg, find_on_path};
 pub use record::{RecordedTrack, finish as finish_recording};
 pub use segments::{decrypt, iv_of};
+pub use transport::{Transport, UreqTransport, WireReply};
 
 use axion_i18n::{tr, tr_mark};
 use http::Http;
@@ -424,3 +428,6 @@ fn stream_tracks(
 mod testing;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hotlink;

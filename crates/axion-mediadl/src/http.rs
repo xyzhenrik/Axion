@@ -1,63 +1,15 @@
-//! The downloader's requests: what the tab's own requests carried (Referer, Origin, User-Agent,
-//! the cookies of the host), redirects, ranges, and retries with a pause for what may pass.
+//! The downloader's requests: what the page's own requests carried (see [`Identity`]), redirects
+//! followed hop by hop, ranges, a retry with the page's own address after a refusal, and
+//! retries with a pause for what may pass.
 
 use std::io::Read;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::error::Failure;
-
-/// A cookie of the browsing profile (what the engine lists).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cookie {
-    pub name: String,
-    pub value: String,
-    /// With a leading `.` it is a domain cookie (subdomains too), else a host cookie.
-    pub domain: String,
-    pub path: String,
-    pub secure: bool,
-}
-
-impl Cookie {
-    /// Whether a request to `url` carries this cookie.
-    pub fn matches(&self, url: &str) -> bool {
-        let Some((scheme, rest)) = url.split_once("://") else { return false };
-        if self.secure && scheme != "https" {
-            return false;
-        }
-        let (authority, path) = match rest.find(['/', '?', '#']) {
-            Some(i) => (&rest[..i], &rest[i..]),
-            None => (rest, "/"),
-        };
-        let host = authority.rsplit('@').next().unwrap_or_default();
-        let host = host.split(':').next().unwrap_or_default().to_ascii_lowercase();
-        let path = path.split(['?', '#']).next().unwrap_or("/");
-        let domain = self.domain.to_ascii_lowercase();
-        let host_ok = match domain.strip_prefix('.') {
-            Some(d) => host == d || host.ends_with(&format!(".{d}")),
-            None => host == domain,
-        };
-        let cookie_path = if self.path.is_empty() { "/" } else { self.path.as_str() };
-        let path_ok = path == cookie_path
-            || (path.starts_with(cookie_path)
-                && (cookie_path.ends_with('/') || path[cookie_path.len()..].starts_with('/')));
-        host_ok && path_ok
-    }
-}
-
-/// Who the download pretends to be: the tab the video was found in.
-#[derive(Clone, Debug, Default)]
-pub struct Identity {
-    /// The page or frame that showed the video (empty: none is sent).
-    pub referer: String,
-    /// Empty: a generic browser string.
-    pub user_agent: String,
-    pub cookies: Vec<Cookie>,
-}
-
-const DEFAULT_USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
+pub use crate::identity::Identity;
+use crate::transport::{Transport, UreqTransport, WireReply};
 
 /// The head of a response whose body is still to be read.
 pub struct Reply {
@@ -74,8 +26,10 @@ pub struct Reply {
 
 #[derive(Clone)]
 pub struct Http {
-    agent: ureq::Agent,
+    transport: Arc<dyn Transport>,
     identity: Identity,
+    /// Which of the identity's referers is in use (0: the frame's; moves on after a refusal).
+    referer: Arc<AtomicUsize>,
     retries: u32,
     pause: Duration,
     cancel: Arc<AtomicBool>,
@@ -91,16 +45,9 @@ fn parse_content_range(value: &str) -> Option<(u64, Option<u64>)> {
 
 impl Http {
     pub fn new(identity: Identity, retries: u32, pause: Duration, cancel: Arc<AtomicBool>) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .timeout_recv_body(None)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .build()
-            .into();
-        Self { agent, identity, retries, pause, cancel }
+        let transport: Arc<dyn Transport> =
+            identity.transport.clone().unwrap_or_else(|| Arc::new(UreqTransport::default()));
+        Self { transport, identity, referer: Arc::new(AtomicUsize::new(0)), retries, pause, cancel }
     }
 
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
@@ -125,47 +72,21 @@ impl Http {
         }
     }
 
-    /// One request to `url`, headers for that address.
-    fn hop(
-        &self,
-        url: &str,
-        range: Option<(u64, Option<u64>)>,
-    ) -> Result<ureq::http::Response<ureq::Body>, Failure> {
-        let mut request = self.agent.get(url);
-        let ua = if self.identity.user_agent.is_empty() {
-            DEFAULT_USER_AGENT
-        } else {
-            self.identity.user_agent.as_str()
-        };
-        request = request.header("User-Agent", ua);
-        let referer = &self.identity.referer;
-        if referer.starts_with("http") {
-            request = request.header("Referer", referer.as_str());
-            // What a hoster checks of a player on its own page.
-            let origin = axion_media::origin_of(referer);
-            if !origin.is_empty() {
-                request = request.header("Origin", origin);
-            }
+    /// One request to `url`, with the headers a browser would send for it.
+    fn hop(&self, url: &str, range: Option<(u64, Option<u64>)>) -> Result<WireReply, Failure> {
+        let referer = self.identity.referer_at(self.referer.load(Ordering::Relaxed));
+        let headers = self.identity.request_headers(url, referer, range, self.transport.managed());
+        self.transport.get(url, &headers, &self.cancel).map_err(Failure::Network)
+    }
+
+    /// After a refusal with referer number `used`: moves on to the next one (the page's own
+    /// address when the frame's was refused). `false` when there is none left. Parallel
+    /// requests that were refused with the old one find it moved on already.
+    fn next_referer(&self, used: usize) -> bool {
+        if used < self.identity.fallback_referers.len() {
+            let _ = self.referer.compare_exchange(used, used + 1, Ordering::Relaxed, Ordering::Relaxed);
         }
-        let cookie = self
-            .identity
-            .cookies
-            .iter()
-            .filter(|c| c.matches(url))
-            .map(|c| format!("{}={}", c.name, c.value))
-            .collect::<Vec<_>>()
-            .join("; ");
-        if !cookie.is_empty() {
-            request = request.header("Cookie", cookie);
-        }
-        if let Some((from, to)) = range {
-            let value = match to {
-                Some(to) => format!("bytes={from}-{to}"),
-                None => format!("bytes={from}-"),
-            };
-            request = request.header("Range", value);
-        }
-        request.call().map_err(|e| Failure::Network(e.to_string()))
+        self.referer.load(Ordering::Relaxed) > used
     }
 
     /// One request, no retries; redirects are followed here (so every hop gets the cookies of
@@ -175,29 +96,26 @@ impl Http {
         let mut hops = 0;
         let response = loop {
             let response = self.hop(&url, range)?;
-            let status = response.status().as_u16();
-            let location = response.headers().get("location").and_then(|v| v.to_str().ok());
-            match location {
-                Some(location) if matches!(status, 301 | 302 | 303 | 307 | 308) && hops < 10 => {
-                    url = crate::hls::resolve(&url, location);
+            let location = response.header("location");
+            match response.status {
+                301 | 302 | 303 | 307 | 308 if !location.is_empty() && hops < 10 => {
+                    url = crate::hls::resolve(&url, &location);
                     hops += 1;
                 }
                 _ => break response,
             }
         };
-        let status = response.status().as_u16();
-        let header = |name: &str| {
-            response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned()
-        };
-        let content_type = header("content-type");
+        let status = response.status;
+        let content_type = response.header("content-type");
         let final_url = url;
-        let (start, total) = match (status, parse_content_range(&header("content-range"))) {
+        let (start, total) = match (status, parse_content_range(&response.header("content-range"))) {
             (206, Some((start, total))) => (start, total),
-            _ => (0, header("content-length").parse().ok()),
+            _ => (0, response.header("content-length").parse().ok()),
         };
         // 416: the range starts at or after the end (a finished part file); the caller decides.
         if status == 416 {
-            let total = header("content-range").rsplit('/').next().and_then(|t| t.trim().parse().ok());
+            let total =
+                response.header("content-range").rsplit('/').next().and_then(|t| t.trim().parse().ok());
             return Ok(Reply {
                 status,
                 url: final_url,
@@ -210,8 +128,7 @@ impl Http {
         if let Some(failure) = Failure::from_status(status) {
             return Err(failure);
         }
-        let body = response.into_body().into_with_config().limit(u64::MAX).reader();
-        Ok(Reply { status, url: final_url, content_type, total, start, body: Box::new(body) })
+        Ok(Reply { status, url: final_url, content_type, total, start, body: response.body })
     }
 
     /// Whether a failure may pass by itself (a busy or hiccuping host), so it is tried again.
@@ -230,8 +147,13 @@ impl Http {
         let mut attempt = 0;
         loop {
             self.check()?;
+            let used = self.referer.load(Ordering::Relaxed);
             match self.once(url, range) {
                 Ok(reply) => return Ok(reply),
+                // Refused: once more with the page's own address as the referer.
+                Err(Failure::Forbidden(code)) if self.next_referer(used) => {
+                    tracing::debug!(%url, code, "refused, trying again with the page's own address");
+                }
                 Err(f) if attempt < self.retries && Self::transient(&f) => {
                     attempt += 1;
                     tracing::debug!(%url, attempt, "media request failed, trying again: {f}");
@@ -289,26 +211,6 @@ impl Http {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn cookie(domain: &str, path: &str, secure: bool) -> Cookie {
-        Cookie { name: "a".into(), value: "1".into(), domain: domain.into(), path: path.into(), secure }
-    }
-
-    #[test]
-    fn cookies_match_like_a_browsers_do() {
-        let domain = cookie(".example.com", "/", false);
-        assert!(domain.matches("https://cdn.example.com/v/x.mp4?a=1"));
-        assert!(domain.matches("http://example.com:8080/"));
-        assert!(!domain.matches("https://notexample.com/"));
-        let host = cookie("example.com", "/video", false);
-        assert!(host.matches("https://example.com/video/1.ts"));
-        assert!(host.matches("https://example.com/video"));
-        assert!(!host.matches("https://example.com/videos/1.ts"));
-        assert!(!host.matches("https://cdn.example.com/video/1.ts"));
-        let secure = cookie(".example.com", "/", true);
-        assert!(!secure.matches("http://example.com/"));
-        assert!(secure.matches("https://example.com/"));
-    }
 
     #[test]
     fn content_ranges() {

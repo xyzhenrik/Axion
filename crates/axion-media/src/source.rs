@@ -30,6 +30,10 @@ pub struct MediaSource {
     /// (Twitch…), so a saved one is never reused: playing looks at the page again.
     #[serde(default)]
     pub live: bool,
+    /// Headers the page's own request for this source carried (see [`replayable_headers`]):
+    /// replayed on the manifest, every segment and every key when it is played or downloaded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub request_headers: Vec<(String, String)>,
 }
 
 impl MediaSource {
@@ -40,7 +44,13 @@ impl MediaSource {
             kind,
             referer: if referer.starts_with("http") { referer.to_owned() } else { String::new() },
             live: false,
+            request_headers: Vec::new(),
         }
+    }
+
+    pub fn with_request_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.request_headers = headers;
+        self
     }
 
     pub fn with_live(mut self, live: bool) -> Self {
@@ -60,6 +70,8 @@ impl MediaSource {
         if !self.referer.is_empty() {
             out.push(("Referer".to_owned(), self.referer.clone()));
         }
+        // What the page's own request carried on top (its Origin, custom headers).
+        out.extend(self.request_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("referer")).cloned());
         out
     }
 
@@ -95,6 +107,49 @@ pub struct Sniffed {
     pub mime: String,
     /// The page or frame that requested it.
     pub referer: String,
+    /// The request's replayable headers (see [`replayable_headers`]).
+    pub headers: Vec<(String, String)>,
+}
+
+/// What of a page's request for a video is worth replaying: its `Origin`, `Accept` and the
+/// custom headers a player adds (`X-...`, tokens), and the client hints and fetch metadata the
+/// renderer put on it. Left out: what the network stack decides itself (user agent, cookies,
+/// encoding, range, cache and connection headers) and the referer (kept on its own).
+pub fn replayable_headers(all: &[(String, String)]) -> Vec<(String, String)> {
+    const SKIP: [&str; 21] = [
+        "host",
+        "user-agent",
+        "cookie",
+        "referer",
+        "range",
+        "if-range",
+        "if-none-match",
+        "if-modified-since",
+        "accept-encoding",
+        "connection",
+        "content-length",
+        "content-type",
+        "cache-control",
+        "pragma",
+        "upgrade-insecure-requests",
+        "te",
+        "keep-alive",
+        "transfer-encoding",
+        "priority",
+        "dnt",
+        "purpose",
+    ];
+    let kept: Vec<(String, String)> = all
+        .iter()
+        .filter(|(name, value)| {
+            let n = name.to_ascii_lowercase();
+            !value.is_empty() && !SKIP.contains(&n.as_str()) && !n.starts_with(":")
+        })
+        .cloned()
+        .collect();
+    // A request that had nothing worth keeping is still a capture: an `Accept` stands for it
+    // (every browser request has one), so "nothing known" and "nothing special" differ.
+    if kept.is_empty() && !all.is_empty() { vec![("Accept".to_owned(), "*/*".to_owned())] } else { kept }
 }
 
 fn path_of(url: &str) -> String {
@@ -153,14 +208,14 @@ pub fn capture(player_src: &str, player_frame: &str, page_url: &str, sniffed: &[
     let src = player_src.trim();
     if src.starts_with("http://") || src.starts_with("https://") {
         let kind = classify_response(src, "").unwrap_or(StreamKind::File);
-        let referer = sniffed
-            .iter()
-            .find(|s| s.url == src)
+        let seen = sniffed.iter().find(|s| s.url == src);
+        let referer = seen
             .map(|s| s.referer.as_str())
             .filter(|r| !r.is_empty())
             .or(Some(player_frame).filter(|f| f.starts_with("http")))
             .unwrap_or(page_url);
-        let source = MediaSource::new(src, kind, referer);
+        let source = MediaSource::new(src, kind, referer)
+            .with_request_headers(seen.map(|s| s.headers.clone()).unwrap_or_default());
         return if source.playable() {
             Capture::Found(source)
         } else {
@@ -176,7 +231,7 @@ pub fn capture(player_src: &str, player_frame: &str, page_url: &str, sniffed: &[
     match found {
         Some((s, kind)) => {
             let referer = if s.referer.is_empty() { page_url } else { s.referer.as_str() };
-            Capture::Found(MediaSource::new(&s.url, kind, referer))
+            Capture::Found(MediaSource::new(&s.url, kind, referer).with_request_headers(s.headers.clone()))
         }
         None if dash => Capture::Unsupported(axion_i18n::tr(WHY_DASH)),
         None if src.starts_with("blob:") => Capture::Unsupported(axion_i18n::tr(WHY_BLOB)),
@@ -209,7 +264,8 @@ pub fn capture_dash(
         let s = found?;
         (s.url.as_str(), if s.referer.is_empty() { page_url } else { s.referer.as_str() })
     };
-    Some(MediaSource::new(url, StreamKind::Dash, referer))
+    let headers = found.map(|s| s.headers.clone()).unwrap_or_default();
+    Some(MediaSource::new(url, StreamKind::Dash, referer).with_request_headers(headers))
 }
 
 #[cfg(test)]
@@ -217,7 +273,7 @@ mod tests {
     use super::*;
 
     fn sniffed(url: &str, mime: &str, referer: &str) -> Sniffed {
-        Sniffed { url: url.into(), mime: mime.into(), referer: referer.into() }
+        Sniffed { url: url.into(), mime: mime.into(), referer: referer.into(), headers: Vec::new() }
     }
 
     #[test]
@@ -236,6 +292,46 @@ mod tests {
         assert_eq!(classify_response("https://x/initial-clip.webm", "video/webm"), Some(StreamKind::File));
         assert_eq!(classify_response("https://x/a.png", "image/png"), None);
         assert_eq!(classify_response("https://x/a.js", "application/javascript"), None);
+    }
+
+    #[test]
+    fn only_what_is_worth_replaying_is_kept_of_a_request() {
+        let h = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        let all = vec![
+            h("Origin", "https://embed.example"),
+            h("Accept", "video/*"),
+            h("User-Agent", "x"),
+            h("Cookie", "a=1"),
+            h("Range", "bytes=0-"),
+            h("Referer", "https://embed.example/"),
+            h("Sec-Fetch-Dest", "video"),
+            h("sec-ch-ua", "\"Chromium\";v=\"156\""),
+            h("X-Player-Token", "abc"),
+            h("Accept-Encoding", "gzip"),
+        ];
+        assert_eq!(
+            replayable_headers(&all),
+            [
+                h("Origin", "https://embed.example"),
+                h("Accept", "video/*"),
+                h("Sec-Fetch-Dest", "video"),
+                h("sec-ch-ua", "\"Chromium\";v=\"156\""),
+                h("X-Player-Token", "abc"),
+            ]
+        );
+        // Nothing special still says "captured"; no request at all says nothing.
+        assert_eq!(replayable_headers(&[h("Range", "bytes=0-")]), [h("Accept", "*/*")]);
+        assert!(replayable_headers(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_sniffed_requests_headers_travel_with_the_source() {
+        let mut s = sniffed("https://cdn/v.mp4", "video/mp4", "https://embed/e/1");
+        s.headers = vec![("Origin".into(), "https://embed".into())];
+        let Capture::Found(source) = capture("blob:x", "", "https://page/", &[s]) else { panic!("found") };
+        assert_eq!(source.request_headers, [("Origin".to_owned(), "https://embed".to_owned())]);
+        // It survives the playlist's storage.
+        assert_eq!(MediaSource::from_json(&source.to_json()).unwrap(), source);
     }
 
     #[test]

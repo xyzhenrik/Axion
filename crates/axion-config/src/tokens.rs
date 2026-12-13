@@ -1112,6 +1112,11 @@ tokens! {
         video_min_height: f32 = 160.0,
         note_glyph: f32 = 40.0,
         note_gap: f32 = 10.0,
+        /// The item's thumbnail behind the spinner while a video loads (its opacity), and the
+        /// download bar under the video: its height and the gap to its text.
+        backdrop_opacity: f32 = 0.22,
+        transfer_height: f32 = 4.0,
+        transfer_gap: f32 = 8.0,
         /// The player's flat round buttons (diameters): small (shuffle, repeat, sleep, the
         /// corner buttons), medium (previous, next) and play/pause; the glyph's share of the
         /// circle, and the gap between transport buttons.

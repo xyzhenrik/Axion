@@ -44,8 +44,12 @@ impl Failure {
     pub fn text(&self) -> String {
         match self {
             Self::Cancelled => tr("The download was cancelled.").to_owned(),
+            Self::Forbidden(401) => tr(
+                "The site wants you to sign in first (HTTP 401). Sign in on the video's page, then add the video again.",
+            )
+            .to_owned(),
             Self::Forbidden(code) => tr_fmt!(
-                "The site refused the download (HTTP {code}). It probably only serves the video on its own page.",
+                "The site refused the download (HTTP {code}) even with the page's own headers. It probably only serves the video on its own page.",
                 code = code
             ),
             Self::Gone(code) => tr_fmt!(
