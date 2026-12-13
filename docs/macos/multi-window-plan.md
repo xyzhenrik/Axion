@@ -879,6 +879,113 @@ down at 166 ms after the close request (limit 450). Single windows: 54-145 ms.
   `window.in_process` itself (into the removed keys) once the fallback release is out;
   `tools/multiwindow-check` becomes an in-process check.
 
+## Step 6 done: one session, one planner, everything in the process (2026-12-13)
+
+Code: `crates/axion-app/src/browser/process_windows.rs` (module docs: the process's state about
+all windows), `browser/windows.rs` (restore, link window, first frame), `browser.rs` (session,
+lifecycle, MPRIS), `axion-store/src/session_windows.rs`, `axion_tabs::Board`. Nothing of the old
+path was removed (step 7).
+
+- **Session with a window list.** New store table `session_windows` (migration 21): one JSON
+  document per window besides the first (tabs, groups with the window's own ids, fold flag,
+  place: outer position, inner size, maximized). The first window stays in `session_tabs` /
+  `session_groups`, so an older build still restores that one. Every window that is not the
+  driver publishes its part to the process once a second (`publish_session_if_due`; private
+  windows publish none); the driver writes its own tabs as the first window plus the others in
+  ONE transaction (`Store::save_session_windows`), compared as a whole with what was written
+  last. A window the user closes leaves the session with its tabs (Safari); when the process
+  quits, every window publishes once more before it closes, so Quit keeps all windows. If the
+  driver is a private window the first published window becomes the session's first window. At
+  the start the driver restores its tabs and asks the loop for one window per saved window
+  (`WindowRequest::Restore`): its place from the saved bounds (clamped to the monitors connected
+  now, as `window.toml`), its tabs and groups through the same `apply_session`, then it publishes
+  at once. The session guard is unchanged: nothing is written until the whole session (windows
+  included) was read; the late background read also reopens the other windows; recovery dumps
+  hold the windows (`"windows"` in the JSON). New key `window.restore_windows` (default on;
+  Settings > General "Reopen every window", German "Alle Fenster wieder öffnen", shown for Last
+  Session with windows in the process): off, or tabs not restored, the other windows' tabs (as
+  the startup setting says) and groups merge into the first window, so nothing is lost.
+- **One planner.** Each window publishes its tabs' lifecycle info every check; the driver plans
+  once over all of them against the process's memory (`axion_tabs::Board`: over budget one
+  discard per check over ALL windows, the tab hidden longest; a planned tab's published state
+  is updated so it is not planned twice) and queues each window its transitions; the window
+  carries them out only if the tab still fits (hidden, not active/discarded, not playing).
+- **Private windows and the link window in the process.** `--private-window` (with or without
+  `--new-window`) is a window request to the running Axion: the instance protocol got a
+  `private 1` line (older receivers ignore it) and the running process opens a private window
+  in-process. With no Axion running it is the first window, private (session neither read nor
+  written, as before). A private window opened with pages no longer shows an extra homepage tab.
+  Links that arrive while a window is fullscreen (`fullscreen-only`) share one window of the
+  process (`LinkWindow`: none / opening / open(id); links that come while it opens wait and
+  join it; it is forgotten when it closes).
+- **MPRIS follows the focused window.** Every window publishes its track (`MprisRouter`); the
+  controls show the front window's track if it has one, else the one that started playing last,
+  and the window shown takes the commands (media keys, Raise). Key
+  `media.desktop_controls_follow_focus` (default on; off: always the last player).
+- **Account caches**: bookmarks changes bump a process generation (`bookmarks_generation`), so
+  every window's start page reloads its bookmark tiles (was: only the window that changed them).
+  The others stayed per window (pure caches or already shared, see step 3).
+- **New-window time on X11**: the system font database is loaded once per process (axion-ui's
+  `FontSystem` and the kit's `TextEngine` start from a copy: `new.ui` 8 -> 0.2 ms, kit host
+  ~8 -> 2 ms), the start page's app glyph PNGs are decoded once (`new.favicons` 7.7 -> 0.1 ms),
+  and on X11 a window made for a moved tab draws its first frame inside `open_requested`
+  instead of on the loop's next round. Pipelines are still built per window (compositor ~5 ms,
+  chrome tree ~10-14 ms); not shared (would need the compositors' pipelines behind `Arc`s).
+- Test aids: `--open` steps `front` (this window counts as the focused one) and `wait`.
+
+### Measurements (release, X11 NVIDIA, throwaway dirs, `AXION_NO_FOCUS=1`, mute-audio)
+
+Open Tab in New Window (video page, `AXION_TRACE_NEWWINDOW_CLICK_MS`), ms since the click:
+
+| run | surface configured | chrome built | window built | first frame |
+|---|---:|---:|---:|---:|
+| 1 | 61.7 | 75.4 | 78.0 | 96.3 |
+| 2 | 49.5 | 64.3 | 67.9 | 88.6 |
+| 3 | 61.7 | 75.4 | 77.9 | 95.7 |
+| 4 | 51.9 | 65.9 | 68.5 | 86.5 |
+| 5 | 51.2 | 67.1 | 70.0 | 88.6 |
+
+Median **88.6 ms** (steps 4-5: 105.9; one run before the changes in this session: 100.8). The
+X11 swapchain configure is still 40-50 ms of it (driver). Wayland was not re-measured (the
+font and glyph savings apply there too).
+
+### Test evidence (X11 NVIDIA)
+
+- **kill -9 with three windows** (a1+a2; b1-b3 and c1 opened by `--new-window` launches): the
+  database held 2 first-window tabs and 2 windows (3 and 1 tabs, with their bounds); the next
+  start logged `session restored tabs=2`, `the last session had more windows count=2`, and
+  brought both windows back (`a window of the last session is back window=1 tabs=3`, `window=2
+  tabs=1`, 50-60 ms each); captures of the windows show their tabs. No Chromium helper left
+  after the kill. A capture run's quit kept both windows in the session too.
+- **Private window from outside**: `axion --private-window URL` while Axion ran: the launch
+  ended at once ("already open ... the URLs went to its window"), the process logged `opening a
+  private window for another launch` and opened window 1 in-process (64 ms); no window process
+  (no `window-profiles`, no extra Axion pid).
+- **Link window**: a page in fullscreen, three outside launches (two back to back, one 3 s
+  later): one window opened in the process (`opening the link window in this process`), all
+  three pages are its tabs (capture).
+- **One planner, two windows over budget** (budget 100 MB, check 2 s, three tabs each): one
+  discard per check over both windows, oldest-hidden first: window 0 view 2, window 0 view 3,
+  window 1 view 5, window 1 view 6 at 2 s spacing; nothing after that (only shown tabs left).
+- **MPRIS** (private `dbus-run-session` bus, a playing video in each window): window 1 front ->
+  `busctl` Metadata title "video vb"; the `front` step in window 0 -> "video va"; the log names
+  each switch (`the desktop's media controls follow a window window=0 front=0`).
+- Tests: axion-app 1039 passed (3 ignored), axion-kit 139 + integration, axion-store 70
+  (window documents round trip, damaged row skipped), axion-tabs 16 (`Board`), axion-config
+  106, axion-i18n; `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings` clean.
+
+### Risks and what step 7 needs
+
+- A window's session part reaches the database up to ~3 s after a change (1 s publish + 2 s
+  save debounce); a kill inside that loses the last change of a non-driver window.
+- Lifecycle plans for other windows are up to one check old; each window re-checks a tab before
+  carrying out a plan, so a tab shown meanwhile is never frozen, but a plan can be skipped.
+- A first window started as a private window (`--private-window`, nothing running) never reads
+  the session, so later normal windows of that process do not write it either (as before).
+- MPRIS's "front" is the window focused last (`ViewOwners::front`), the driver until any focus.
+- Pipelines and the chrome tree are still built per window (~15-20 ms on X11).
+- Step 7 unchanged (see above).
+
 ## Implemented now
 
 - `AXION_TRACE_NEWWINDOW` instrumentation (above), kept.
