@@ -1,6 +1,6 @@
 # "Open Tab in New Window" in 100 ms: measurements and plan
 
-Status 2026-12-13 (steps 1-5 done, see the step sections). User requirement (repeated): "Opening a tab in a new window is still too slow.
+Status 2026-12-13 (steps 1-7 done, see the step sections; the window-per-process path is gone). User requirement (repeated): "Opening a tab in a new window is still too slow.
 Target: 100 ms." Companion to [multi-window.md](multi-window.md) (root cause, options, Brave/Chromium
 reference). This file holds the measurements of today's path, the options with numbers, the
 recommended path and the ordered step list.
@@ -985,6 +985,67 @@ font and glyph savings apply there too).
 - MPRIS's "front" is the window focused last (`ViewOwners::front`), the driver until any focus.
 - Pipelines and the chrome tree are still built per window (~15-20 ms on X11).
 - Step 7 unchanged (see above).
+
+## Step 7 done: the window-per-process path is removed (2026-12-13)
+
+Every window of an account is a window of its one process; nothing else remains. Commits, one
+concern each, on top of d48d3c4.
+
+Removed:
+
+- **Window processes**: `instance::spawn_window`, `new_window_args`, `window_profile_dir`,
+  `prune_window_profiles`, `window_socket`, `listen_as_window`, `forward`, `hub_running`; the
+  "extra window" role of `--new-window` (`Process::window_profile`, the Chromium directory under
+  `window-profiles/<pid>`, its removal at quit, the extra window's spellcheck dictionary copy,
+  its session/window-state/folder-sync exclusions). `--new-window` and `--private-window` are
+  only requests to the running process now (with none running the launch is the first window;
+  with `general.single_instance = false` a plain first window).
+- **Tab hand-off records**: `handoff.rs`, `browser/handoff.rs`, `--adopt-tab`,
+  `AXION_ADOPT_CAPTURE(_DELAY_MS)`, the unseen-until-revealed window (`reveal_pending`), the
+  back/forward list replay (`replays`), `handoff_wakeup`. "Open Tab in New Window" lives in
+  `windows.rs` (`open_tab_in_new_window`, `offset_place`, `closes_with_last_tab`).
+- **Cookie sync**: `cookie_sync.rs`, `browser/window_sync.rs`, the `AXION-SYNC 1` socket message
+  (`Inbox::drain_sync`, `send_sync`), the held first pages of an extra window (`load_hold`,
+  `open_held_tab`). The instance socket speaks only `AXION-OPEN 1`.
+- **The pid-based link window** (`external_links::LinkWindow`, `link_target`,
+  `flush_link_window`): the link window is `process_windows::LinkWindow`.
+- **Engine APIs only the old path used**: `request_nav_history` / `EngineEvent::NavHistory` /
+  `NavEntry` (`cef/history.rs`), `request_profile_cookies` / `EngineEvent::ProfileCookies`,
+  `remove_cookies`. `request_cookies` and `set_cookies` stay (playlist downloads, test aids).
+- **Settings**: `window.in_process`, `general.window_cookie_sync`, `window_cookie_sync_ms`,
+  `window_cookie_wait_ms`, `tabs.drag_handoff`, `drag_handoff_history(_max)`,
+  `drag_handoff_cookies(_max)`, `drag_handoff_private`, `drag_handoff_new_window_ack_ms`,
+  `new_window_state_wait_ms`, `new_window_reveal_timeout_ms`, `new_window_reveal_settle_ms` are
+  in `REMOVED_KEYS` (test: an old file with them loads and saves without them). The Performance
+  row "Open windows in the same process (faster)" and its German string are gone; "Reopen every
+  window" shows for Last Session without it. `tabs.new_window_offset` stays (cascade).
+- `nwtrace`: no child timebase (`AXION_TRACE_T0`); stages count from the click in the process.
+
+Kept on purpose: the single-instance socket and its `window`/`private` lines, account switching
+and update relaunches (`Relaunch`), first launch, session restore with the window list and
+crash recovery, late links after quit. A start removes what older versions left
+(`instance::remove_old_window_dirs`: `handoff/`, and `window-profiles/<pid>` of processes that
+are gone; a still-running old window process keeps its own). `tools/multiwindow-check` is an
+in-process check now (the second launch must end at once; window B is in A's process).
+
+### Verification (release build in the worktree, X11 NVIDIA, throwaway dirs, mute-audio)
+
+- **Open Tab in New Window** with a playing video (`AXION_TRACE_NEWWINDOW_CLICK_MS=5000`): first
+  frame at **80.2, 85.0, 83.5 ms** (surface configured 41.6, window built 59.6). The page
+  reported `t=1.0 ... 13.0` every second across the move, `loads=1`, never paused; the capture of
+  the new window shows the video tab alone, the source window keeps the other tab.
+- **Three windows** (`--new-window` with two pages, `--private-window`, `--new-window`): each
+  launch ended at once ("already open ... the URLs went to its window"); one Axion main process
+  (15 processes in all with Chromium's), the private one opened in-process. Leftover
+  `window-profiles/4000000000` and `handoff/` (made before the start) were removed.
+- **kill -9** of the main process 6 s after the last window: 0 Axion processes left 4 s later.
+  The next start: `session restored tabs=2`, `the last session had more windows count=2
+  as_windows=true`, windows 1 (2 tabs) and 2 (1 tab) back; the private window not (as before).
+- **Quit with three windows** (`--open=quit-app`, two videos): windows hidden at 0 ms, event loop
+  ended at 65-67 ms, Chromium down at **106-110 ms** (limit 450); no process left.
+- Tests: `cargo test -p axion-app -p axion-kit -p axion-store -p axion-config -p axion-i18n
+  -p axion-tabs -- --test-threads 1` all pass (axion-app 1006, 3 ignored); `cargo fmt`,
+  `cargo clippy --workspace --all-targets -- -D warnings` clean.
 
 ## Implemented now
 
