@@ -47,7 +47,7 @@ pub use stats::Counters;
 use crate::{
     ContentKind, ContentValue, DevToolsOptions, DevToolsPanel, DropData, Engine, EngineError, EngineEvent,
     FindRequest, Frame, InputEvent, MediaViewOptions, Modifiers, PasteData, PermissionAnswer, PermissionId,
-    PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ViewId, ViewSize,
+    PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ViewDisplay, ViewId, ViewSize,
 };
 use client::{
     ClipboardForward, CreatedPopup, FaviconRequest, Shared, ViewContext, ViewFrames, ViewGeometry,
@@ -500,9 +500,14 @@ impl CefEngine {
     }
 
     /// Hands the colour scheme and force dark mode to every open page.
+    /// The colour scheme of a view's page: its window's, else the engine's.
+    fn view_dark(&self, ctx: &ViewContext) -> Option<bool> {
+        ctx.geometry.display.get().dark.or(self.dark)
+    }
+
     fn sync_page_themes(&self) {
-        let Some(dark) = self.dark else { return };
         for state in self.views.values().filter(|v| !v.closing && v.devtools_of.is_none()) {
+            let Some(dark) = self.view_dark(&state.ctx) else { continue };
             if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
                 apply_page_theme(&host, dark, darkens(self.force_dark, state.dark_exempt));
             }
@@ -581,7 +586,7 @@ impl CefEngine {
             ..Default::default()
         };
         let settings = BrowserSettings {
-            windowless_frame_rate: self.max_frame_rate as _,
+            windowless_frame_rate: ctx.geometry.display.get().frame_rate_or(self.max_frame_rate) as _,
             // Off-screen views are transparent by default; pages without a background of
             // their own must get white, as in any browser.
             background_color: PAGE_BACKGROUND,
@@ -634,7 +639,7 @@ impl CefEngine {
                 }
                 continue;
             };
-            if let (Some(dark), Some(host)) = (self.dark, browser.host()) {
+            if let (Some(dark), Some(host)) = (self.view_dark(&ctx), browser.host()) {
                 apply_page_theme(&host, dark, darkens(self.force_dark, false));
             }
             tracing::debug!(view = ?ctx.view, browser = id, "popup created");
@@ -733,7 +738,7 @@ impl CefEngine {
             self.shared.permissions.drop_view(id);
             match self.create_browser(&ctx, &url, private) {
                 Ok((browser, browser_id)) => {
-                    if let (Some(dark), Some(host)) = (self.dark, browser.host()) {
+                    if let (Some(dark), Some(host)) = (self.view_dark(&ctx), browser.host()) {
                         apply_page_theme(&host, dark, darkens(self.force_dark, exempt));
                     }
                     if let Some(state) = self.views.get_mut(&id) {
@@ -830,7 +835,11 @@ impl Engine for CefEngine {
             view,
             device: self.device.clone(),
             queue: self.queue.clone(),
-            geometry: Rc::new(ViewGeometry { logical: size.logical.into(), scale: size.scale.into() }),
+            geometry: Rc::new(ViewGeometry {
+                logical: size.logical.into(),
+                scale: size.scale.into(),
+                ..Default::default()
+            }),
             frames: Rc::new(ViewFrames::default()),
             shared: self.shared.clone(),
             net: self.net.clone(),
@@ -886,7 +895,7 @@ impl Engine for CefEngine {
             return;
         }
         state.dark_exempt = exempt;
-        let Some(dark) = self.dark else { return };
+        let Some(dark) = state.ctx.geometry.display.get().dark.or(self.dark) else { return };
         if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
             apply_page_theme(&host, dark, darkens(self.force_dark, exempt));
         }
@@ -1052,7 +1061,11 @@ impl Engine for CefEngine {
             view: tools,
             device: self.device.clone(),
             queue: self.queue.clone(),
-            geometry: Rc::new(ViewGeometry { logical: DEVTOOLS_SIZE.into(), scale: 1.0.into() }),
+            geometry: Rc::new(ViewGeometry {
+                logical: DEVTOOLS_SIZE.into(),
+                scale: 1.0.into(),
+                ..Default::default()
+            }),
             frames: Rc::new(ViewFrames::default()),
             shared: self.shared.clone(),
             net: self.net.clone(),
@@ -1128,7 +1141,7 @@ impl Engine for CefEngine {
         let (ctx, url, private) = (state.ctx.clone(), state.url.clone(), state.private);
         let exempt = state.dark_exempt;
         let (browser, browser_id) = self.create_browser(&ctx, &url, private)?;
-        if let (Some(dark), Some(host)) = (self.dark, browser.host()) {
+        if let (Some(dark), Some(host)) = (self.view_dark(&ctx), browser.host()) {
             apply_page_theme(&host, dark, darkens(self.force_dark, exempt));
         }
         if let Some(state) = self.views.get_mut(&view) {
@@ -1569,10 +1582,31 @@ impl Engine for CefEngine {
         }
         tracing::debug!(fps, "page frame rate");
         self.max_frame_rate = fps;
-        for state in self.views.values().filter(|v| !v.closing) {
+        // (Views whose window set a rate of its own keep it.)
+        for state in self.views.values().filter(|v| !v.closing && v.ctx.geometry.display.get().frame_rate == 0) {
             if let Some(host) = state.browser.as_ref().and_then(|b| b.host()) {
                 host.set_windowless_frame_rate(fps as _);
             }
+        }
+    }
+
+    fn set_view_display(&mut self, view: ViewId, wanted: ViewDisplay) {
+        let Some(state) = self.views.get(&view) else { return };
+        let before = state.ctx.geometry.display.replace(wanted);
+        if before == wanted {
+            return;
+        }
+        let Some(host) = state.browser.as_ref().and_then(|b| b.host()).filter(|_| !state.closing) else { return };
+        let fps = wanted.frame_rate_or(self.max_frame_rate);
+        if before.frame_rate_or(self.max_frame_rate) != fps {
+            tracing::debug!(?view, fps, "page frame rate of a view");
+            host.set_windowless_frame_rate(fps as _);
+        }
+        if before.dark != wanted.dark
+            && state.devtools_of.is_none()
+            && let Some(dark) = self.view_dark(&state.ctx)
+        {
+            apply_page_theme(&host, dark, darkens(self.force_dark, state.dark_exempt));
         }
     }
 

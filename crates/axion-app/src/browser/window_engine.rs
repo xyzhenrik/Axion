@@ -11,6 +11,7 @@
 //! Each call borrows the engine for that call only; nothing the engine does calls back into a
 //! window, so the borrow never meets another.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -19,8 +20,8 @@ use axion_engine::{
     ClearData, ContentKind, ContentValue, ContextCommand, CookieData, DevToolsOptions, DialogAnswer,
     DialogId, DownloadAction, DownloadOptions, DropData, Engine, EngineError, EngineEvent, FindRequest,
     Frame, InputEvent, InternalPages, MediaViewOptions, Modifiers, PasteData, PdfOptions, PermissionAnswer,
-    PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ScreenPick, SecurityInfo, ViewId,
-    ViewSize,
+    PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ScreenPick, SecurityInfo, ViewDisplay,
+    ViewId, ViewSize,
 };
 use glam::Vec2;
 
@@ -30,11 +31,39 @@ pub(crate) struct WindowEngine {
     engine: Shared<CefEngine>,
     window: WindowId,
     owners: Rc<ViewOwners>,
+    /// The page frame rate and colour scheme of this window's views (its monitor's refresh,
+    /// its scheme): every view it owns gets them (`Engine::set_view_display`), so windows on
+    /// monitors with different rates each get theirs instead of the last setter's.
+    display: Cell<ViewDisplay>,
 }
 
 impl WindowEngine {
     pub(crate) fn new(engine: Shared<CefEngine>, window: WindowId, owners: Rc<ViewOwners>) -> Self {
-        Self { engine, window, owners }
+        Self { engine, window, owners, display: Cell::new(ViewDisplay::default()) }
+    }
+
+    /// Whether this window sets the engine-wide values too (the driver, or a window of a
+    /// process that has none yet): they are what views without a window (DevTools) and the
+    /// profile's own UI follow.
+    fn sets_engine_wide(&self) -> bool {
+        self.owners.driver().is_none_or(|d| d == self.window)
+    }
+
+    /// The window's display values changed: every view it owns follows.
+    fn set_display(&self, display: ViewDisplay) {
+        if self.display.replace(display) == display {
+            return;
+        }
+        for view in self.owners.views_of(self.window) {
+            self.engine.borrow_mut().set_view_display(view, display);
+        }
+    }
+
+    /// `view` (another window's until now) becomes this window's: its events come here, and
+    /// it takes this window's frame rate and colour scheme.
+    pub(crate) fn adopt_view(&self, view: ViewId) {
+        self.owners.insert(view, self.window);
+        self.engine.borrow_mut().set_view_display(view, self.display.get());
     }
 
     /// The window this handle belongs to.
@@ -55,7 +84,8 @@ impl WindowEngine {
     }
 
     pub(crate) fn frame_rate(&self) -> u32 {
-        self.engine.borrow().frame_rate()
+        let engine = self.engine.borrow().frame_rate();
+        self.display.get().frame_rate_or(engine)
     }
 
     pub(crate) fn is_accelerated(&self) -> bool {
@@ -75,7 +105,7 @@ impl WindowEngine {
     }
 
     fn registered(&self, view: ViewId) -> ViewId {
-        self.owners.insert(view, self.window);
+        self.adopt_view(view);
         view
     }
 }
@@ -141,7 +171,10 @@ impl Engine for WindowEngine {
         self.engine.borrow_mut().exit_fullscreen(view);
     }
     fn set_color_scheme(&mut self, dark: bool) {
-        self.engine.borrow_mut().set_color_scheme(dark);
+        self.set_display(ViewDisplay { dark: Some(dark), ..self.display.get() });
+        if self.sets_engine_wide() {
+            self.engine.borrow_mut().set_color_scheme(dark);
+        }
     }
     fn set_force_dark(&mut self, enabled: bool) {
         self.engine.borrow_mut().set_force_dark(enabled);
@@ -319,7 +352,13 @@ impl Engine for WindowEngine {
         self.engine.borrow_mut().request_frame(view);
     }
     fn set_frame_rate(&mut self, fps: u32) {
-        self.engine.borrow_mut().set_frame_rate(fps);
+        self.set_display(ViewDisplay { frame_rate: fps, ..self.display.get() });
+        if self.sets_engine_wide() {
+            self.engine.borrow_mut().set_frame_rate(fps);
+        }
+    }
+    fn set_view_display(&mut self, view: ViewId, display: ViewDisplay) {
+        self.engine.borrow_mut().set_view_display(view, display);
     }
     fn frame(&self, view: ViewId) -> Option<Frame> {
         self.engine.borrow().frame(view)

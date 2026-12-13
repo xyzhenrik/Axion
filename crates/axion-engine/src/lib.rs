@@ -102,6 +102,24 @@ impl ViewSize {
     }
 }
 
+/// What the window that shows a view wants of it, where the engine's own setting (the last
+/// [`Engine::set_frame_rate`] / [`Engine::set_color_scheme`]) is not right for it: the windows
+/// of one process can be on monitors with different refresh rates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewDisplay {
+    /// Frames per second at most (its window's monitor); 0: the engine's rate.
+    pub frame_rate: u32,
+    /// Light or dark for its page; `None`: the engine's scheme.
+    pub dark: Option<bool>,
+}
+
+impl ViewDisplay {
+    /// The view's frame rate, `engine` when it has none of its own.
+    pub fn frame_rate_or(self, engine: u32) -> u32 {
+        if self.frame_rate > 0 { self.frame_rate } else { engine.max(1) }
+    }
+}
+
 /// One `<link rel="icon">` (or apple-touch-icon) of a page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IconLink {
@@ -790,6 +808,9 @@ pub trait Engine {
     /// The most frames per second views render (the display's refresh rate, usually); applies
     /// to existing views too.
     fn set_frame_rate(&mut self, fps: u32);
+    /// The view's own frame rate and colour scheme (its window's), over the engine-wide ones;
+    /// applies at once and stays for the view's later pages.
+    fn set_view_display(&mut self, view: ViewId, display: ViewDisplay);
     fn frame(&self, view: ViewId) -> Option<Frame>;
 
     /// Runs the engine's pending work and returns what happened since the last call.

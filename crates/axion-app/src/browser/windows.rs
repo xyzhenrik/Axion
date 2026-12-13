@@ -253,7 +253,8 @@ impl Browser {
     fn adopt_moved_tab(&mut self, moved: MovedTab) {
         let MovedTab { tab } = moved;
         let view = tab.view;
-        self.process.views.insert(view, self.window_id());
+        // Its events come here now, and it takes this window's frame rate and scheme.
+        self.engine.adopt_view(view);
         if tab.private != self.private_mode {
             self.toggle_private_mode();
         }

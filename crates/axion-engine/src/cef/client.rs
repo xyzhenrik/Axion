@@ -258,9 +258,13 @@ const FRAME_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING
     .union(wgpu::TextureUsages::COPY_DST)
     .union(wgpu::TextureUsages::COPY_SRC);
 
+#[derive(Default)]
 pub(super) struct ViewGeometry {
     pub logical: Cell<Vec2>,
     pub scale: Cell<f32>,
+    /// What the view's window wants of it (`Engine::set_view_display`); a page's popup starts
+    /// with its opener's.
+    pub display: Cell<crate::ViewDisplay>,
 }
 
 #[derive(Clone)]
@@ -1066,6 +1070,7 @@ wrap_life_span_handler! {
                     geometry: Rc::new(ViewGeometry {
                         logical: self.ctx.geometry.logical.get().into(),
                         scale: self.ctx.geometry.scale.get().into(),
+                        display: self.ctx.geometry.display.get().into(),
                     }),
                     frames: Rc::new(ViewFrames::default()),
                     drag: Rc::default(),
@@ -1082,7 +1087,8 @@ wrap_life_span_handler! {
                 };
                 *client = Some(build_client(&ctx));
                 *settings = BrowserSettings {
-                    windowless_frame_rate: shared.max_frame_rate.get() as _,
+                    windowless_frame_rate: self.ctx.geometry.display.get().frame_rate_or(shared.max_frame_rate.get())
+                        as _,
                     background_color: super::PAGE_BACKGROUND,
                     ..Default::default()
                 };
