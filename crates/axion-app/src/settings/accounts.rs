@@ -173,7 +173,12 @@ fn name(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
 fn colour(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     let before = ACCENT_SWATCHES.iter().position(|c| *c == ctx.data.account.color).unwrap_or(usize::MAX);
     let mut i = before;
-    let mut dots = ui.accent_dots("dots", &mut i);
+    // The chosen colour's name is the row's grey value text, left of the dots (as in
+    // Appearance): the row keeps its height and the dots stay right-aligned.
+    if let Some(label) = COLOURS.get(before) {
+        ui.label(tr(label)).text_role(TextRole::FormValue).secondary().shrink(1.0);
+    }
+    let mut dots = ui.accent_dots("dots", &mut i).captions(false);
     for (n, (color, label)) in ACCENT_SWATCHES.iter().zip(COLOURS).enumerate() {
         dots = dots.dot(n, Swatch::Color(*color), tr(label));
     }
