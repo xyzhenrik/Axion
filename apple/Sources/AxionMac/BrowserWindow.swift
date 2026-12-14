@@ -60,15 +60,26 @@ struct BrowserWindow: View {
             } label: {
                 Label(t("Back"), systemImage: "chevron.backward")
             }
-            .disabled(model.selectedTab?.page.canGoBack != true)
+            .disabled(!model.canGoBack)
             .help(t("Back"))
             Button {
                 model.goForward()
             } label: {
                 Label(t("Forward"), systemImage: "chevron.forward")
             }
-            .disabled(model.selectedTab?.page.canGoForward != true)
+            .disabled(!model.canGoForward)
             .help(t("Forward"))
+            Button {
+                model.reloadOrStop()
+            } label: {
+                if model.isLoading {
+                    Label(t("Stop"), systemImage: "xmark")
+                } else {
+                    Label(t("Reload"), systemImage: "arrow.clockwise")
+                }
+            }
+            .disabled(!model.canReload)
+            .help(model.isLoading ? t("Stop") : t("Reload"))
         }
         ToolbarItem(placement: .principal) {
             AddressField(model: model)

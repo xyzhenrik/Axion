@@ -2481,3 +2481,33 @@
 
 # crates/axion-app/src/settings/general.rs
 "Save to the download folder when there is no file dialog" = "Im Download-Ordner speichern, wenn es keinen Dateidialog gibt"
+
+# apple/Sources/AxionMac/AxionCommands.swift
+"Close Window" = "Fenster schließen"
+"Open Location" = "Adresse öffnen"
+"Show Next Tab" = "Nächsten Tab zeigen"
+"Show Previous Tab" = "Vorherigen Tab zeigen"
+
+# apple/Sources/AxionUI/SettingsViews.swift
+"Every key of config.toml, by its name." = "Jeder Schlüssel der config.toml, mit seinem Namen."
+"Removed settings" = "Entfernte Einstellungen"
+"Show All Keys" = "Alle Schlüssel zeigen"
+"The settings file could not be read. Changes are not saved." = "Die Einstellungsdatei konnte nicht gelesen werden. Änderungen werden nicht gesichert."
+
+# apple/Sources/AxionUI/StartPage.swift
+"Recently Visited" = "Zuletzt besucht"
+
+# crates/axion-config/src/labels.rs
+"Accounts" = "Accounts"
+"Address Field" = "Adressfeld"
+"Import" = "Import"
+"Interface" = "Oberfläche"
+"Link Previews" = "Linkvorschau"
+"Links" = "Links"
+"Lists" = "Listen"
+"Network" = "Netzwerk"
+"PDF" = "PDF"
+"Preferences" = "Präferenzen"
+"Spelling" = "Rechtschreibung"
+"Translation" = "Übersetzung"
+"Updates" = "Updates"

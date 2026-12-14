@@ -34,6 +34,11 @@ public final class AxionProfile: @unchecked Sendable {
         }
     }
 
+    /// Reads `config.toml` again (after Settings saved a change; the search limits come from it).
+    public func reloadConfig() throws {
+        try core { try profile.reloadConfig() }
+    }
+
     /// All bookmarks, in their order.
     public func bookmarks() throws -> [Bookmark] {
         try core { try profile.bookmarks() }.map {

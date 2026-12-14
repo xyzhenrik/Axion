@@ -1,7 +1,7 @@
 import Foundation
 
-/// A JSON value from the settings schema (a key's default).
-public indirect enum SchemaValue: Hashable, Sendable, Decodable {
+/// A settings value: a key's default from the schema, or its current value from `config.toml`.
+public indirect enum SchemaValue: Hashable, Sendable, Codable {
     case bool(Bool)
     case int(Int64)
     case float(Double)
@@ -27,6 +27,33 @@ public indirect enum SchemaValue: Hashable, Sendable, Decodable {
         } else {
             self = .map(try container.decode([String: SchemaValue].self))
         }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .bool(let value): try container.encode(value)
+        case .int(let value): try container.encode(value)
+        case .float(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        case .list(let value): try container.encode(value)
+        case .map(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    /// Decodes one JSON value (also a bare `null`, number or string).
+    public static func decodeJSON(_ json: String) throws -> SchemaValue {
+        // Wrapped in an array so that top-level fragments decode on every Foundation version.
+        let list = try JSONDecoder().decode([SchemaValue].self, from: Data("[\(json)]".utf8))
+        return list.first ?? .null
+    }
+
+    /// The value as JSON text.
+    public var jsonText: String {
+        let data = (try? JSONEncoder().encode([self])) ?? Data("[null]".utf8)
+        let text = String(decoding: data, as: UTF8.self)
+        return String(text.dropFirst().dropLast())
     }
 
     public var boolValue: Bool? {
@@ -58,6 +85,19 @@ public indirect enum SchemaValue: Hashable, Sendable, Decodable {
         return nil
     }
 
+    /// Whether two values are the same setting value: `1` and `1.0` are, and a number is compared
+    /// with a boolean as 0/1 (a decoder may read a JSON 0 or 1 as a boolean).
+    public func sameValue(as other: SchemaValue) -> Bool {
+        switch (self, other) {
+        case (.int, .float), (.float, .int), (.float, .float), (.bool, .int), (.int, .bool), (.bool, .float),
+            (.float, .bool):
+            guard let a = doubleValue, let b = other.doubleValue else { return false }
+            return abs(a - b) < 1e-9
+        default:
+            return self == other
+        }
+    }
+
     /// A short text for values without their own control (lists, maps, unset keys).
     public var summary: String {
         switch self {
@@ -77,6 +117,20 @@ public enum SettingKind: String, Hashable, Sendable, Decodable {
     case bool, int, float, string, list, map, optional
 }
 
+/// One value a picker offers.
+public struct SettingChoice: Hashable, Sendable, Decodable {
+    public let value: SchemaValue
+    /// English; run it through a `Localizer`.
+    public let label: String
+}
+
+/// A slider's range.
+public struct SettingRange: Hashable, Sendable, Decodable {
+    public let min: Double
+    public let max: Double
+    public let step: Double
+}
+
 /// One settings key.
 public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
     /// The dotted path in `config.toml` (`tabs.freeze_after_minutes`).
@@ -85,91 +139,126 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
     public let section: String
     public let kind: SettingKind
     public let defaultValue: SchemaValue
-    /// The English label made from the key's last segment; run it through a `Localizer`.
+    /// English label (a catalog key when `labeled`); run it through a `Localizer`.
     public let label: String
+    /// Whether the label is a written name (a row of a Settings pane), not the key's name.
+    public let labeled: Bool
+    /// The pane (`SettingCategory.id`); empty: rendering tokens and internals, not shown.
+    public let category: String
+    /// The English title of the box the row sits in; empty: the pane's first box.
+    public let group: String
+    public let choices: [SettingChoice]
+    public let range: SettingRange?
+    /// Only matters to the Linux and Windows app or the Chromium engine.
+    public let desktopOnly: Bool
 
     enum CodingKeys: String, CodingKey {
-        case key, section, kind, label
+        case key, section, kind, label, labeled, category, group, choices, range
         case defaultValue = "default"
+        case desktopOnly = "desktop_only"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        section = try c.decode(String.self, forKey: .section)
+        kind = try c.decode(SettingKind.self, forKey: .kind)
+        defaultValue = try c.decodeIfPresent(SchemaValue.self, forKey: .defaultValue) ?? .null
+        label = try c.decode(String.self, forKey: .label)
+        labeled = try c.decodeIfPresent(Bool.self, forKey: .labeled) ?? false
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
+        choices = try c.decodeIfPresent([SettingChoice].self, forKey: .choices) ?? []
+        range = try c.decodeIfPresent(SettingRange.self, forKey: .range)
+        desktopOnly = try c.decodeIfPresent(Bool.self, forKey: .desktopOnly) ?? false
     }
 
     public var id: String { key }
+}
 
-    /// The middle of the path (`shields.lists.x` -> `lists`); empty for `section.name` keys.
-    public var group: String {
-        let parts = key.split(separator: ".")
-        return parts.count > 2 ? parts[1...(parts.count - 2)].joined(separator: ".") : ""
+/// A Settings pane (a sidebar row), from `configCategoriesJson()`.
+public struct SettingCategory: Identifiable, Hashable, Sendable, Decodable {
+    /// Stable id (`start-page`).
+    public let id: String
+    /// English title; run it through a `Localizer`.
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
     }
 }
 
 /// A box of rows in a settings pane (System Settings' grouped boxes).
 public struct SettingGroup: Identifiable, Hashable, Sendable {
-    /// The path below the section (`lists`); empty for the section's own keys.
-    public let id: String
+    /// The English title (empty: the pane's first box, no header).
     public let title: String
     public let entries: [SettingEntry]
+    /// Keys without a written label (the "All keys" part of Advanced).
+    public let isRaw: Bool
+
+    public var id: String { (isRaw ? "raw:" : "") + title }
 }
 
-/// A settings category (a sidebar row).
+/// A settings pane with its boxes.
 public struct SettingSection: Identifiable, Hashable, Sendable {
-    /// The first path segment (`tabs`).
-    public let id: String
-    /// The English title (`Search everything`).
-    public let title: String
+    public let category: SettingCategory
+    /// The rows with written labels, by box in the order the core lists them.
     public let groups: [SettingGroup]
+    /// Keys without a written label (only Advanced has them), by `config.toml` section.
+    public let rawGroups: [SettingGroup]
 
+    public var id: String { category.id }
+    public var title: String { category.title }
     public var entryCount: Int { groups.reduce(0) { $0 + $1.entries.count } }
 }
 
-/// The settings schema exported by the core, grouped for display.
+/// The settings schema exported by the core, grouped into panes for display.
 public struct SettingsSchema: Sendable {
     public let entries: [SettingEntry]
+    public let categories: [SettingCategory]
     public let sections: [SettingSection]
 
-    /// Sections that are rendering tokens or internals of the Linux and Windows UI, not settings
-    /// a macOS user changes; their keys stay in the schema but get no pane.
-    public static let hiddenSections: Set<String> = [
-        "colors", "controls", "glass", "internal", "keymap", "layout", "motion", "radii", "theme",
-    ]
-
-    public init(entries: [SettingEntry], hidden: Set<String> = SettingsSchema.hiddenSections) {
+    /// `includeDesktopOnly`: also list keys that only the Linux and Windows app uses (the Mac app
+    /// leaves them out).
+    public init(entries: [SettingEntry], categories: [SettingCategory], includeDesktopOnly: Bool = false) {
         self.entries = entries
-        var order: [String] = []
-        var bySection: [String: [SettingEntry]] = [:]
-        for entry in entries where !hidden.contains(entry.section) {
-            if bySection[entry.section] == nil { order.append(entry.section) }
-            bySection[entry.section, default: []].append(entry)
-        }
-        sections = order.map { name in
-            let rows = bySection[name] ?? []
-            var groupOrder: [String] = []
-            var byGroup: [String: [SettingEntry]] = [:]
-            for row in rows {
-                if byGroup[row.group] == nil { groupOrder.append(row.group) }
-                byGroup[row.group, default: []].append(row)
-            }
-            // The section's own keys come first, then the nested tables.
-            groupOrder.sort { ($0.isEmpty ? 0 : 1, $0) < ($1.isEmpty ? 0 : 1, $1) }
-            let groups = groupOrder.map { group in
-                SettingGroup(
-                    id: group,
-                    title: group.split(separator: ".").map { Self.humanize(String($0)) }
-                        .joined(separator: " › "),
-                    entries: byGroup[group] ?? [])
-            }
-            return SettingSection(id: name, title: Self.humanize(name), groups: groups)
+        self.categories = categories
+        let shown = entries.filter { !$0.category.isEmpty && (includeDesktopOnly || !$0.desktopOnly) }
+        sections = categories.compactMap { category in
+            let rows = shown.filter { $0.category == category.id }
+            let groups = Self.group(rows.filter(\.labeled), raw: false)
+            let rawGroups = Self.group(rows.filter { !$0.labeled }, raw: true)
+            if groups.isEmpty && rawGroups.isEmpty { return nil }
+            return SettingSection(category: category, groups: groups, rawGroups: rawGroups)
         }
     }
 
-    /// Decodes the JSON of `configSchemaJson()`.
-    public init(json: String) throws {
+    /// Rows by box: the untitled box first, then the boxes in the order they first appear.
+    private static func group(_ rows: [SettingEntry], raw: Bool) -> [SettingGroup] {
+        var order: [String] = []
+        var byGroup: [String: [SettingEntry]] = [:]
+        for row in rows {
+            if byGroup[row.group] == nil { order.append(row.group) }
+            byGroup[row.group, default: []].append(row)
+        }
+        if let untitled = order.firstIndex(of: ""), untitled != 0 {
+            order.remove(at: untitled)
+            order.insert("", at: 0)
+        }
+        return order.map { SettingGroup(title: $0, entries: byGroup[$0] ?? [], isRaw: raw) }
+    }
+
+    /// Decodes the JSON of `configSchemaJson()` and `configCategoriesJson()`.
+    public init(json: String, categoriesJSON: String, includeDesktopOnly: Bool = false) throws {
         let entries = try JSONDecoder().decode([SettingEntry].self, from: Data(json.utf8))
-        self.init(entries: entries)
+        let categories = try JSONDecoder().decode([SettingCategory].self, from: Data(categoriesJSON.utf8))
+        self.init(entries: entries, categories: categories, includeDesktopOnly: includeDesktopOnly)
     }
 
     /// The core's schema.
     public static func load() throws -> SettingsSchema {
-        try SettingsSchema(json: AxionCore.configSchemaJSON())
+        try SettingsSchema(json: AxionCore.configSchemaJSON(), categoriesJSON: AxionCore.configCategoriesJSON())
     }
 
     public func entry(_ key: String) -> SettingEntry? {

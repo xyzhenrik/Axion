@@ -4,7 +4,10 @@ import AxionUI
 import SwiftUI
 
 /// Axion for macOS: SwiftUI over the Rust core. One browser window for now (several windows
-/// per process follow the desktop's multi-window plan), and a Settings window from the schema.
+/// per process follow the desktop's multi-window plan), and the standard macOS Settings window
+/// rendered from the core's schema and saved to the account's `config.toml` (whether Settings
+/// should rather be a panel inside the browser window, as the macOS design decisions have it for
+/// the desktop, is for the user to confirm; see apple/README.md).
 @main
 @MainActor
 struct AxionMacApp: App {
@@ -32,10 +35,24 @@ struct AxionMacApp: App {
             let state = profile == nil ? "failed: " + (openError ?? "unknown error") : "open"
             captureLog("app init: profile " + state)
         }
-        let template = (try? SettingsSchema.load())?.entry("general.search_url")?.defaultValue.stringValue
+        let settingsModel = SettingsModel(configDirectory: options.configDirectory)
+        if let pane = options.settingsPane { settingsModel.selectedSectionID = pane }
+        settingsModel.showAllKeys = options.showAllKeys
+        let template = settingsModel.value("general.search_url")?.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
-        let settingsModel = SettingsModel()
+        // A saved change reaches the rest of the app at once.
+        settingsModel.onChange = { [weak model, weak settingsModel] in
+            guard let model, let settingsModel else { return }
+            if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
+                model.searchTemplate = template
+            }
+            do {
+                try model.profile?.reloadConfig()
+            } catch {
+                model.errorMessage = error.localizedDescription
+            }
+        }
         _browser = State(initialValue: model)
         _settings = State(initialValue: settingsModel)
         AppContext.browser = model
@@ -53,11 +70,7 @@ struct AxionMacApp: App {
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
-            // No shortcuts yet: keybinds come from the core's keymap (axion-config), which is not
-            // exported through axion-ffi yet.
-            CommandGroup(after: .newItem) {
-                Button(localizer("New Tab")) { browser.newTab() }
-            }
+            AxionCommands(browser: browser, settings: settings, t: localizer)
         }
 
         Settings {
@@ -77,6 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppearanceOverride.apply(options.appearance)
         if let url = options.url { AppContext.browser?.open(url) }
         CaptureRunner.start(options)
+    }
+
+    /// Back from another app (the desktop browser or an editor may have changed `config.toml`).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        AppContext.settings?.reloadFromDisk()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

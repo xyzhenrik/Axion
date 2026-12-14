@@ -10,6 +10,8 @@ on:
     paths:
       - "apple/**"
       - "crates/axion-ffi/**"
+      - "crates/axion-config/**"
+      - "crates/axion-i18n/**"
       - ".github/workflows/apple-app.yml"
   workflow_dispatch:
     inputs:
@@ -100,10 +102,28 @@ jobs:
           ls -l shots
           exit "$failed"
 
+      # One Settings shot per pane (the ids of `config_categories_json()`), light, German; Advanced
+      # also with every key listed.
+      - name: Settings panes
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          app=apple/build/Axion.app
+          mkdir -p shots/settings
+          failed=0
+          for pane in general appearance tabs start-page privacy passwords websites media search keyboard account about advanced; do
+            AXION_CAPTURE_AFTER=5 AXION_CAPTURE_LINGER=0 \
+              apple/scripts/capture.sh "$app" shots/settings "settings-$pane" light --open-settings --settings-pane "$pane" || failed=1
+          done
+          AXION_CAPTURE_AFTER=5 AXION_CAPTURE_LINGER=0 \
+            apple/scripts/capture.sh "$app" shots/settings settings-advanced-all light --open-settings --settings-pane advanced --show-all-keys || failed=1
+          ls -l shots/settings
+          exit "$failed"
+
       - name: Print the capture logs
         if: always()
         run: |
-          for f in shots/*-capture.log; do
+          for f in shots/*-capture.log shots/settings/*-capture.log; do
             [ -f "$f" ] || continue
             echo "::group::$f"
             cat "$f"

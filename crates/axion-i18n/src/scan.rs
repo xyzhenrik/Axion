@@ -1,6 +1,7 @@
 //! Finds the translation keys used in source text: the literal arguments of `tr(`, `tr_fmt!(`,
-//! `tr_mark(` and `tr_n(` in Rust, `t(` in the start page's script. Used by the catalog tests,
-//! the `extract` example and the app (which hands the start page its share of the catalog).
+//! `tr_mark(` and `tr_n(` in Rust, `t(` in the start page's script, and `t(` and `localizer(` in
+//! the Swift sources of the Apple apps (`apple/Sources`). Used by the catalog tests, the
+//! `extract` example and the app (which hands the start page its share of the catalog).
 
 /// How a source file spells its translation calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,6 +10,8 @@ pub enum Dialect {
     Script,
     /// `data-t` elements (their text) and `data-t-attrs="a,b"` (those attributes), see `html_keys`.
     Html,
+    /// The Apple apps: `t("…")` and `localizer("…")` (a `Localizer` called as a function).
+    Swift,
 }
 
 /// One key found in a source text.
@@ -22,12 +25,14 @@ pub struct Found {
 /// (call name, number of leading string literals that are keys)
 const RUST_CALLS: [(&str, usize); 4] = [("tr", 1), ("tr_fmt!", 1), ("tr_mark", 1), ("tr_n", 2)];
 const SCRIPT_CALLS: [(&str, usize); 1] = [("t", 1)];
+const SWIFT_CALLS: [(&str, usize); 2] = [("t", 1), ("localizer", 1)];
 
 /// Every key literal in `text`, in order of appearance.
 pub fn keys(text: &str, dialect: Dialect) -> Vec<Found> {
     let calls: &[(&str, usize)] = match dialect {
         Dialect::Rust => &RUST_CALLS,
         Dialect::Script => &SCRIPT_CALLS,
+        Dialect::Swift => &SWIFT_CALLS,
         Dialect::Html => return html_keys(text),
     };
     let bytes = text.as_bytes();
@@ -77,7 +82,8 @@ pub fn keys(text: &str, dialect: Dialect) -> Vec<Found> {
             }
         }
         if ok {
-            for (key, pos) in parsed {
+            // An empty key is a Swift multi-line literal's opening `"""`, never a real key.
+            for (key, pos) in parsed.into_iter().filter(|(key, _)| !key.is_empty()) {
                 found.push(Found { key, line: text[..pos].matches('\n').count() + 1 });
             }
         }
@@ -264,8 +270,9 @@ fn printf_specifiers(text: &str) -> Vec<String> {
 /// A key and where it is used first (`path:line`, relative to the workspace root).
 pub type Used = std::collections::BTreeMap<String, String>;
 
-/// Scans every `crates/*/src` tree under `root` (the workspace root) except this crate's own,
-/// plus the start page script, for translation keys.
+/// Scans every `crates/*/src` tree under `root` (the workspace root) except this crate's own
+/// (the start page's script and HTML are in them), and the Swift sources of the Apple apps
+/// (`apple/Sources`), for translation keys.
 pub fn workspace_keys(root: &std::path::Path) -> Used {
     let mut used = Used::new();
     let mut files = Vec::new();
@@ -279,11 +286,13 @@ pub fn workspace_keys(root: &std::path::Path) -> Used {
             collect_files(&krate.join("src"), &mut files);
         }
     }
+    collect_files(&root.join("apple").join("Sources"), &mut files);
     for path in files {
         let dialect = match path.extension().and_then(|e| e.to_str()) {
             Some("rs") => Dialect::Rust,
             Some("js") => Dialect::Script,
             Some("html") => Dialect::Html,
+            Some("swift") => Dialect::Swift,
             _ => continue,
         };
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
@@ -354,6 +363,22 @@ mod tests {
         let found = keys("x = t(\"Hello\") + not(\"no\") + t('single')", Dialect::Script);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].key, "Hello");
+    }
+
+    #[test]
+    fn swift_calls() {
+        let src = r#"
+            Text(t("Recently Visited"))
+            Button(localizer("New Tab")) { }
+            // t("commented")
+            Label(t("Hello \(name)"), systemImage: "x")
+            let x = format("no") + at("no") + AppContext.t("no")
+            let json = t("""
+                {"a": 1}
+                """)
+        "#;
+        let found: Vec<String> = keys(src, Dialect::Swift).into_iter().map(|f| f.key).collect();
+        assert_eq!(found, ["Recently Visited", "New Tab"]);
     }
 
     #[test]

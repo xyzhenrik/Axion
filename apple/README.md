@@ -1,7 +1,8 @@
 # Axion for Apple platforms
 
 Native SwiftUI apps over the UI-free Rust core (`crates/axion-ffi`, UniFFI). This folder holds
-the macOS app (0.9.0, phase 1: skeleton) and the views the iOS/iPadOS app (1.0.0) will reuse.
+the macOS app (0.9.0, phase 2: settings and shortcuts from the core) and the views the
+iOS/iPadOS app (1.0.0) will reuse.
 Design: Safari for the browser chrome, System Settings for the settings (see the macOS design
 spec in the local docs).
 
@@ -12,19 +13,29 @@ spec in the local docs).
 | `Package.swift` | SwiftPM package, macOS 14+ / iOS 17+ |
 | `Sources/AxionFFI/` | the generated `axion_ffi.swift` (not committed, made by `build-core.sh`) |
 | `Frameworks/AxionCore.xcframework` | `libaxion_ffi.a` + header + module map (not committed) |
-| `Sources/AxionKit/` | Swift wrappers with plain Swift types; the only target importing `AxionFFI` |
+| `Sources/AxionKit/` | Swift wrappers with plain Swift types (`AxionProfile`, `AxionSettings`, `SettingsSchema`, `Shortcut`); the only target importing `AxionFFI` |
 | `Sources/AxionUI/` | shared SwiftUI: `BrowserModel`, address field + suggestions, tab bar, start page, sidebar, Settings from the schema, `PageHost` |
-| `Sources/AxionMac/` | the macOS app: scenes, toolbar, launch options, demo data, CI capture mode |
-| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, `tr`) |
+| `Sources/AxionMac/` | the macOS app: scenes, menu commands (`AxionCommands`), toolbar, launch options, demo data, CI capture mode |
+| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`) |
 | `scripts/build-core.sh` | Rust static library, Swift bindings, xcframework |
 | `scripts/bundle-app.sh` | `swift build` + `build/Axion.app` (ad-hoc signed) |
 | `scripts/capture.sh` | launches the app and takes screenshots |
 
 Rules carried over from the Rust side:
 - Interface strings are English and go through the core: `@Environment(\.localizer) var t`,
-  then `t("Bookmarks")` (German comes from `crates/axion-i18n/locales/de.toml`). Strings that the
-  catalog does not have yet stay English: the catalog scanner only reads Rust sources so far.
-- Settings rows are generated from `configSchemaJson()`; never hand-write a settings row for a key.
+  then `t("Bookmarks")` (German comes from `crates/axion-i18n/locales/de.toml`). The catalog
+  scanner reads `apple/Sources` too: every literal `t("...")` and `localizer("...")` is a key, so
+  `cargo test -p axion-i18n` fails until it is in `de.toml` (`cargo run -p axion-i18n --example
+  extract -- de` adds it empty; fill in the German). Write the literal at the call site
+  (`t("New Tab")`), never pass English through a variable, or the scanner cannot see it.
+- Settings rows are generated from `configSchemaJson()` (labels, panes, boxes, pickers and slider
+  ranges come from `crates/axion-config/src/labels.rs`); never hand-write a settings row for a key.
+  Values are read and saved through `AxionSettings` (the core's `Settings`: same `config.toml`,
+  validation and key-by-key merge as the desktop browser).
+- Keyboard shortcuts come from the core's keymap (`AxionSettings.shortcuts()`, the Mac form of
+  `[keymap]`: Ctrl is Command, Alt is Option, Super is Control, with Safari's own defaults where
+  they differ, see `crates/axion-config/src/shortcuts.rs`). Never write a chord in Swift; only
+  the system's own menu items (Settings, Hide, Quit, Minimize, Full Screen) keep macOS defaults.
 - The page view is behind `PageHost`. `WebKitPageHost` is a **stand-in** so the skeleton can browse;
   the macOS engine (CEF in SwiftUI or WKWebView) is still an open decision (roadmap section 4).
 - System Liquid Glass via `axionGlass(in:)`: `glassEffect` with the macOS 26 SDK on macOS 26,
@@ -47,7 +58,9 @@ gh run download RUN_ID -n axion-mac-build-logs -D logs
 
 Artifacts:
 - `axion-mac-screenshots`: per run `light-main`, `light-settings`, `dark-main`, `dark-settings`,
-  `light-page` (example.org loaded) in German and `en-light-settings` in English. The app draws
+  `light-page` (example.org loaded) in German and `en-light-settings` in English, and in
+  `settings/` one shot per Settings pane (`settings-general`, `settings-tabs`, ...,
+  `settings-advanced-all` with every key listed), light, German. The app draws
   its own windows (capture mode, no screen-recording permission needed) and quits by itself:
   `NAME-N-TITLE-cgwindow.png` (the window server's image of the window, faithful),
   `NAME-N-TITLE-inapp.png` (`cacheDisplay`, materials and web content may look flat),
@@ -75,13 +88,24 @@ open apple/build/Axion.app
 `open apple/Package.swift` opens the package in Xcode (run the `AxionMac` scheme).
 
 App options (all optional): `--lang de`, `--appearance light|dark`, `--open-settings`,
+`--settings-pane ID` (`general`, `tabs`, `start-page`, ...), `--show-all-keys`,
 `--seed-demo`, `--url URL`, `--capture-dir DIR` (+ `--capture-after S`, `--capture-prefix P`,
 `--capture-linger S`, `--capture-timeout S`; see `LaunchOptions.swift`). The profile lives in `~/Library/Application Support/Axion/Profile`
 unless `AXION_PROFILE_DIR` / `AXION_CONFIG_DIR` point elsewhere (use throwaway ones for tests).
 
-## Not done yet (phase 1 limits)
+## Settings: where they open (to confirm)
 
-- Settings show the schema defaults; edits stay in memory (needs config read/write in axion-ffi).
-- No keyboard shortcuts: keybinds must come from the core keymap, not yet exported.
+The Mac app uses the standard macOS Settings scene (its own window, Command-comma), like Safari
+and System Settings. The desktop decision in the local macOS docs (decisions.md, item 2) is
+different: nothing of ours is an extra OS window, Settings is a large modal panel centred in the
+browser window. Which of the two the Mac app should follow is **open: the user should confirm**.
+Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow` instead of the
+`Settings` scene; the views do not change.
+
+## Not done yet (phase 2 limits)
+
+- Shortcuts are listed in Settings › Keyboard but changed only in `config.toml` (`[keymap]`);
+  no recorder yet.
+- Lists, tables and unset optional keys show as read-only text.
 - One window; tab bar without drag, pinning, overflow; no favicons; no tab overview.
 - Only `aarch64-apple-darwin` (no Intel slice, no iOS build yet).
