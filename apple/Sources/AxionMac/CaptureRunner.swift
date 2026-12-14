@@ -39,7 +39,9 @@ enum CaptureRunner {
         if let windowSize = options.windowSize {
             size = String(Int(windowSize.width)) + "x" + String(Int(windowSize.height))
         }
-        captureLog("select tab \(selected), hide sidebar \(options.hideSidebar), window size \(size)")
+        captureLog(
+            "select tab \(selected), demo audio \(options.demoAudio), hide sidebar \(options.hideSidebar), "
+                + "window size \(size)")
         captureLog("profile \(options.profileDirectory.path), config \(options.configDirectory.path)")
 
         // No App Nap: the runner has no user, so a background app's timers would be throttled.

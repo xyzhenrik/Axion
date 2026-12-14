@@ -101,6 +101,12 @@
             }
         }
 
+        /// `tabs.show_audio_indicator` (the desktop's key): the speaker on tabs that play audio
+        /// or are muted.
+        private var showsAudioIndicator: Bool {
+            settings.value("tabs.show_audio_indicator")?.boolValue ?? true
+        }
+
         private var searchTemplate: String {
             let template = settings.value("general.search_url")?.stringValue ?? ""
             return template.isEmpty ? AddressInput.defaultSearchTemplate : template
@@ -110,6 +116,7 @@
         func makeBrowser() -> BrowserModel {
             let model = BrowserModel(profile: profile, searchTemplate: searchTemplate)
             model.errorMessage = openError
+            model.showsAudioIndicator = showsAudioIndicator
             browsers.removeAll { $0.model == nil }
             browsers.append(WeakBrowser(model: model))
             if !launchURLsConsumed {
@@ -118,6 +125,10 @@
                     if index == 0 { model.open(url) } else { model.newTab(url: url) }
                 }
                 if let number = options.selectTab { model.selectTab(number: number) }
+                if options.demoAudio {
+                    model.applyDemoAudio()
+                    mobileLog("demo audio: tab 2 marked as playing audio, tab 3 pinned")
+                }
                 let idiom = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
                 mobileLog(
                     "multiple windows supported: \(UIApplication.shared.supportsMultipleScenes) "
@@ -135,7 +146,8 @@
             guard !launchActionsConsumed else { return nil }
             return MobileLaunchActions(
                 sheet: options.launchSheet, showTabs: options.showTabs, scrollDemo: options.scrollDemo,
-                openSecondWindow: options.openSecondWindow, loadAllTabs: options.loadAllTabs,
+                openSecondWindow: options.openSecondWindow, demoAudio: options.demoAudio,
+                loadAllTabs: options.loadAllTabs,
                 loadAllTabsTimeout: options.loadAllTabsTimeout, delay: options.sheetAfter)
         }
 
@@ -162,7 +174,11 @@
                 for browser in browsers { browser.model?.errorMessage = error.localizedDescription }
             }
             let template = searchTemplate
-            for browser in browsers { browser.model?.searchTemplate = template }
+            let indicator = showsAudioIndicator
+            for browser in browsers {
+                browser.model?.searchTemplate = template
+                browser.model?.showsAudioIndicator = indicator
+            }
             applyIconSetting()
         }
     }
@@ -178,6 +194,8 @@
         var showTabs: Bool
         var scrollDemo: Bool
         var openSecondWindow: Bool
+        /// `--demo-audio` (applied when the window's browser was made): only says capture-ready.
+        var demoAudio: Bool
         /// Wait until every tab's page is pictured (at most `loadAllTabsTimeout` seconds)
         /// before the tab overview opens.
         var loadAllTabs: Bool

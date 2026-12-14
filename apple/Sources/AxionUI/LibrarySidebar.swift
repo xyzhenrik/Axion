@@ -15,7 +15,8 @@ public enum SidebarItem: Hashable, Sendable {
 ///   is in the accent colour (a group's own colour) on a faint wash while it is shown; its
 ///   chevron folds and unfolds its tabs (on hover, and always while folded). Tabs are indented
 ///   under their set; the selected one is the list's selection; a close button takes the site
-///   icon's place on hover.
+///   icon's place on hover (not on pinned tabs, which show a pin); a speaker (mute / unmute)
+///   while the tab plays audio or is muted; the context menu has Mute, Pin and Close Tab.
 /// - "Quick Access": Bookmarks, Reading List, History, Playlist, Downloads, Passwords and
 ///   Settings, each with its coloured glyph; all but Settings open a panel (`QuickAccessView`).
 public struct LibrarySidebar: View {
@@ -150,12 +151,16 @@ public struct LibrarySidebar: View {
                     isPrivate: tab.isPrivate,
                     isStartPage: tab.isStartPage,
                     isLoading: tab.page.isLoading,
+                    isPinned: tab.isPinned,
+                    showsSpeaker: model.showsAudioIndicator && tab.showsSpeaker,
+                    isMuted: tab.page.isMuted,
                     closeLabel: t("Close Tab"),
-                    close: { model.close(tab.id) }
+                    close: { model.close(tab.id) },
+                    toggleMute: { model.toggleMute(tab.id) }
                 )
                 .tag(SidebarItem.tab(tab.id))
                 .contextMenu {
-                    Button(t("Close Tab")) { model.close(tab.id) }
+                    TabMenuItems(model: model, tab: tab)
                 }
             }
         }
@@ -256,21 +261,26 @@ private struct SetRow: View {
 }
 
 /// A tab's row, indented under its set: the site's icon (the start page a star), a
-/// close button in its place on hover, the title.
+/// close button in its place on hover (not on a pinned tab), the title, then a pin on a pinned
+/// tab and the speaker (mute / unmute) while it plays audio or is muted, as on the desktop.
 private struct TabRow: View {
     let title: String
     let url: URL?
     let isPrivate: Bool
     let isStartPage: Bool
     let isLoading: Bool
+    let isPinned: Bool
+    let showsSpeaker: Bool
+    let isMuted: Bool
     let closeLabel: String
     let close: () -> Void
+    let toggleMute: () -> Void
     @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 6) {
             ZStack {
-                if hovered {
+                if hovered && !isPinned {
                     Button(action: close) {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
@@ -294,6 +304,19 @@ private struct TabRow: View {
             Text(title)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if isPinned || showsSpeaker {
+                Spacer(minLength: 2)
+            }
+            if isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+            }
+            if showsSpeaker {
+                TabSpeakerButton(isMuted: isMuted, side: 16, toggle: toggleMute)
+            }
         }
         .padding(.leading, 14)
         .onHover { hovered = $0 }

@@ -2497,6 +2497,10 @@
 # apple/Sources/AxionUI/StartPage.swift
 "Recently Visited" = "Zuletzt besucht"
 
+# apple/Sources/AxionUI/TabControls.swift
+"Pin Tab" = "Tab anheften"
+"Unpin Tab" = "Tab loslösen"
+
 # apple/Sources/AxionMobile/MobileSettingsView.swift
 "Axion's settings are in the Settings app, under Apps > Axion. Changes apply when you return to Axion." = "Die Einstellungen von Axion sind in der Einstellungen-App unter Apps > Axion. Änderungen gelten, sobald du zu Axion zurückkehrst."
 "Not Applied" = "Nicht übernommen"

@@ -44,11 +44,14 @@ struct AxionMacApp: App {
         // `home.fetch_missing_site_icons`: may icons of sites not visited yet be fetched.
         FaviconStore.shared.fetchesUnvisitedSites =
             settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
+        // `tabs.show_audio_indicator`: the speaker on tabs that play audio or are muted.
+        model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
         // A saved change reaches the rest of the app at once.
         settingsModel.onChange = { [weak model, weak settingsModel] in
             guard let model, let settingsModel else { return }
             FaviconStore.shared.fetchesUnvisitedSites =
                 settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
+            model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
             }
@@ -104,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if index == 0 { browser.open(url) } else { browser.newTab(url: url) }
             }
             if let number = options.selectTab { browser.selectTab(number: number) }
+            if options.demoAudio { browser.applyDemoAudio() }
             browser.requestedPanel = options.quickAccess
         }
         CaptureRunner.start(options)

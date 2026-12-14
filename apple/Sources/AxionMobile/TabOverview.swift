@@ -4,7 +4,8 @@
     import SwiftUI
 
     /// Safari's iPhone tab overview: a grid of cards of the shown tab set (tap: show the tab,
-    /// x or the context menu: close it). The bottom bar holds New Tab, the tab sets as the desktop
+    /// x: close it; a pinned tab shows a pin instead and comes first; the speaker mutes or
+    /// unmutes a tab that plays audio; the context menu has Mute, Pin and Close Tab). The bottom bar holds New Tab, the tab sets as the desktop
     /// sidebar lists them ("N Tabs", Private, the Tab Groups, New Tab Group) and Done. It opens
     /// with a zoom out of the page (`zoomSource`). Each card shows the page's picture
     /// (`BrowserModel.thumbnails`, top aligned and filled), the start page tab the live start page
@@ -163,15 +164,29 @@
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Button(action: close) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                    if browser.showsAudioIndicator && tab.showsSpeaker {
+                        TabSpeakerButton(isMuted: tab.page.isMuted, glyphSize: 11, side: 28) {
+                            browser.toggleMute(tab.id)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(closeLabel)
+                    if tab.isPinned {
+                        // Pinned: no close button (Unpin or Close Tab in the menu).
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .accessibilityHidden(true)
+                    } else {
+                        Button(action: close) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(closeLabel)
+                    }
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 2)
@@ -191,9 +206,7 @@
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .onTapGesture(perform: select)
             .contextMenu {
-                Button(role: .destructive, action: close) {
-                    Label(closeLabel, systemImage: "xmark")
-                }
+                TabMenuItems(model: browser, tab: tab)
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

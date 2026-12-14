@@ -12,7 +12,9 @@ import Foundation
 ///   --url URL              open URL in the first tab (repeat for more tabs)
 ///   --demo-tabs            open DemoData.tabs (four sites) after the --url ones
 ///   --select-tab N         select the N-th tab (1-based) once the tabs are open
-///   --hide-sidebar         start with the sidebar hidden
+///   --demo-audio           mark tab 2 as playing audio (its speaker shows, nothing plays) and
+///                          pin tab 3, after --select-tab
+///   --hide-sidebar        start with the sidebar hidden
 ///   --quick-access NAME    open a Quick Access sheet from the sidebar: bookmarks, reading-list,
 ///                          history, playlist, downloads or passwords
 ///   --window-size WxH      capture mode: the browser window's content size in points
@@ -34,6 +36,7 @@ struct LaunchOptions: Sendable {
     var urls: [URL] = []
     var demoTabs = false
     var selectTab: Int?
+    var demoAudio = false
     var hideSidebar = false
     var quickAccess: QuickAccessPanel?
     var windowSize: CGSize?
@@ -74,6 +77,7 @@ struct LaunchOptions: Sendable {
                 if let url = next().flatMap(URL.init(string:)) { urls.append(url) }
             case "--demo-tabs": demoTabs = true
             case "--select-tab": selectTab = next().flatMap { Int($0) }
+            case "--demo-audio": demoAudio = true
             case "--hide-sidebar": hideSidebar = true
             case "--quick-access": quickAccess = next().flatMap(Self.panel)
             case "--window-size": windowSize = next().flatMap(Self.size)

@@ -40,16 +40,25 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
     public var page: PageState
     /// The set the tab belongs to.
     public var tabSet: TabSet
+    /// Pinned tabs come first in their set, show only their icon in the tab bar and have no
+    /// close button (Unpin first, or Close Tab in their menu). Kept in memory only: the Apple
+    /// apps do not restore tabs after a relaunch yet (a later work package).
+    public var isPinned: Bool
 
-    public init(id: UUID = UUID(), page: PageState = PageState(), tabSet: TabSet = .normal) {
+    public init(id: UUID = UUID(), page: PageState = PageState(), tabSet: TabSet = .normal, isPinned: Bool = false) {
         self.id = id
         self.page = page
         self.tabSet = tabSet
+        self.isPinned = isPinned
     }
 
     public var isStartPage: Bool { page.url == nil }
     /// Private tabs leave no history.
     public var isPrivate: Bool { tabSet == .privateTabs }
+    /// Private tabs cannot be pinned (as on the desktop).
+    public var canPin: Bool { !isPrivate }
+    /// The speaker shows while the page plays audio or the tab is muted (the desktop's rule).
+    public var showsSpeaker: Bool { page.isPlayingAudio || page.isMuted }
 
     public func displayTitle(_ t: Localizer) -> String {
         if !page.title.isEmpty { return page.title }
@@ -100,6 +109,11 @@ public final class BrowserModel {
     public private(set) var scrollDemoRequest = 0
     /// Where the scroll direction last turned (the bars change after `ScrollMetrics.distance`).
     @ObservationIgnored private var scrollAnchor: CGFloat = 0
+    /// `tabs.show_audio_indicator` (the desktop's key): tabs show a speaker while they play
+    /// audio or are muted.
+    public var showsAudioIndicator = true
+    /// Tabs `--demo-audio` marks as playing audio (CI screenshots; no sound is played).
+    @ObservationIgnored private var demoAudibleTabs: Set<UUID> = []
 
     public let profile: AxionProfile?
     /// The search URL (`general.search_url`; `{}` is the query).
@@ -247,6 +261,7 @@ public final class BrowserModel {
         hosts[id]?.stopLoading()
         hosts[id] = nil
         dropThumbnail(of: id)
+        demoAudibleTabs.remove(id)
         tabs.remove(at: index)
         if selectedInSet[set] == id { selectedInSet[set] = nil }
         let left = members(of: set)
@@ -310,9 +325,64 @@ public final class BrowserModel {
         addressFocusRequest += 1
     }
 
+    // MARK: Pin and mute
+
+    /// Pins or unpins a tab (private tabs cannot be pinned). Like the desktop's tab list, a
+    /// pinned tab moves to the end of its set's pinned tabs and an unpinned one to just after
+    /// them, so the pinned tabs always come first in their set.
+    public func setPinned(_ id: UUID, _ pinned: Bool) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        var tab = tabs[index]
+        guard tab.isPinned != pinned, !pinned || tab.canPin else { return }
+        tab.isPinned = pinned
+        tabs.remove(at: index)
+        tabs.insert(tab, at: pinnedBoundary(of: tab.tabSet))
+    }
+
+    public func togglePinned(_ id: UUID) {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        setPinned(id, !tab.isPinned)
+    }
+
+    /// Where the first unpinned tab of a set is in `tabs` (after the set's last tab when all
+    /// are pinned, the end when the set is empty).
+    private func pinnedBoundary(of set: TabSet) -> Int {
+        if let first = tabs.firstIndex(where: { $0.tabSet == set && !$0.isPinned }) { return first }
+        if let last = tabs.lastIndex(where: { $0.tabSet == set }) { return last + 1 }
+        return tabs.count
+    }
+
+    /// Mutes or unmutes a tab's media; it stays muted across its page loads.
+    public func setMuted(_ id: UUID, _ muted: Bool) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }), tabs[index].page.isMuted != muted else { return }
+        tabs[index].page.isMuted = muted
+        hosts[id]?.setMuted(muted)
+    }
+
+    /// Mute Tab / Unmute Tab (the speaker button and the tab's menu).
+    public func toggleMute(_ id: UUID) {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        setMuted(id, !tab.page.isMuted)
+    }
+
+    /// `--demo-audio` (CI screenshots): the shown set's tab `audioTab` (1-based) is marked as
+    /// playing audio (its speaker shows; nothing is played) and tab `pinnedTab` is pinned.
+    public func applyDemoAudio(audioTab: Int = 2, pinnedTab: Int = 3) {
+        let shown = visibleTabs
+        if audioTab >= 1, audioTab <= shown.count {
+            let id = shown[audioTab - 1].id
+            demoAudibleTabs.insert(id)
+            if let index = tabs.firstIndex(where: { $0.id == id }) { tabs[index].page.isPlayingAudio = true }
+        }
+        if pinnedTab >= 1, pinnedTab <= shown.count {
+            setPinned(shown[pinnedTab - 1].id, true)
+        }
+    }
+
     private func host(for id: UUID) -> any PageHost {
         if let existing = hosts[id] { return existing }
         let created = makeHost()
+        if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
         created.onChange = { [weak self] state, finished in
             self?.pageChanged(id, state: state, finished: finished)
         }
@@ -328,7 +398,11 @@ public final class BrowserModel {
 
     private func pageChanged(_ id: UUID, state: PageState, finished: Bool) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        tabs[index].page = state
+        var page = state
+        // Muting is the tab's (the host follows it); `--demo-audio` keeps its mark.
+        page.isMuted = tabs[index].page.isMuted
+        page.isPlayingAudio = state.isPlayingAudio || demoAudibleTabs.contains(id)
+        tabs[index].page = page
         if id == selectedTabID, !isEditingAddress { syncAddress() }
         if finished, let url = state.url {
             // A new page gets new tries in the background pass.
@@ -661,7 +735,11 @@ public final class BrowserModel {
         hosts[id]?.stopLoading()
         hosts[id] = nil
         dropThumbnail(of: id)
-        tabs[index] = BrowserTab(id: id, tabSet: tabs[index].tabSet)
+        demoAudibleTabs.remove(id)
+        // The tab keeps its place, pin and mute.
+        let old = tabs[index]
+        tabs[index] = BrowserTab(
+            id: id, page: PageState(isMuted: old.page.isMuted), tabSet: old.tabSet, isPinned: old.isPinned)
         syncAddress()
     }
 

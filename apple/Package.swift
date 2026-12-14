@@ -51,6 +51,8 @@ let package = Package(
         .target(name: "AxionMobile", dependencies: ["AxionKit", "AxionUI"]),
         .executableTarget(name: "AxionMac", dependencies: ["AxionKit", "AxionUI"]),
         .testTarget(name: "AxionKitTests", dependencies: ["AxionKit"]),
+        // BrowserModel's tab logic (pin order, mute) with a page host without an engine.
+        .testTarget(name: "AxionUITests", dependencies: ["AxionKit", "AxionUI"]),
     ],
     swiftLanguageModes: [.v5]
 )

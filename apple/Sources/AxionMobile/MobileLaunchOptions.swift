@@ -12,6 +12,10 @@
     ///   --url URL              open URL; repeat it for more tabs (the last one is selected)
     ///   --demo-tabs            open four demo sites as tabs (after any --url)
     ///   --select-tab N         select the n-th tab after launch (1-based)
+    ///   --demo-audio           mark tab 2 as playing audio (its speaker shows, nothing plays) and
+    ///                          pin tab 3, after --select-tab; logs `capture-ready: demo-audio`
+    ///                          --sheet-after SEC after the window appeared (unless another
+    ///                          launch state is asked for)
     ///   --show-tabs            open the tab overview (iPhone) after launch
     ///   --load-all-tabs        before the overview opens, draw every tab's page in the background
     ///                          and picture it (waits at most --load-all-tabs-timeout SEC, default 12)
@@ -30,6 +34,7 @@
         var urls: [URL] = []
         var demoTabs = false
         var selectTab: Int?
+        var demoAudio = false
         var showTabs = false
         var loadAllTabs = false
         var loadAllTabsTimeout: Double = 12
@@ -65,6 +70,7 @@
                     if let url = next().flatMap(URL.init(string:)) { urls.append(url) }
                 case "--demo-tabs": demoTabs = true
                 case "--select-tab": selectTab = next().flatMap { Int($0) }
+                case "--demo-audio": demoAudio = true
                 case "--show-tabs": showTabs = true
                 case "--load-all-tabs": loadAllTabs = true
                 case "--load-all-tabs-timeout":

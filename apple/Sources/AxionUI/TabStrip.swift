@@ -7,9 +7,11 @@ import SwiftUI
 /// so they stay apart instead of melting into one blob, while opening or closing a tab still
 /// morphs (`glassEffectID`). The selected tab is regular glass with a faint accent tint, the
 /// others clear glass. Each capsule: the site's icon (the start page a star; a spinner while
-/// loading), the title cut with "…", a close button on hover and on the selected tab. When a
-/// capsule gets too narrow for a title, the tabs collapse to their icons. No drag, pinning,
-/// previews or overflow scrolling yet.
+/// loading), the title cut with "…", the speaker (mute / unmute) while the tab plays audio or is
+/// muted, a close button on hover and on the selected tab. When a capsule gets too narrow for a
+/// title, the tabs collapse to their icons. Pinned tabs come first as small icon-only capsules
+/// without a close button (the desktop's pinned tabs). The context menu has Mute, Pin and Close
+/// Tab. No drag, previews or overflow scrolling yet.
 public struct TabStrip: View {
     let model: BrowserModel
     @Environment(\.localizer) private var t
@@ -30,12 +32,21 @@ public struct TabStrip: View {
         static let blend: CGFloat = 2
         /// Below this capsule width the tabs show only their icons.
         static let compactBelow: CGFloat = 96
+        /// A pinned tab's capsule (its icon), and with the speaker beside the icon.
+        static let pinnedWidth: CGFloat = 44
+        static let pinnedWidthWithSpeaker: CGFloat = 62
+    }
+
+    private func pinnedWidth(_ tab: BrowserTab) -> CGFloat {
+        model.showsAudioIndicator && tab.showsSpeaker ? Metrics.pinnedWidthWithSpeaker : Metrics.pinnedWidth
     }
 
     public var body: some View {
         let tabs = model.visibleTabs
-        let count = CGFloat(max(tabs.count, 1))
-        let tabWidth = (width - Metrics.height - Metrics.gap * count) / count
+        let pinned = tabs.filter(\.isPinned)
+        let pinnedRow = pinned.reduce(CGFloat(0)) { $0 + pinnedWidth($1) + Metrics.gap }
+        let count = CGFloat(max(tabs.count - pinned.count, 1))
+        let tabWidth = (width - pinnedRow - Metrics.height - Metrics.gap * count) / count
         let compact = tabWidth < Metrics.compactBelow
         GlassEffectContainer(spacing: Metrics.blend) {
             HStack(spacing: Metrics.gap) {
@@ -49,13 +60,25 @@ public struct TabStrip: View {
                         isPrivate: tab.isPrivate,
                         isSelected: tab.id == model.selectedTabID,
                         isLoading: tab.page.isLoading,
-                        compact: compact,
+                        isPinned: tab.isPinned,
+                        showsSpeaker: model.showsAudioIndicator && tab.showsSpeaker,
+                        isMuted: tab.page.isMuted,
+                        compact: compact || tab.isPinned,
                         closeLabel: t("Close Tab"),
+                        muteLabel: tab.page.isMuted ? t("Unmute Tab") : t("Mute Tab"),
                         select: { model.select(tab.id) },
-                        close: { model.close(tab.id) }
+                        close: { model.close(tab.id) },
+                        toggleMute: { model.toggleMute(tab.id) }
                     )
-                    // Every capsule takes the same share of the row (all are equally flexible).
-                    .frame(minWidth: 0, maxWidth: .infinity)
+                    // A pinned tab is as wide as its icon; every other capsule takes the same
+                    // share of the rest of the row (all are equally flexible).
+                    .frame(
+                        minWidth: tab.isPinned ? pinnedWidth(tab) : 0,
+                        maxWidth: tab.isPinned ? pinnedWidth(tab) : .infinity
+                    )
+                    .contextMenu {
+                        TabMenuItems(model: model, tab: tab)
+                    }
                 }
                 Button {
                     model.newTab()
@@ -93,10 +116,15 @@ private struct TabCapsule: View {
     let isPrivate: Bool
     let isSelected: Bool
     let isLoading: Bool
+    let isPinned: Bool
+    let showsSpeaker: Bool
+    let isMuted: Bool
     let compact: Bool
     let closeLabel: String
+    let muteLabel: String
     let select: () -> Void
     let close: () -> Void
+    let toggleMute: () -> Void
     @State private var hovered = false
 
     var body: some View {
@@ -113,6 +141,7 @@ private struct TabCapsule: View {
             .accessibilityLabel(title)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(named: Text(closeLabel), close)
+            .accessibilityAction(named: Text(muteLabel), toggleMute)
     }
 
     private var glass: Glass {
@@ -121,16 +150,21 @@ private struct TabCapsule: View {
             : Glass.clear.interactive()
     }
 
-    private var showsClose: Bool { hovered || isSelected }
+    /// Pinned tabs have no close button (Unpin first, or Close Tab in the menu).
+    private var showsClose: Bool { (hovered || isSelected) && !isPinned }
 
     @ViewBuilder
     private var content: some View {
         if compact {
-            // Icon only; the close button takes the icon's place on hover.
-            if hovered {
-                closeButton
-            } else {
-                icon
+            // Icon only (and the speaker beside it); the close button takes the icon's place on
+            // hover.
+            HStack(spacing: 2) {
+                if hovered && !isPinned {
+                    closeButton
+                } else {
+                    icon
+                }
+                if showsSpeaker { speaker }
             }
         } else {
             // Icon and close slot are the same width, so the title stays centred.
@@ -143,6 +177,7 @@ private struct TabCapsule: View {
                     .fontWeight(isSelected ? .medium : .regular)
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .frame(maxWidth: .infinity)
+                if showsSpeaker { speaker }
                 ZStack {
                     if showsClose { closeButton }
                 }
@@ -150,6 +185,10 @@ private struct TabCapsule: View {
             }
             .padding(.horizontal, 8)
         }
+    }
+
+    private var speaker: some View {
+        TabSpeakerButton(isMuted: isMuted, toggle: toggleMute)
     }
 
     private var icon: some View {

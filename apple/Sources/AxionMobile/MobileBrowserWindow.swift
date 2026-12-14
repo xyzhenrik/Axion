@@ -111,10 +111,19 @@
                 }
                 // The requested state is on screen: after a second for the presentation
                 // animation, tell ios-capture.sh (it screenshots 2 s later).
-                if launch.showTabs && sizeClass != .regular || launch.sheet != nil || launch.scrollDemo {
+                let overview = launch.showTabs && sizeClass != .regular
+                if overview || launch.sheet != nil || launch.scrollDemo || launch.demoAudio {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    let state = launch.showTabs && sizeClass != .regular
-                        ? "tab-overview" : (launch.sheet?.id ?? "scrolled-page")
+                    let state: String
+                    if overview {
+                        state = "tab-overview"
+                    } else if let which = launch.sheet {
+                        state = which.id
+                    } else if launch.scrollDemo {
+                        state = "scrolled-page"
+                    } else {
+                        state = "demo-audio"
+                    }
                     mobileLog("capture-ready: \(state)")
                 }
             }
