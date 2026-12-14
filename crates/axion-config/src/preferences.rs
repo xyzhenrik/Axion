@@ -361,6 +361,19 @@ pub struct Accessibility {
     pub enabled: AssistiveTech,
     /// Screen readers announce finished and failed downloads.
     pub announce_downloads: bool,
+    /// Screen readers read and operate web pages: Chromium's accessibility tree of the visible
+    /// tab joins the window's tree. Only computed while a screen reader listens.
+    pub page_content: bool,
+    /// The most nodes of a page handed to screen readers (the rest of a huge page is left
+    /// out, in document order).
+    pub page_max_nodes: u32,
+    /// How often (ms) the page's scroll position is read while a screen reader listens and
+    /// the page changes (Chromium does not report scrolling): keeps the page's node positions
+    /// right.
+    pub page_scroll_poll_ms: u32,
+    /// The least time (ms) between two updates of a page's tree for screen readers (a page
+    /// that changes all the time is converted that often).
+    pub page_update_ms: u32,
     /// Darken pages that have no dark theme of their own (Chromium's force dark mode) while
     /// the scheme is dark. Applies at once, to open pages too.
     pub force_dark: bool,
@@ -383,6 +396,10 @@ impl Default for Accessibility {
         Self {
             enabled: AssistiveTech::Auto,
             announce_downloads: true,
+            page_content: true,
+            page_max_nodes: 50_000,
+            page_scroll_poll_ms: 300,
+            page_update_ms: 100,
             force_dark: false,
             force_dark_sites_off: Vec::new(),
             caret_browsing: false,
@@ -424,6 +441,10 @@ mod tests {
         // The interface's accessibility tree costs nothing until a screen reader asks for it.
         assert_eq!(p.accessibility.enabled, AssistiveTech::Auto);
         assert!(p.accessibility.announce_downloads);
+        // Pages are read too, within a node cap.
+        assert!(p.accessibility.page_content);
+        assert!(p.accessibility.page_max_nodes >= 10_000);
+        assert!(p.accessibility.page_scroll_poll_ms > 0);
     }
 
     #[test]
