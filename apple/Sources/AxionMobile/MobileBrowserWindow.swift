@@ -2,6 +2,7 @@
     import AxionKit
     import AxionUI
     import SwiftUI
+    import UIKit
 
     /// One browser window (scene) of the iOS/iPadOS app. A regular width (iPad, also a wide
     /// window) gets the Mac layout (sidebar, toolbar, tab bar); a compact width (iPhone, a narrow
@@ -17,6 +18,7 @@
         @Namespace private var zoom
         @Environment(\.horizontalSizeClass) private var sizeClass
         @Environment(\.scenePhase) private var scenePhase
+        @Environment(\.openWindow) private var openWindow
 
         public init(session: MobileSession) {
             self.session = session
@@ -76,6 +78,11 @@
                 if launch.scrollDemo {
                     browser.requestScrollDemo()
                     mobileLog("launch: scrolled the page")
+                }
+                if launch.openSecondWindow {
+                    openWindow(id: MobileCommands.windowID)
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    mobileLog("launch: opened a second window, \(UIApplication.shared.connectedScenes.count) scenes connected")
                 }
             }
         }

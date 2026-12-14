@@ -175,7 +175,7 @@ form of the same content.
   Reload at its end, Bookmark and New Tab, Settings), `TabStrip` as a `safeAreaBar` at the top of
   the detail column (a web page lays out below it, the start page scrolls under it). Several
   windows (`WindowGroup`, each window with its own tabs over the shared profile and settings),
-  resizable in iPadOS windowing; a narrow window gets the iPhone layout. The menu bar
+  resizable in iPadOS windowing; a narrow window gets the iPhone layout. The menu bar (Info.plist is written by XcodeGen with UIApplicationSupportsMultipleScenes; CI checks it)
   (`MobileCommands`, with a hardware keyboard or pointer) has New Tab, New Private Tab, New
   Window, Close Tab, History, Bookmarks and Tabs with the keymap's shortcuts (the Mac form, as on
   macOS), acting on the focused window (`focusedSceneValue`). The app menu's Settings item is the

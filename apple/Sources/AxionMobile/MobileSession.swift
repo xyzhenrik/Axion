@@ -110,7 +110,10 @@
                     if index == 0 { model.open(url) } else { model.newTab(url: url) }
                 }
                 if let number = options.selectTab { model.selectTab(number: number) }
-                mobileLog("multiple windows supported: \(UIApplication.shared.supportsMultipleScenes)")
+                let idiom = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+                mobileLog(
+                    "multiple windows supported: \(UIApplication.shared.supportsMultipleScenes) "
+                        + "(\(idiom), \(UIApplication.shared.connectedScenes.count) scenes connected)")
                 mobileLog(
                     "window ready: \(model.tabs.count) tabs, \(model.bookmarks.count) bookmarks, "
                         + "\(model.history.count) history entries")
@@ -124,7 +127,7 @@
             guard !launchActionsConsumed else { return nil }
             return MobileLaunchActions(
                 sheet: options.launchSheet, showTabs: options.showTabs, scrollDemo: options.scrollDemo,
-                delay: options.sheetAfter)
+                openSecondWindow: options.openSecondWindow, delay: options.sheetAfter)
         }
 
         /// Back in the foreground: the user may have changed settings in the Settings app.
@@ -164,6 +167,7 @@
         var sheet: MobileSheet?
         var showTabs: Bool
         var scrollDemo: Bool
+        var openSecondWindow: Bool
         /// Seconds after the window appeared.
         var delay: Double
     }

@@ -108,6 +108,13 @@ jobs:
             exit 1
           fi
           plutil -lint "$APP"/Settings.bundle/*.plist
+          # iPad windows need UIApplicationSupportsMultipleScenes in the scene manifest.
+          /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest' "$APP/Info.plist" | tee build-logs/scene-manifest.log
+          multi="$(/usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes' "$APP/Info.plist" 2>&1 || true)"
+          if [ "$multi" != "true" ]; then
+            echo "::error::UIApplicationSupportsMultipleScenes is not true in the built Info.plist (got: $multi)"
+            exit 1
+          fi
           ls "$APP/Settings.bundle" "$APP/Settings.bundle/de.lproj"
           cp -R "$APP/Settings.bundle" build-logs/
           # Ad-hoc signature so the simulator installs the app on every Xcode version.
@@ -189,6 +196,7 @@ jobs:
           shot ipad-light-downloads light --quick-access downloads
           shot ipad-light-settings light --open-settings
           shot ipad-dark-settings dark --open-settings
+          AXION_CAPTURE_AFTER=14 shot ipad-light-two-windows light --demo-tabs --select-tab 2 --open-second-window
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-ipad-light-main light --demo-tabs --select-tab 2
           AXION_CAPTURE_LANG=en shot en-ipad-dark-start dark
           AXION_CAPTURE_LANG=en shot en-ipad-light-settings light --open-settings

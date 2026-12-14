@@ -17,6 +17,7 @@
     ///                          playlist, downloads, passwords
     ///   --open-settings        open Axion's own Settings screen after launch
     ///   --scroll-demo          scroll the shown page down after launch (the iPhone's bar minimizes)
+    ///   --open-second-window   open a second window after launch (iPad; logs the scene count)
     ///   --hide-sidebar         start without the sidebar (iPad)
     ///   --sheet-after SEC      when the launch sheet, overview or scroll happens (default 0.8)
     ///   AXION_PROFILE_DIR, AXION_CONFIG_DIR   profile and settings directories
@@ -32,6 +33,7 @@
         var openSettings = false
         var scrollDemo = false
         var hideSidebar = false
+        var openSecondWindow = false
         var sheetAfter: Double = 0.8
         var profileDirectory: URL
         var configDirectory: URL
@@ -63,6 +65,7 @@
                 case "--quick-access": quickAccess = next().flatMap(Self.panel)
                 case "--open-settings": openSettings = true
                 case "--scroll-demo": scrollDemo = true
+                case "--open-second-window": openSecondWindow = true
                 case "--hide-sidebar": hideSidebar = true
                 case "--sheet-after": sheetAfter = next().flatMap(Double.init) ?? sheetAfter
                 default: break  // UIKit's and the system's own arguments
