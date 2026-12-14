@@ -142,6 +142,11 @@ wrap_app! {
             }
             command_line
                 .append_switch_with_value(Some(&"enable-features".into()), Some(&features.join(",").as_str().into()));
+            // Windows: Chromium would register its own System Media Transport Controls session
+            // (a second "axion.exe" entry in the media flyout) and take the media keys; Axion's
+            // own SMTC session (`axion-app`'s `smtc`) is the one that drives the player.
+            #[cfg(windows)]
+            flags::append_feature_switch(command_line, "disable-features", "HardwareMediaKeyHandling");
             // Test aid only: Chromium's fake camera and microphone (a test pattern and a beep)
             // instead of the real devices, so test runs never record anyone. The permission
             // flow stays the real one.

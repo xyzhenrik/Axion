@@ -316,7 +316,10 @@ impl Process {
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("new.window_created");
         #[cfg(windows)]
-        crate::platform::windows::install_frame_hook(&window);
+        crate::platform::windows::install_frame_hook(
+            &window,
+            config.window.decorations == axion_config::WindowDecorations::Custom,
+        );
 
         match options.position {
             Some((x, y)) => window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y)),
@@ -748,7 +751,7 @@ impl Process {
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("inproc.window_created");
         #[cfg(windows)]
-        crate::platform::windows::install_frame_hook(&window);
+        crate::platform::windows::install_frame_hook(&window, custom);
         if position.is_none() {
             place_on_monitor(event_loop, &window);
             #[cfg(windows)]

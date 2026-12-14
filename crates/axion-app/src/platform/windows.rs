@@ -55,8 +55,10 @@ pub fn fit_to_work_area(window: &Window) {
 
 use std::cell::Cell;
 
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
 };
@@ -64,8 +66,9 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HTCLIENT, HTMAXBUTTON, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    GetCursorPos, HTCLIENT, HTMAXBUTTON, TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
 };
 use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows as _};
 use winit::window::WindowAttributes;
@@ -96,9 +99,11 @@ fn hwnd_of(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
 
 /// What the frame hook knows about the window: where Axion draws its zoom (maximize) button,
 /// in client pixels (left, top, right, bottom), while it is shown.
-#[derive(Default)]
 struct FrameHook {
     zoom: Cell<Option<(i32, i32, i32, i32)>>,
+    /// The last hit test answer, to log changes only.
+    last_hit: Cell<LRESULT>,
+    plain: bool,
 }
 
 impl FrameHook {
@@ -112,12 +117,29 @@ impl FrameHook {
 /// on it. The hook hands the pointer messages Windows then sends for that spot (non-client ones)
 /// on to winit as the client messages they were before, so the button still hovers, presses and
 /// zooms as Axion's own control.
-pub fn install_frame_hook(window: &Window) {
+///
+/// With the custom frame it also extends DWM's frame 1 px into the window: without any frame
+/// DWM draws no shadow (winit's undecorated shadow alone gives none). Axion's opaque surface
+/// covers that pixel.
+pub fn install_frame_hook(window: &Window, custom: bool) {
     let Some(hwnd) = hwnd_of(window) else { return };
-    let hook = Box::into_raw(Box::<FrameHook>::default());
+    if custom {
+        let margins = MARGINS { cxLeftWidth: 1, cxRightWidth: 1, cyTopHeight: 1, cyBottomHeight: 1 };
+        // SAFETY: `hwnd` is this thread's live window; `margins` is a valid MARGINS.
+        if unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) } < 0 {
+            tracing::debug!("DWM frame not extended: no window shadow");
+        }
+    }
+    let hook = Box::into_raw(Box::new(FrameHook {
+        zoom: Cell::new(None),
+        last_hit: Cell::new(0),
+        plain: std::env::var_os("AXION_SNAP_PLAIN").is_some(),
+    }));
     // SAFETY: `hwnd` is this thread's live window; the subclass gets a pointer it owns from
     // now on (freed in `frame_hook` at WM_NCDESTROY, or right here if installing failed).
-    if unsafe { SetWindowSubclass(hwnd, Some(frame_hook), FRAME_HOOK_ID, hook as usize) } == 0 {
+    if unsafe { SetWindowSubclass(hwnd, Some(frame_hook), FRAME_HOOK_ID, hook as usize) } != 0 {
+        tracing::debug!("window frame hook installed");
+    } else {
         // SAFETY: not handed over: still ours alone.
         drop(unsafe { Box::from_raw(hook) });
         tracing::debug!("the window frame hook could not be installed");
@@ -134,7 +156,9 @@ pub fn set_zoom_button(window: &Window, rect: Option<(i32, i32, i32, i32)>) {
     if unsafe { GetWindowSubclass(hwnd, Some(frame_hook), FRAME_HOOK_ID, &mut data) } != 0 && data != 0 {
         // SAFETY: see above; the hook is only used on this thread.
         let hook = unsafe { &*(data as *const FrameHook) };
-        hook.zoom.set(rect);
+        if hook.zoom.replace(rect) != rect {
+            tracing::debug!(?rect, "zoom button for the snap layouts");
+        }
     }
 }
 
@@ -164,12 +188,16 @@ unsafe extern "system" fn frame_hook(
     // SAFETY (all DefSubclassProc calls): passes a message for this live window on to winit.
     match msg {
         WM_NCHITTEST => {
-            let hit = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            let mut hit = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
             if hit == HTCLIENT as LRESULT && hook.on_zoom(client_point(hwnd, lparam)) {
-                return HTMAXBUTTON as LRESULT;
+                hit = HTMAXBUTTON as LRESULT;
+            }
+            if hook.last_hit.replace(hit) != hit {
+                tracing::debug!(hit, "window frame hit test");
             }
             hit
         }
+        WM_NCMOUSEMOVE if hook.plain => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
         WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP
             if wparam == HTMAXBUTTON as WPARAM =>
         {
@@ -191,8 +219,27 @@ unsafe extern "system" fn frame_hook(
                 _ => (WM_LBUTTONDOWN, MK_LBUTTON),
             };
             unsafe { DefSubclassProc(hwnd, client, buttons, client_lparam(p)) };
-            // (Windows' own handling of a press there would run its modal caption-button loop.)
-            0
+            // Windows' own hover handling is what shows the snap layouts; its handling of a
+            // press there would run its modal caption-button loop instead of Axion's button.
+            if msg == WM_NCMOUSEMOVE { unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) } } else { 0 }
+        }
+        // The shell asks where the maximize button is before it shows the snap layouts there;
+        // Windows itself knows of none (the custom frame has no caption).
+        WM_GETTITLEBARINFOEX if lparam != 0 => {
+            let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            if let Some((l, t, r, b)) = hook.zoom.get() {
+                let (mut tl, mut br) = (POINT { x: l, y: t }, POINT { x: r, y: b });
+                // SAFETY: `lparam` points to the caller's TITLEBARINFOEX (the message's
+                // contract); the points are valid. Index 3 is the maximize button.
+                unsafe {
+                    ClientToScreen(hwnd, &mut tl);
+                    ClientToScreen(hwnd, &mut br);
+                    let info = &mut *(lparam as *mut TITLEBARINFOEX);
+                    info.rgrect[3] = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+                    info.rgstate[3] = 0;
+                }
+            }
+            result
         }
         WM_NCMOUSELEAVE => {
             unsafe { DefSubclassProc(hwnd, WM_MOUSELEAVE, 0, 0) };

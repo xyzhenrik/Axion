@@ -78,6 +78,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
 ] }
 # System Media Transport Controls (`smtc`: media keys and the media flyout, WinRT). Already in
 # the tree through wgpu's DX12 backend.
