@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A dismissible message at the bottom of the window (a core call failed).
+/// A dismissible message at the bottom of the window (a core call failed), floating on Liquid
+/// Glass over the content.
 public struct ErrorBanner: View {
     let message: String
     let dismiss: () -> Void
@@ -22,6 +23,6 @@ public struct ErrorBanner: View {
         }
         .padding(10)
         .frame(maxWidth: 560)
-        .axionGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 }

@@ -45,7 +45,7 @@
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .axionGlass(in: Capsule())
+                .glassEffect(.regular, in: .capsule)
                 if !browser.isEditingAddress {
                     bottomToolbar
                 }

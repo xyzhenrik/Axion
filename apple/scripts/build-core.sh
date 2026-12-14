@@ -29,8 +29,8 @@ platforms="${AXION_APPLE_PLATFORMS:-macos}"
 macos_triple="${AXION_APPLE_TRIPLE:-aarch64-apple-darwin}"
 
 # Match the Swift package's deployment targets so the linker does not warn per object file.
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-26.0}"
 
 triple_of() {
   case "$1" in

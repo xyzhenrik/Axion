@@ -4,15 +4,35 @@ import SwiftUI
 /// Safari's Smart Search field: one capsule for addresses and searches. Typing runs the core's
 /// "search everything" (`SuggestionsPanel` shows the hits).
 public struct AddressField: View {
+    /// How the capsule is drawn.
+    public enum Style: Sendable {
+        /// A tinted fill (inside a bar that is glass already, as the iPhone's bottom capsule).
+        case filled
+        /// Its own Liquid Glass capsule (the Mac toolbar, where the item's shared glass
+        /// background is hidden so the field is not glass on glass).
+        case glass
+    }
+
     @Bindable var model: BrowserModel
     @Environment(\.localizer) private var t
     @FocusState private var focused: Bool
     /// The capsule's height (30 in the Mac toolbar; taller on touch screens).
     let height: CGFloat
+    /// A fixed width (the Mac toolbar sizes the field to the window), or nil to stay flexible.
+    let width: CGFloat?
+    let style: Style
+    /// Reload/Stop at the trailing end of the field, as in Safari on the Mac.
+    let showsReload: Bool
 
-    public init(model: BrowserModel, height: CGFloat = 30) {
+    public init(
+        model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
+        showsReload: Bool = false
+    ) {
         self.model = model
         self.height = height
+        self.width = width
+        self.style = style
+        self.showsReload = showsReload
     }
 
     public var body: some View {
@@ -41,14 +61,33 @@ public struct AddressField: View {
                     model.addressEdited()
                 }
                 .accessibilityLabel(t("Search or enter website name"))
+            if showsReload && model.canReload && !focused {
+                Button {
+                    model.reloadOrStop()
+                } label: {
+                    Image(systemName: model.isLoading ? "xmark" : "arrow.clockwise")
+                        .imageScale(.small)
+                        .frame(width: 16, height: 16)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(model.isLoading ? t("Stop") : t("Reload"))
+                .accessibilityLabel(model.isLoading ? t("Stop") : t("Reload"))
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: height)
-        .background(Color.primary.opacity(0.07), in: Capsule())
+        .background {
+            if style == .filled {
+                Capsule().fill(Color.primary.opacity(0.07))
+            }
+        }
+        .glassEffect(style == .glass ? Glass.regular : Glass.identity, in: .capsule)
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
         }
-        .frame(minWidth: 240, idealWidth: 520, maxWidth: 680)
+        .frame(minWidth: width ?? 240, idealWidth: width ?? 520, maxWidth: width ?? 680)
         .onChange(of: model.addressFocusRequest) {
             focused = true
         }
@@ -98,8 +137,7 @@ public struct SuggestionsPanel: View {
         }
         .padding(8)
         .frame(maxWidth: 560, alignment: .leading)
-        .axionGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 14))
     }
 
     @ViewBuilder

@@ -1,4 +1,4 @@
-// swift-tools-version:5.10
+// swift-tools-version:6.2
 //
 // Axion's Apple frontends: SwiftUI over the UI-free Rust core (crates/axion-ffi, UniFFI).
 //
@@ -15,12 +15,16 @@
 //   AxionMobile  the iOS/iPadOS app's views and launch logic (all inside `#if os(iOS)`, so it
 //              is an empty module on macOS). The installable app is the Xcode project made
 //              from AxionIOS/project.yml (XcodeGen); it holds only the `@main` shell.
+//
+// macOS 26 / iOS 26 only (user decision): the apps use Liquid Glass and the newest SwiftUI
+// without fallbacks. Tools 6.2 is needed for the `.v26` platforms; the code stays in the
+// Swift 5 language mode (no strict concurrency checking yet).
 
 import PackageDescription
 
 let package = Package(
     name: "Axion",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .library(name: "AxionKit", targets: ["AxionKit"]),
         .library(name: "AxionUI", targets: ["AxionUI"]),
@@ -47,5 +51,6 @@ let package = Package(
         .target(name: "AxionMobile", dependencies: ["AxionKit", "AxionUI"]),
         .executableTarget(name: "AxionMac", dependencies: ["AxionKit", "AxionUI"]),
         .testTarget(name: "AxionKitTests", dependencies: ["AxionKit"]),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

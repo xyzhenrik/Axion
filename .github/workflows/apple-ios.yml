@@ -17,10 +17,10 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "macOS runner image (macos-26 has the iOS 26 SDK: real Liquid Glass)"
+        description: "macOS runner image (the app needs the iOS 26 SDK, Xcode 26)"
         type: choice
         default: macos-26
-        options: [macos-26, macos-15]
+        options: [macos-26]
       xcode:
         description: "Xcode app to select (empty: the newest installed)"
         type: string
