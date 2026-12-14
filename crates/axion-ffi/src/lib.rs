@@ -18,6 +18,7 @@ use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
 mod settings;
+pub mod settings_bundle;
 
 pub use settings::{
     LoadIssues, MacChordRecord, SettingPair, SettingValue, Settings, ShortcutRecord, config_categories_json,
@@ -284,6 +285,15 @@ pub fn tr(language: String, key: String) -> String {
         Some(text) => text.to_owned(),
         None => key,
     }
+}
+
+/// The keys the iOS/iPadOS Settings app shows (the app's `Settings.bundle`, see
+/// [`settings_bundle`]) as JSON: `[{key, control}]`, `control` one of `toggle`, `multi_value`,
+/// `text_field` (a text field stores numbers as text). The app registers their defaults and
+/// copies changed values from its user defaults into `config.toml`.
+#[uniffi::export]
+pub fn system_settings_json() -> String {
+    settings_bundle::bundle_keys_json()
 }
 
 /// The languages the interface is translated into.

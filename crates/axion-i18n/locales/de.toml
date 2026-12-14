@@ -2497,6 +2497,9 @@
 # apple/Sources/AxionUI/StartPage.swift
 "Recently Visited" = "Zuletzt besucht"
 
+# crates/axion-ffi/src/settings_bundle.rs
+"Keyboard shortcuts, website lists and settings with lists are in Axion, under Settings." = "Tastenkürzel, Website-Listen und Einstellungen mit Listen sind in Axion unter Einstellungen."
+
 # crates/axion-config/src/labels.rs
 "Accounts" = "Accounts"
 "Address Field" = "Adressfeld"
