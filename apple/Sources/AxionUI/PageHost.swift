@@ -77,6 +77,17 @@ public struct PageState: Hashable, Sendable {
     }
 }
 
+/// A tab's back/forward list: oldest first, `index` is the page shown.
+public struct PageHistory: Hashable, Sendable {
+    public var entries: [SessionHistoryEntry]
+    public var index: Int
+
+    public init(entries: [SessionHistoryEntry], index: Int) {
+        self.entries = entries
+        self.index = index
+    }
+}
+
 /// One tab's web content, behind a protocol because the macOS engine is an open decision
 /// (docs/roadmap.md section 4: CEF hosted in SwiftUI, or WKWebView). The chrome talks only to
 /// this protocol; `WebKitPageHost` is the stand-in until the decision is made.
@@ -109,9 +120,26 @@ public protocol PageHost: AnyObject {
     func takeSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void)
     /// The icons the loaded page declares (`<link rel="icon">`, Apple touch icons).
     func iconLinks(completion: @escaping @MainActor ([FaviconLink]) -> Void)
+    /// The back/forward list, for the saved session (nil before the first page).
+    func navigationHistory() -> PageHistory?
+    /// The engine's own state of the tab (its exact back/forward list and scroll position), for
+    /// session restore; nil when there is none.
+    func archivedState() -> Data?
+    /// Puts back a state from `archivedState()` (in a host that has shown nothing yet); it loads
+    /// the page shown. False when the engine did not take it (the caller loads the address).
+    func restoreArchivedState(_ data: Data) -> Bool
 }
 
 extension PageHost {
+    public func navigationHistory() -> PageHistory? {
+        guard let url = state.url else { return nil }
+        return PageHistory(entries: [SessionHistoryEntry(url: url.absoluteString, title: state.title)], index: 0)
+    }
+
+    public func archivedState() -> Data? { nil }
+
+    public func restoreArchivedState(_ data: Data) -> Bool { false }
+
     /// `takeSnapshot(width:completion:)` for async callers.
     public func snapshot(width: CGFloat) async -> PlatformImage? {
         await withCheckedContinuation { continuation in

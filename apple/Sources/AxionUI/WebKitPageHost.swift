@@ -143,6 +143,37 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         }
     }
 
+    // MARK: Session restore
+
+    public func navigationHistory() -> PageHistory? {
+        let list = webView.backForwardList
+        guard let current = list.currentItem else {
+            guard let url = state.url else { return nil }
+            return PageHistory(entries: [SessionHistoryEntry(url: url.absoluteString, title: state.title)], index: 0)
+        }
+        let back = list.backList
+        let items = back + [current] + list.forwardList
+        return PageHistory(
+            entries: items.map { SessionHistoryEntry(url: $0.url.absoluteString, title: $0.title ?? "") },
+            index: back.count)
+    }
+
+    /// `WKWebView.interactionState` (iOS 15, macOS 12): an opaque archive of the back/forward
+    /// list and the scroll position. It is data in practice; anything else is not kept.
+    public func archivedState() -> Data? {
+        guard webView.url != nil else { return nil }
+        return webView.interactionState as? Data
+    }
+
+    public func restoreArchivedState(_ data: Data) -> Bool {
+        webView.interactionState = data
+        // WebKit sets up the list at once and loads its current entry; nothing in the list
+        // means it refused the archive.
+        guard webView.backForwardList.currentItem != nil else { return false }
+        publish(finished: false)
+        return true
+    }
+
     private func publish(finished: Bool) {
         let next = PageState(
             url: webView.url ?? state.url,

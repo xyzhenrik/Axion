@@ -19,18 +19,42 @@ public enum TabSet: Hashable, Sendable {
 /// A tab group's colour (the desktop's `GroupColor`, in the same order).
 public enum TabGroupColor: Int, CaseIterable, Sendable {
     case blue, red, orange, yellow, green, purple, pink, grey
+
+    /// The desktop's stable key (`blue`, `red`, ...), as the saved session holds it.
+    public var key: String {
+        switch self {
+        case .blue: "blue"
+        case .red: "red"
+        case .orange: "orange"
+        case .yellow: "yellow"
+        case .green: "green"
+        case .purple: "purple"
+        case .pink: "pink"
+        case .grey: "grey"
+        }
+    }
+
+    public init?(key: String) {
+        guard let color = Self.allCases.first(where: { $0.key == key }) else { return nil }
+        self = color
+    }
 }
 
-/// A tab group. The tab model is local to the app until the core has tabs (FFI).
+/// A tab group. The tabs live in the app; the core saves them for session restore.
 public struct TabGroup: Identifiable, Hashable, Sendable {
     public let id: UUID
     public var name: String
     public var color: TabGroupColor
+    /// The desktop's icon key and old fold flag: not shown here, written back unchanged.
+    public var icon: String
+    public var isCollapsed: Bool
 
-    public init(id: UUID = UUID(), name: String, color: TabGroupColor) {
+    public init(id: UUID = UUID(), name: String, color: TabGroupColor, icon: String = "", isCollapsed: Bool = false) {
         self.id = id
         self.name = name
         self.color = color
+        self.icon = icon
+        self.isCollapsed = isCollapsed
     }
 }
 
@@ -41,8 +65,7 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
     /// The set the tab belongs to.
     public var tabSet: TabSet
     /// Pinned tabs come first in their set, show only their icon in the tab bar and have no
-    /// close button (Unpin first, or Close Tab in their menu). Kept in memory only: the Apple
-    /// apps do not restore tabs after a relaunch yet (a later work package).
+    /// close button (Unpin first, or Close Tab in their menu). Saved with the session.
     public var isPinned: Bool
 
     public init(id: UUID = UUID(), page: PageState = PageState(), tabSet: TabSet = .normal, isPinned: Bool = false) {
@@ -114,6 +137,28 @@ public final class BrowserModel {
     public var showsAudioIndicator = true
     /// Tabs `--demo-audio` marks as playing audio (CI screenshots; no sound is played).
     @ObservationIgnored private var demoAudibleTabs: Set<UUID> = []
+
+    /// The window's tabs came from the saved session (launch addresses then open in new tabs).
+    public private(set) var restoredSession = false
+    /// Called after every change the saved session holds (tabs, groups, pins, selection, a
+    /// page's address or title); `SessionKeeper` saves a moment later.
+    @ObservationIgnored public var onSessionChange: (() -> Void)?
+    /// WebKit's saved per-tab state (exact back/forward list and scroll), for restored tabs.
+    @ObservationIgnored public var tabStates: TabStateArchive?
+    /// Restored tabs that have not loaded yet (they load when first shown), with what the
+    /// session holds for them (written back unchanged until they load).
+    @ObservationIgnored private var unloaded: [UUID: UnloadedTab] = [:]
+    /// When each tab was last shown (the saved session's `last_viewed`).
+    @ObservationIgnored private var lastViewed: [UUID: Date] = [:]
+    /// The background thumbnail pass also loads restored tabs that have a picture from disk
+    /// (`waitForThumbnails`, CI); otherwise those stay unloaded until shown.
+    @ObservationIgnored private var picturesUnloadedTabs = false
+
+    private struct UnloadedTab {
+        var url: URL
+        var history: [SessionHistoryEntry]
+        var historyIndex: Int
+    }
 
     public let profile: AxionProfile?
     /// The search URL (`general.search_url`; `{}` is the query).
@@ -212,7 +257,11 @@ public final class BrowserModel {
         if let tab = tabs.first(where: { $0.id == id }) {
             selectedInSet[tab.tabSet] = id
         }
+        lastViewed[id] = Date()
+        // A restored tab loads when it is first shown.
+        loadIfUnloaded(id)
         scheduleBackgroundThumbnails()
+        sessionChanged()
     }
 
     /// Shows a set in the tab bar (with the tab selected there last) and lists its tabs; a set
@@ -237,6 +286,7 @@ public final class BrowserModel {
         } else {
             foldedSets.insert(set)
         }
+        sessionChanged()
     }
 
     /// A new tab group with one new tab, shown. An empty name is "Untitled Group" in the UI.
@@ -262,7 +312,10 @@ public final class BrowserModel {
         hosts[id] = nil
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
+        unloaded[id] = nil
+        lastViewed[id] = nil
         tabs.remove(at: index)
+        sessionChanged()
         if selectedInSet[set] == id { selectedInSet[set] = nil }
         let left = members(of: set)
         if left.isEmpty {
@@ -337,6 +390,7 @@ public final class BrowserModel {
         tab.isPinned = pinned
         tabs.remove(at: index)
         tabs.insert(tab, at: pinnedBoundary(of: tab.tabSet))
+        sessionChanged()
     }
 
     public func togglePinned(_ id: UUID) {
@@ -402,7 +456,11 @@ public final class BrowserModel {
         // Muting is the tab's (the host follows it); `--demo-audio` keeps its mark.
         page.isMuted = tabs[index].page.isMuted
         page.isPlayingAudio = state.isPlayingAudio || demoAudibleTabs.contains(id)
+        let before = tabs[index].page
         tabs[index].page = page
+        if finished || before.url != page.url || before.title != page.title {
+            sessionChanged()
+        }
         if id == selectedTabID, !isEditingAddress { syncAddress() }
         if finished, let url = state.url {
             // A new page gets new tries in the background pass.
@@ -466,6 +524,7 @@ public final class BrowserModel {
     public func waitForThumbnails(timeout: Duration) async -> (ready: Int, total: Int) {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
+        picturesUnloadedTabs = true
         scheduleBackgroundThumbnails()
         while clock.now < deadline {
             let pages = tabs.filter { !$0.isStartPage }
@@ -594,6 +653,8 @@ public final class BrowserModel {
         return ordered.first { tab in
             tab.id != selectedTabID && !tab.isStartPage && !freshThumbnails.contains(tab.id)
                 && backgroundAttempts[tab.id, default: 0] < ThumbnailMetrics.maxAttempts
+                // A restored tab with a picture from disk stays unloaded until it is shown.
+                && (picturesUnloadedTabs || unloaded[tab.id] == nil || thumbnails[tab.id] == nil)
         }?.id
     }
 
@@ -604,7 +665,9 @@ public final class BrowserModel {
         while !Task.isCancelled, capturesThumbnails, let id = nextBackgroundTab() {
             backgroundAttempts[id, default: 0] += 1
             let pageHost = self.host(for: id)
-            if pageHost.state.url == nil, let url = tabs.first(where: { $0.id == id })?.page.url {
+            if unloaded[id] != nil {
+                loadIfUnloaded(id)
+            } else if pageHost.state.url == nil, let url = tabs.first(where: { $0.id == id })?.page.url {
                 pageHost.load(url)
             }
             backgroundRenderTab = id
@@ -688,6 +751,8 @@ public final class BrowserModel {
         tabs[index].page.url = url
         isEditingAddress = false
         suggestions = []
+        // A new address replaces what a restored tab would have loaded.
+        unloaded[id] = nil
         host(for: id).load(url)
         restoreThumbnail(of: id, url: url)
         syncAddress()
@@ -736,11 +801,13 @@ public final class BrowserModel {
         hosts[id] = nil
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
+        unloaded[id] = nil
         // The tab keeps its place, pin and mute.
         let old = tabs[index]
         tabs[index] = BrowserTab(
             id: id, page: PageState(isMuted: old.page.isMuted), tabSet: old.tabSet, isPinned: old.isPinned)
         syncAddress()
+        sessionChanged()
     }
 
     /// The field shows the page address while not editing.
@@ -843,4 +910,179 @@ public final class BrowserModel {
             errorMessage = error.localizedDescription
         }
     }
+
+    // MARK: Session
+
+    /// Something the saved session holds changed.
+    private func sessionChanged() {
+        onSessionChange?()
+    }
+
+    /// Replaces the window's tabs with saved windows' (the first one's selection is shown; the
+    /// others' tabs and groups are added to this window, for platforms or settings without a
+    /// window per saved window). Restored tabs start unloaded and load when first shown; the
+    /// shown one loads at once (from WebKit's saved state when `tabStates` has it: exact
+    /// back/forward list and scroll; else its address). `tabIDs`: ids from the last launch by
+    /// window and place (`TabStateArchive.ids`), nil for a new id. `replacing` false adds the
+    /// saved tabs to the window's and keeps its selection. Nothing happens when the windows hold
+    /// no tab.
+    public func restoreSession(_ windows: [SessionWindowState], tabIDs: [[UUID?]] = [], replacing: Bool = true) {
+        var restoredTabs: [BrowserTab] = []
+        var restoredGroups: [TabGroup] = []
+        var selected: [TabSet: UUID] = [:]
+        var active: UUID?
+        var used: Set<UUID> = replacing ? [] : Set(tabs.map(\.id))
+        var restoredUnloaded: [UUID: UnloadedTab] = [:]
+        var restoredLastViewed: [UUID: Date] = [:]
+        let colors = TabGroupColor.allCases
+        for (windowIndex, window) in windows.enumerated() {
+            var groupIDs: [UInt32: UUID] = [:]
+            for saved in window.groups.sorted(by: { $0.position < $1.position }) where groupIDs[saved.id] == nil {
+                let group = TabGroup(
+                    name: saved.name, color: TabGroupColor(key: saved.color) ?? .blue, icon: saved.icon,
+                    isCollapsed: saved.isCollapsed)
+                groupIDs[saved.id] = group.id
+                restoredGroups.append(group)
+            }
+            let knownIDs = windowIndex < tabIDs.count ? tabIDs[windowIndex] : []
+            for (index, saved) in window.tabs.enumerated() where !saved.isPrivate {
+                var set = TabSet.normal
+                if let savedGroup = saved.groupID {
+                    if let groupID = groupIDs[savedGroup] {
+                        set = .group(groupID)
+                    } else {
+                        // A tab naming a group that was not saved gets an unnamed one (as on
+                        // the desktop), never the tabs outside every group.
+                        let group = TabGroup(name: "", color: colors[restoredGroups.count % colors.count])
+                        groupIDs[savedGroup] = group.id
+                        restoredGroups.append(group)
+                        set = .group(group.id)
+                    }
+                }
+                var known: UUID? = index < knownIDs.count ? knownIDs[index] : nil
+                if let id = known, used.contains(id) { known = nil }
+                let tabID = known ?? UUID()
+                used.insert(tabID)
+                let url = saved.url.isEmpty ? nil : URL(string: saved.url)
+                let history = saved.history
+                let historyIndex = min(max(saved.historyIndex, 0), max(history.count - 1, 0))
+                let page = PageState(
+                    url: url, title: url == nil ? "" : saved.title,
+                    canGoBack: !history.isEmpty && historyIndex > 0,
+                    canGoForward: !history.isEmpty && historyIndex < history.count - 1)
+                restoredTabs.append(BrowserTab(id: tabID, page: page, tabSet: set, isPinned: saved.isPinned))
+                if let url {
+                    restoredUnloaded[tabID] = UnloadedTab(url: url, history: history, historyIndex: historyIndex)
+                }
+                restoredLastViewed[tabID] = saved.lastViewed
+                // Merged windows: the first window's selection of a set wins.
+                if saved.isSelectedInSet, selected[set] == nil { selected[set] = tabID }
+                if windowIndex == 0, index == window.activeIndex { active = tabID }
+            }
+        }
+        guard !restoredTabs.isEmpty else { return }
+        restoredSession = true
+        if !replacing {
+            let all = tabs + restoredTabs
+            tabs = all.filter(\.isPinned) + all.filter { !$0.isPinned }
+            groups += restoredGroups
+            unloaded.merge(restoredUnloaded) { current, _ in current }
+            lastViewed.merge(restoredLastViewed) { current, _ in current }
+            for (set, id) in selected where selectedInSet[set] == nil { selectedInSet[set] = id }
+            sessionChanged()
+            return
+        }
+        // What the window opened with (the launch's start page) goes.
+        for pageHost in hosts.values { pageHost.stopLoading() }
+        for tab in tabs { dropThumbnail(of: tab.id) }
+        hosts = [:]
+        // Pinned tabs first in each set (merged windows add theirs after the first's).
+        tabs = restoredTabs.filter(\.isPinned) + restoredTabs.filter { !$0.isPinned }
+        groups = restoredGroups
+        unloaded = restoredUnloaded
+        lastViewed = restoredLastViewed
+        selectedInSet = selected
+        foldedSets = windows.first?.isUngroupedFolded == true ? [.normal] : []
+        selectedTabID = nil
+        let target = active ?? selected[.normal] ?? tabs[0].id
+        shownSet = tabs.first { $0.id == target }?.tabSet ?? .normal
+        setSelection(target)
+        syncAddress()
+    }
+
+    /// Loads a restored tab that has not loaded yet: WebKit's saved state when there is one
+    /// (exact back/forward list and scroll), else its address.
+    private func loadIfUnloaded(_ id: UUID) {
+        guard let saved = unloaded.removeValue(forKey: id) else { return }
+        let pageHost = host(for: id)
+        let restored = tabStates?.state(of: id).map { pageHost.restoreArchivedState($0) } ?? false
+        if !restored { pageHost.load(saved.url) }
+        restoreThumbnail(of: id, url: saved.url)
+    }
+
+    /// Whether a tab is restored and has not loaded yet.
+    public func isUnloaded(_ id: UUID) -> Bool {
+        unloaded[id] != nil
+    }
+
+    /// The window as the core saves it: every tab but the private ones (the tabs outside every
+    /// group first, then each group's, as on the desktop), the groups, the selection.
+    public func sessionSnapshot() -> WindowSessionSnapshot {
+        var saved: [SessionTabState] = []
+        var ids: [UUID] = []
+        var savedGroups: [SessionGroupState] = []
+        var activeIndex: Int?
+        var sets: [(set: TabSet, number: UInt32?)] = [(.normal, nil)]
+        for (index, group) in groups.enumerated() {
+            let number = UInt32(index + 1)
+            sets.append((.group(group.id), number))
+            savedGroups.append(
+                SessionGroupState(
+                    id: number, name: group.name, color: group.color.key, position: Int64(index), icon: group.icon,
+                    isCollapsed: group.isCollapsed))
+        }
+        for (set, groupNumber) in sets {
+            let inSet = members(of: set)
+            let remembered = selectedInSet[set].flatMap { id in inSet.first { $0.id == id } }
+            let selected = (remembered ?? inSet.first)?.id
+            for tab in inSet {
+                if tab.id == selectedTabID { activeIndex = saved.count }
+                var entry = SessionTabState(
+                    url: tab.page.url?.absoluteString ?? "", title: tab.page.url == nil ? "" : tab.page.title,
+                    lastViewed: lastViewed[tab.id] ?? Date(), groupID: groupNumber, isPinned: tab.isPinned,
+                    isSelectedInSet: tab.id == selected)
+                if let pending = unloaded[tab.id] {
+                    entry.history = pending.history
+                    entry.historyIndex = pending.historyIndex
+                } else if let history = hosts[tab.id]?.navigationHistory() {
+                    entry.history = history.entries
+                    entry.historyIndex = history.index
+                }
+                saved.append(entry)
+                ids.append(tab.id)
+            }
+        }
+        // A private tab is shown: the selection of the tabs outside every group is saved.
+        let fallback = saved.firstIndex { $0.groupID == nil && $0.isSelectedInSet } ?? 0
+        let window = SessionWindowState(
+            tabs: saved, activeIndex: activeIndex ?? fallback, groups: savedGroups,
+            isUngroupedFolded: foldedSets.contains(.normal))
+        return WindowSessionSnapshot(window: window, tabIDs: ids)
+    }
+
+    /// WebKit's state of every loaded tab that is not private, by tab (for `TabStateArchive`).
+    public func archivedTabStates() -> [UUID: Data] {
+        var states: [UUID: Data] = [:]
+        for tab in tabs where !tab.isPrivate && !tab.isStartPage && unloaded[tab.id] == nil {
+            if let data = hosts[tab.id]?.archivedState() { states[tab.id] = data }
+        }
+        return states
+    }
+}
+
+/// What `BrowserModel.sessionSnapshot()` gives `SessionKeeper`: the window as the core saves it
+/// and the ids of its tabs in the same order (WebKit's per-tab state is keyed by them).
+public struct WindowSessionSnapshot: Sendable {
+    public var window: SessionWindowState
+    public var tabIDs: [UUID]
 }
