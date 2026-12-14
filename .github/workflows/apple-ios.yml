@@ -1,0 +1,199 @@
+name: Apple iOS
+
+# Builds the SwiftUI iOS/iPadOS app (apple/AxionIOS, an XcodeGen project over the apple/ Swift
+# package) for the simulator, runs the AxionKit tests on an iOS Simulator, installs the app on an
+# iPhone and an iPad simulator and uploads screenshots (light/dark, Settings, tab switcher,
+# library). There is no Mac in development: this workflow is the only place the iOS code is
+# compiled and looked at. See apple/README.md (iOS and iPadOS) for the iteration loop.
+
+on:
+  push:
+    paths:
+      - "apple/**"
+      - "crates/axion-ffi/**"
+      - "crates/axion-config/**"
+      - "crates/axion-i18n/**"
+      - ".github/workflows/apple-ios.yml"
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner image (macos-26 has the iOS 26 SDK: real Liquid Glass)"
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26]
+      xcode:
+        description: "Xcode app to select (empty: the newest installed)"
+        type: string
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+  APP: build/ios/Build/Products/Debug-iphonesimulator/AxionIOS.app
+
+concurrency:
+  group: apple-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        env:
+          XCODE_INPUT: ${{ inputs.xcode }}
+        run: |
+          ls -d /Applications/Xcode*.app
+          if [ -n "$XCODE_INPUT" ]; then
+            xcode="/Applications/$XCODE_INPUT"
+          else
+            xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          xcodebuild -showsdks
+          swift --version
+          sw_vers
+          mkdir -p build-logs
+          xcrun simctl list runtimes 2>&1 | tee build-logs/simctl-runtimes.log
+          xcrun simctl list devices available 2>&1 | tee build-logs/simctl-devices.log
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-ios
+
+      - name: Build the Rust core (macOS, iOS, iOS Simulator) and the Swift bindings
+        env:
+          AXION_APPLE_PLATFORMS: macos ios ios-sim
+        run: |
+          set -o pipefail
+          apple/scripts/build-core.sh 2>&1 | tee build-logs/build-core.log
+
+      - name: Generate the Xcode project (XcodeGen)
+        working-directory: apple/AxionIOS
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+          xcodegen generate
+          xcodebuild -list -project AxionIOS.xcodeproj 2>&1 | tee ../../build-logs/xcodebuild-list.log
+
+      - name: Pick the simulators
+        run: |
+          iphone="$(apple/scripts/ios-sim.sh pick iphone)"
+          ipad="$(apple/scripts/ios-sim.sh pick ipad)"
+          echo "iPhone: $iphone"
+          echo "iPad: $ipad"
+          echo "IPHONE_UDID=$(echo "$iphone" | cut -f1)" >> "$GITHUB_ENV"
+          echo "IPAD_UDID=$(echo "$ipad" | cut -f1)" >> "$GITHUB_ENV"
+
+      - name: Build the app for the iOS Simulator
+        id: build
+        run: |
+          set -o pipefail
+          xcodebuild build -project apple/AxionIOS/AxionIOS.xcodeproj -scheme AxionIOS \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-logs/xcodebuild-ios-sim.log
+          ls -l "$APP"
+          # Ad-hoc signature so the simulator installs the app on every Xcode version.
+          codesign --force --sign - --timestamp=none "$APP" || echo "ad-hoc signing failed (optional)"
+
+      - name: Test AxionKit on the iOS Simulator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          xcodebuild test -project apple/AxionIOS/AxionIOS.xcodeproj -scheme AxionIOS \
+            -destination "platform=iOS Simulator,id=$IPHONE_UDID" \
+            -derivedDataPath build/ios-test ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-logs/xcodebuild-ios-test.log
+
+      # Links the device slice too; not signed, so nothing to install. Does not fail the job.
+      - name: Build for iOS devices (unsigned)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild build -project apple/AxionIOS/AxionIOS.xcodeproj -scheme AxionIOS \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-device ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-logs/xcodebuild-ios-device.log
+
+      # Every shot runs even when one fails; the app's logs are printed into the job log by
+      # ios-capture.sh and uploaded with the shots. The step fails if any shot produced no PNG.
+      - name: iPhone screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          apple/scripts/ios-sim.sh prepare "$IPHONE_UDID" "$APP"
+          dir=shots/iphone
+          tabs="--url https://example.org/ --url https://www.rust-lang.org/ --url https://www.wikipedia.org/"
+          failed=0
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-main light || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-dark-main dark || failed=1
+          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-page light --url https://example.org/ || failed=1
+          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-tabs light $tabs --show-tabs || failed=1
+          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-dark-tabs dark $tabs --show-tabs || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-library light --show-library || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-history light --show-history || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-settings light --open-settings || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-dark-settings dark --open-settings || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-settings-general light --settings-pane general || failed=1
+          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-settings-tabs light --settings-pane tabs || failed=1
+          AXION_CAPTURE_LANG=en apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir en-iphone-light-settings light --open-settings || failed=1
+          AXION_CAPTURE_LANG=en apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir en-iphone-light-main light || failed=1
+          apple/scripts/ios-sim.sh shutdown "$IPHONE_UDID"
+          ls -l $dir
+          exit "$failed"
+
+      - name: iPad screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          apple/scripts/ios-sim.sh prepare "$IPAD_UDID" "$APP"
+          dir=shots/ipad
+          tabs="--url https://example.org/ --url https://www.rust-lang.org/ --url https://www.wikipedia.org/"
+          failed=0
+          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-main light || failed=1
+          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-dark-main dark || failed=1
+          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-page light $tabs || failed=1
+          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-dark-page dark $tabs || failed=1
+          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-settings light --open-settings || failed=1
+          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-dark-settings-general dark --settings-pane general || failed=1
+          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-library light --show-library || failed=1
+          apple/scripts/ios-sim.sh shutdown "$IPAD_UDID"
+          ls -l $dir
+          exit "$failed"
+
+      - name: Zip the simulator app
+        if: always()
+        run: |
+          mkdir -p dist-ios
+          if [ -d "$APP" ]; then
+            ditto -c -k --keepParent "$APP" dist-ios/AxionIOS-simulator.zip
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axion-ios-screenshots
+          path: shots
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axion-ios-app
+          path: dist-ios
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axion-ios-build-logs
+          path: build-logs
+          if-no-files-found: warn
