@@ -480,6 +480,14 @@ pub enum EngineEvent {
         view: ViewId,
         id: DialogId,
     },
+    /// A change of the page's accessibility tree, while it is on
+    /// ([`Engine::set_page_accessibility`]): Chromium's `AXTreeUpdate` bundle or location
+    /// changes as JSON (see [`PageAccessibilityKind`]).
+    PageAccessibility {
+        view: ViewId,
+        kind: PageAccessibilityKind,
+        data: serde_json::Value,
+    },
     /// The view is gone (after [`Engine::close_view`], or the engine had to drop it).
     Closed {
         view: ViewId,
@@ -536,9 +544,20 @@ impl EngineEvent {
             | E::DevToolsResult { view, .. }
             | E::Dialog { view, .. }
             | E::DialogCancelled { view, .. }
+            | E::PageAccessibility { view, .. }
             | E::Closed { view } => Some(*view),
         }
     }
+}
+
+/// What an [`EngineEvent::PageAccessibility`] carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageAccessibilityKind {
+    /// Tree changes: `{"ax_tree_id", "updates": [{"root_id", "node_id_to_clear", "tree_data",
+    /// "nodes": [..]}], "events": [..]}`.
+    Tree,
+    /// New bounds of nodes: `[{"ax_tree_id", "id", "new_location": {..}}]`.
+    Locations,
 }
 
 /// A view's most recent frame.
@@ -639,6 +658,11 @@ pub trait Engine {
     /// costs nothing until [`Engine::restore`].
     fn create_discarded_view(&mut self, url: &str, size: ViewSize, private: bool) -> ViewId;
     fn set_focus(&mut self, view: ViewId, focused: bool);
+    /// Turns the page's accessibility tree on or off: while on, Chromium computes it and every
+    /// change arrives as [`EngineEvent::PageAccessibility`] (a full tree first). Off by default;
+    /// turning it off frees it. Returns whether the view's page exists (it is made later than
+    /// its view: try again then).
+    fn set_page_accessibility(&mut self, view: ViewId, on: bool) -> bool;
 
     /// Opens Chromium's own developer tools for `view`, unchanged, in a window of their own
     /// (Chromium creates and manages it; it is not part of Axion's frame and cannot be

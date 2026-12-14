@@ -642,9 +642,14 @@ impl ViewContext {
 wrap_render_handler! {
     pub(super) struct RenderHandlerBuilder {
         ctx: ViewContext,
+        accessibility: AccessibilityHandler,
     }
 
     impl RenderHandler {
+        fn accessibility_handler(&self) -> Option<AccessibilityHandler> {
+            Some(self.accessibility.clone())
+        }
+
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             let Some(rect) = rect else { return };
             let size = self.ctx.geometry.logical.get();
@@ -1530,7 +1535,10 @@ wrap_client! {
 
 pub(super) fn build_client(ctx: &ViewContext) -> Client {
     ClientBuilder::new(
-        RenderHandlerBuilder::new(ctx.clone()),
+        RenderHandlerBuilder::new(
+            ctx.clone(),
+            super::accessibility::AccessibilityHandlerBuilder::new(ctx.clone()),
+        ),
         DisplayHandlerBuilder::new(ctx.clone()),
         LoadHandlerBuilder::new(ctx.clone()),
         LifeSpanHandlerBuilder::new(ctx.clone()),

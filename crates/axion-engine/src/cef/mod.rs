@@ -4,6 +4,7 @@
 //! browser binary for its renderer, GPU and utility processes), then create a wgpu device with
 //! [`required_features`] and build a [`CefEngine`] on the main thread.
 
+mod accessibility;
 mod client;
 mod cookies;
 mod devtools_call;
@@ -1271,6 +1272,13 @@ impl Engine for CefEngine {
         }
     }
 
+    fn set_page_accessibility(&mut self, view: ViewId, on: bool) -> bool {
+        let Some(host) = self.host(view) else { return false };
+        tracing::debug!(?view, on, "page accessibility");
+        accessibility::set_state(&host, on);
+        true
+    }
+
     fn set_focus(&mut self, view: ViewId, focused: bool) {
         if let Some(host) = self.host(view) {
             host.set_focus(focused as _);
@@ -1711,6 +1719,7 @@ impl Engine for CefEngine {
                 | EngineEvent::ScreenPickRequested { view, .. }
                 | EngineEvent::PermissionCancelled { view, .. }
                 | EngineEvent::CaptureChanged { view, .. }
+                | EngineEvent::PageAccessibility { view, .. }
                 | EngineEvent::Closed { view } => *view,
                 // Not tied to a view (and never queued here).
                 EngineEvent::DownloadUpdated(_)
@@ -1722,8 +1731,9 @@ impl Engine for CefEngine {
                 }
             };
             let Some(state) = self.views.get_mut(&view) else { continue };
-            // Events from a browser we replaced (software fallback) are stale.
-            if state.browser_id != browser_id {
+            // Events from a browser we replaced (software fallback) are stale. (The
+            // accessibility handler is not told its browser: it reports for the view.)
+            if state.browser_id != browser_id && !matches!(event, EngineEvent::PageAccessibility { .. }) {
                 continue;
             }
             let tools_of = state.devtools_of;

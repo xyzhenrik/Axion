@@ -222,6 +222,9 @@ impl Engine for WindowEngine {
     fn set_focus(&mut self, view: ViewId, focused: bool) {
         self.engine.borrow_mut().set_focus(view, focused);
     }
+    fn set_page_accessibility(&mut self, view: ViewId, on: bool) -> bool {
+        self.engine.borrow_mut().set_page_accessibility(view, on)
+    }
     fn open_devtools(&mut self, view: ViewId, options: &DevToolsOptions) -> Result<(), EngineError> {
         self.engine.borrow_mut().open_devtools(view, options)
     }
