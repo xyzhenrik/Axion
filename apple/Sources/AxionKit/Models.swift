@@ -87,3 +87,84 @@ public struct InterfaceLanguage: Identifiable, Hashable, Sendable {
 
     public var id: String { code }
 }
+
+/// How a download of the downloads list ended.
+public enum DownloadState: String, Hashable, Sendable {
+    case complete, cancelled, failed
+}
+
+/// An entry of the downloads list (a download that has ended).
+public struct DownloadItem: Identifiable, Hashable, Sendable {
+    public let id: Int64
+    public let url: String
+    /// Where the file was saved (empty when nothing was saved).
+    public let path: String
+    public let fileName: String
+    public let mimeType: String
+    /// Bytes.
+    public let size: Int64
+    public let state: DownloadState
+    public let finished: Date
+    /// Why it failed, or a remark on the result; empty for none.
+    public let note: String
+
+    public init(
+        id: Int64, url: String, path: String, fileName: String, mimeType: String, size: Int64,
+        state: DownloadState, finished: Date, note: String
+    ) {
+        self.id = id
+        self.url = url
+        self.path = path
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.size = size
+        self.state = state
+        self.finished = finished
+        self.note = note
+    }
+
+    /// The file name, or the address when the download had none.
+    public var displayName: String { fileName.isEmpty ? url : fileName }
+
+    /// The saved file (nil when nothing was saved).
+    public var fileURL: URL? { path.isEmpty ? nil : URL(fileURLWithPath: path) }
+}
+
+/// A video saved in the Playlist.
+public struct PlaylistItem: Identifiable, Hashable, Sendable {
+    public let id: Int64
+    /// The list it belongs to (the Playlist page's title).
+    public let list: String
+    public let title: String
+    /// The page the video was on.
+    public let pageURL: String
+    /// A plain file's address when the page showed one.
+    public let mediaURL: String?
+    /// Seconds, 0 while unknown.
+    public let duration: TimeInterval
+    public let addedAt: Date
+    /// Where playback stopped (seconds).
+    public let position: TimeInterval
+    public let watched: Bool
+    /// The core's download state of the video (`none`, `downloading`, `done`, `failed`, ...).
+    public let downloadState: String
+
+    public init(
+        id: Int64, list: String, title: String, pageURL: String, mediaURL: String?, duration: TimeInterval,
+        addedAt: Date, position: TimeInterval, watched: Bool, downloadState: String
+    ) {
+        self.id = id
+        self.list = list
+        self.title = title
+        self.pageURL = pageURL
+        self.mediaURL = mediaURL
+        self.duration = duration
+        self.addedAt = addedAt
+        self.position = position
+        self.watched = watched
+        self.downloadState = downloadState
+    }
+
+    /// The title, or the page address when the video had none.
+    public var displayTitle: String { title.isEmpty ? pageURL : title }
+}

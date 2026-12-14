@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if index == 0 { browser.open(url) } else { browser.newTab(url: url) }
             }
             if let number = options.selectTab { browser.selectTab(number: number) }
+            browser.requestedPanel = options.quickAccess
         }
         CaptureRunner.start(options)
     }

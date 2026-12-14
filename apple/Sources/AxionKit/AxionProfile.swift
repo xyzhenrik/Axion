@@ -82,6 +82,81 @@ public final class AxionProfile: @unchecked Sendable {
         }
     }
 
+    // MARK: Downloads
+
+    /// The download list, newest first.
+    public func downloads(limit: Int = 200) throws -> [DownloadItem] {
+        try core { try profile.downloads(limit: UInt32(clamping: limit)) }.map(Self.downloadItem)
+    }
+
+    /// Adds an ended download to the list (finished now) and returns its id.
+    @discardableResult
+    public func addDownload(
+        url: String, path: String, fileName: String, mimeType: String, size: Int64,
+        state: DownloadState = .complete
+    ) throws -> Int64 {
+        try core {
+            try profile.addDownload(
+                url: url, path: path, fileName: fileName, mimeType: mimeType, size: size,
+                state: state.rawValue)
+        }
+    }
+
+    /// Removes a download from the list (not its file; an unknown id is not an error).
+    public func removeDownload(id: Int64) throws {
+        try core { try profile.removeDownload(id: id) }
+    }
+
+    /// Empties the download list (the files stay).
+    public func clearDownloads() throws {
+        try core { try profile.clearDownloads() }
+    }
+
+    // MARK: Playlist
+
+    /// The Playlist's videos, each list in its order (newest first).
+    public func playlist(limit: Int = 500) throws -> [PlaylistItem] {
+        try core { try profile.playlistItems(limit: UInt32(clamping: limit)) }.map(Self.playlistItem)
+    }
+
+    /// Saves a video in the Playlist and returns its id (a video already in the list keeps its
+    /// entry).
+    @discardableResult
+    public func addPlaylistItem(
+        title: String, pageURL: String, mediaURL: String? = nil, duration: TimeInterval = 0
+    ) throws -> Int64 {
+        try core {
+            try profile.addPlaylistItem(
+                title: title, pageUrl: pageURL, mediaUrl: mediaURL, duration: duration)
+        }
+    }
+
+    /// Removes a video from the Playlist (an unknown id is not an error).
+    public func removePlaylistItem(id: Int64) throws {
+        try core { try profile.removePlaylistItem(id: id) }
+    }
+
+    /// Records where playback of a video stopped and whether it was watched to the end.
+    public func setPlaylistProgress(id: Int64, position: TimeInterval, watched: Bool) throws {
+        try core { try profile.setPlaylistProgress(id: id, position: position, watched: watched) }
+    }
+
+    private static func downloadItem(_ record: DownloadRecord) -> DownloadItem {
+        DownloadItem(
+            id: record.id, url: record.url, path: record.path, fileName: record.fileName,
+            mimeType: record.mimeType, size: record.size,
+            state: DownloadState(rawValue: record.state) ?? .failed,
+            finished: Date(timeIntervalSince1970: TimeInterval(record.finished)), note: record.note)
+    }
+
+    private static func playlistItem(_ record: PlaylistRecord) -> PlaylistItem {
+        PlaylistItem(
+            id: record.id, list: record.list, title: record.title, pageURL: record.pageUrl,
+            mediaURL: record.mediaUrl, duration: record.duration,
+            addedAt: Date(timeIntervalSince1970: TimeInterval(record.addedAt)), position: record.position,
+            watched: record.watched, downloadState: record.downloadState)
+    }
+
     private static func historyItem(_ record: HistoryRecord) -> HistoryItem {
         HistoryItem(
             url: record.url, title: record.title, visitCount: Int(record.visitCount),

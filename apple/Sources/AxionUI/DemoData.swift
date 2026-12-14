@@ -1,8 +1,8 @@
 import AxionKit
 
-/// `--seed-demo`: bookmarks (the start page's Favourites and the sidebar's Bookmarks) and
-/// history (Recently Visited, the sidebar's History) for an empty profile, so screenshots show
-/// real-looking content. A profile that has bookmarks already is left alone. Shared by the
+/// `--seed-demo`: bookmarks (the start page's Favourites and the sidebar's Bookmarks), history
+/// (Recently Visited, the sidebar's History), Playlist videos and downloads for an empty profile,
+/// so screenshots show real-looking content (the reading list has no storage yet). A profile that has bookmarks already is left alone. Shared by the
 /// macOS and iOS/iPadOS apps.
 public enum DemoData {
     public static let bookmarks = [
@@ -42,8 +42,33 @@ public enum DemoData {
         ("https://en.wikipedia.org/wiki/Web_browser", "Web browser - Wikipedia", 1),
     ]
 
+    /// Playlist videos: page address, title and length in seconds.
+    public static let playlist: [(url: String, title: String, duration: Double)] = [
+        ("https://www.youtube.com/watch?v=demo1", "Rust in 100 Seconds", 156),
+        ("https://developer.apple.com/videos/play/wwdc2025/219/", "Meet Liquid Glass", 1325),
+        ("https://archive.org/details/night_of_the_living_dead", "Night of the Living Dead", 5760),
+        ("https://www.tagesschau.de/multimedia/sendung/tagesschau_20_uhr", "tagesschau 20:00 Uhr", 900),
+    ]
+
+    /// Downloads: file name, address, size in bytes, MIME type and how it ended.
+    public static let downloads: [(name: String, url: String, size: Int64, mime: String, state: DownloadState)] = [
+        ("axion-0.4.1-macos.zip", "https://example.org/axion-0.4.1-macos.zip", 48_300_000, "application/zip", .complete),
+        ("Quarterly report.pdf", "https://example.org/report.pdf", 2_410_000, "application/pdf", .complete),
+        ("wallpaper-dunes.heic", "https://example.org/wallpaper-dunes.heic", 8_700_000, "image/heic", .complete),
+        ("installer.dmg", "https://example.org/installer.dmg", 0, "application/x-apple-diskimage", .failed),
+        ("lecture-recording.mp4", "https://example.org/lecture-recording.mp4", 0, "video/mp4", .cancelled),
+    ]
+
     public static func seed(_ profile: AxionProfile) throws {
         guard try profile.bookmarks().isEmpty else { return }
+        for video in playlist {
+            try profile.addPlaylistItem(title: video.title, pageURL: video.url, duration: video.duration)
+        }
+        for file in downloads {
+            try profile.addDownload(
+                url: file.url, path: "", fileName: file.name, mimeType: file.mime, size: file.size,
+                state: file.state)
+        }
         for (url, title) in bookmarks {
             try profile.addBookmark(url: url, title: title)
         }

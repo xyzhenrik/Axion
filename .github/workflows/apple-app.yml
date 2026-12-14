@@ -101,6 +101,11 @@ jobs:
           apple/scripts/capture.sh "$app" shots dark-settings dark --open-settings || failed=1
           apple/scripts/capture.sh "$app" shots light-page light --url https://example.org/ || failed=1
           AXION_CAPTURE_LANG=en apple/scripts/capture.sh "$app" shots en-light-settings light --open-settings || failed=1
+          # The Quick Access sheets (a sheet is a window of its own: the full-screen shot has it).
+          for panel in reading-list playlist downloads; do
+            apple/scripts/capture.sh "$app" shots "light-$panel" light --quick-access "$panel" || failed=1
+          done
+          apple/scripts/capture.sh "$app" shots dark-downloads dark --quick-access downloads || failed=1
           ls -l shots
           exit "$failed"
 

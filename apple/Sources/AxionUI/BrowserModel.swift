@@ -73,6 +73,13 @@ public final class BrowserModel {
     public private(set) var suggestions: [SearchResult] = []
     public private(set) var bookmarks: [Bookmark] = []
     public private(set) var history: [HistoryItem] = []
+    /// The download list (ended downloads), newest first.
+    public private(set) var downloads: [DownloadItem] = []
+    /// The Playlist's videos.
+    public private(set) var playlist: [PlaylistItem] = []
+    /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
+    /// the sidebar takes it (sets it to nil) when it opens the panel.
+    public var requestedPanel: QuickAccessPanel? = nil
     /// The last error from the core, shown in the window (nil when everything worked).
     public var errorMessage: String? = nil
     /// Goes up each time something asks for the address field (the "focus address bar"
@@ -423,6 +430,39 @@ public final class BrowserModel {
         do {
             bookmarks = try profile.bookmarks()
             history = try profile.recentHistory(limit: 50)
+            downloads = try profile.downloads()
+            playlist = try profile.playlist()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func removeDownload(_ download: DownloadItem) {
+        guard let profile else { return }
+        do {
+            try profile.removeDownload(id: download.id)
+            downloads = try profile.downloads()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Empties the download list (the files stay).
+    public func clearDownloads() {
+        guard let profile else { return }
+        do {
+            try profile.clearDownloads()
+            downloads = try profile.downloads()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func removePlaylistItem(_ item: PlaylistItem) {
+        guard let profile else { return }
+        do {
+            try profile.removePlaylistItem(id: item.id)
+            playlist = try profile.playlist()
         } catch {
             errorMessage = error.localizedDescription
         }

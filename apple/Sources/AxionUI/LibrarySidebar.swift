@@ -107,6 +107,13 @@ public struct LibrarySidebar: View {
         .onAppear {
             selection = model.selectedTabID.map { SidebarItem.tab($0) }
         }
+        .onChange(of: model.requestedPanel, initial: true) {
+            // `--quick-access`: open the panel the launch asked for, once.
+            if let requested = model.requestedPanel {
+                model.requestedPanel = nil
+                panel = requested
+            }
+        }
     }
 
     /// "1 Tab" / "N Tabs": the tabs outside every group.

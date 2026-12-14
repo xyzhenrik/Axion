@@ -48,6 +48,58 @@ final class AxionProfileTests: XCTestCase {
         }
     }
 
+    func testDownloadsRoundTrip() throws {
+        let profile = try openProfile()
+        XCTAssertEqual(try profile.downloads(), [])
+        let done = try profile.addDownload(
+            url: "https://example.org/a.zip", path: "/tmp/a.zip", fileName: "a.zip",
+            mimeType: "application/zip", size: 2048)
+        let failed = try profile.addDownload(
+            url: "https://example.org/b.pdf", path: "", fileName: "b.pdf", mimeType: "", size: 0,
+            state: .failed)
+        let all = try profile.downloads()
+        XCTAssertEqual(all.count, 2)
+        let first = try XCTUnwrap(all.first { $0.id == done })
+        XCTAssertEqual(first.fileName, "a.zip")
+        XCTAssertEqual(first.size, 2048)
+        XCTAssertEqual(first.state, .complete)
+        XCTAssertEqual(first.fileURL?.path, "/tmp/a.zip")
+        XCTAssertEqual(try XCTUnwrap(all.first { $0.id == failed }).state, .failed)
+        XCTAssertNil(try XCTUnwrap(all.first { $0.id == failed }).fileURL)
+        XCTAssertThrowsError(try profile.addDownload(
+            url: " ", path: "", fileName: "", mimeType: "", size: 0))
+        try profile.removeDownload(id: done)
+        XCTAssertEqual(try profile.downloads().map(\.id), [failed])
+        try profile.clearDownloads()
+        XCTAssertEqual(try profile.downloads(), [])
+    }
+
+    func testPlaylistRoundTrip() throws {
+        let profile = try openProfile()
+        XCTAssertEqual(try profile.playlist(), [])
+        let first = try profile.addPlaylistItem(
+            title: "Rust in 100 Seconds", pageURL: "https://example.org/v/1",
+            mediaURL: "https://example.org/v/1.mp4", duration: 156)
+        let second = try profile.addPlaylistItem(title: "", pageURL: "https://example.org/v/2")
+        XCTAssertEqual(
+            try profile.addPlaylistItem(
+                title: "Again", pageURL: "https://example.org/v/3", mediaURL: "https://example.org/v/1.mp4"),
+            first)
+        let all = try profile.playlist()
+        XCTAssertEqual(all.map(\.id), [second, first])
+        XCTAssertEqual(all[0].displayTitle, "https://example.org/v/2")
+        XCTAssertNil(all[0].mediaURL)
+        XCTAssertEqual(all[1].duration, 156, accuracy: 0.001)
+        XCTAssertEqual(all[1].downloadState, "none")
+        try profile.setPlaylistProgress(id: first, position: 42, watched: true)
+        let watched = try XCTUnwrap(try profile.playlist().first { $0.id == first })
+        XCTAssertTrue(watched.watched)
+        XCTAssertEqual(watched.position, 42, accuracy: 0.001)
+        try profile.removePlaylistItem(id: second)
+        XCTAssertEqual(try profile.playlist().map(\.id), [first])
+        XCTAssertThrowsError(try profile.addPlaylistItem(title: "x", pageURL: "  "))
+    }
+
     func testHistoryAndSearchEverything() throws {
         let profile = try openProfile()
         try profile.recordVisit(url: "https://rust-lang.org/", title: "Rust Programming Language")

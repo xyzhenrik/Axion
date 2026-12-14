@@ -65,8 +65,12 @@ never to content:
   accent (a group's colour) on a faint wash, its tabs are indented under it with close on hover.
   "Quick Access": Bookmarks (blue), Reading List (purple), History (pink), Playlist (red),
   Downloads (orange), Passwords (yellow), Settings (green); all but Settings open a sheet
-  (`QuickAccessView`). Bookmarks and History list the core's data; Reading List, Playlist,
-  Downloads and Passwords show their empty state until the core hands them out. Tabs, groups and
+  (`QuickAccessView`). Bookmarks, History, Playlist and Downloads list the core's data (Playlist:
+  open page, copy address, remove; Downloads: status line, double click opens the file, Show in
+  Folder, Copy Address, Remove from List, Clear List; the iOS apps have no Open/Show in Folder).
+  Reading List (the core has no storage for it yet, as on the desktop) and Passwords (the vault is
+  a separate decision) show their empty state. `--quick-access NAME` opens a sheet at launch on
+  the Mac too. Tabs, groups and
   private tabs are local to the app (no tab FFI yet); private tabs record no history. An empty
   `safeAreaBar` at the bottom gives the list its inset and the soft edge effect under the panel's
   rounded corners. `--hide-sidebar` starts with the sidebar hidden (`columnVisibility`).
@@ -110,7 +114,9 @@ gh run download RUN_ID -n axion-mac-build-logs -D logs
 
 Artifacts:
 - `axion-mac-screenshots`: per run `light-main`, `light-settings`, `dark-main`, `dark-settings`,
-  `light-page` (example.org loaded) in German and `en-light-settings` in English, and in
+  `light-page` (example.org loaded) in German and `en-light-settings` in English, the Quick Access
+  sheets `light-reading-list`, `light-playlist`, `light-downloads`, `dark-downloads` (the sheet is
+  in the `*-fullscreen.png`), and in
   `settings/` one shot per Settings pane (`settings-general`, `settings-tabs`, ...,
   `settings-advanced-all` with every key listed), light, German, and in `layout/` the window
   with four tabs (the second selected) at about 1300 and 700 points wide, light and dark
@@ -259,13 +265,14 @@ Artifacts:
 - `axion-ios-screenshots`: `iphone/` (`iphone-light-main`, `iphone-dark-main`: the start page;
   `iphone-light-page`, `iphone-dark-page`: four demo tabs, the second shown;
   `iphone-light-tabs`, `iphone-dark-tabs`: the tab overview; `iphone-light-bookmarks`,
-  `iphone-dark-bookmarks`, `iphone-light-history`, `iphone-light-reading-list`: Quick Access
+  `iphone-dark-bookmarks`, `iphone-light-history`, `iphone-light-reading-list`,
+  `iphone-light-playlist`, `iphone-light-downloads`, `iphone-dark-downloads`: Quick Access
   sheets; `iphone-light-settings`, `iphone-dark-settings`: Axion's Settings screen;
   `iphone-light-scrolled`, `iphone-light-page-scrolled`: the minimized bar; `en-iphone-light-main`,
   `en-iphone-light-tabs`, `en-iphone-light-bookmarks`, `en-iphone-light-settings`,
   `en-iphone-dark-scrolled`) and `ipad/` (`ipad-light-main`, `ipad-dark-main`: four demo tabs;
   `ipad-light-start`, `ipad-dark-start`; `ipad-light-no-sidebar`; `ipad-light-bookmarks`,
-  `ipad-light-history`, `ipad-light-reading-list`; `ipad-light-settings`, `ipad-dark-settings`;
+  `ipad-light-history`, `ipad-light-reading-list`, `ipad-light-playlist`, `ipad-light-downloads`; `ipad-light-settings`, `ipad-dark-settings`;
   `en-ipad-light-main`, `en-ipad-dark-start`, `en-ipad-light-settings`), German unless the name
   starts with `en-`; each with `NAME-app.log` (the app's stderr).
 - `axion-ios-build-logs`: `build-core.log`, `xcodebuild-list.log`, `xcodebuild-ios-sim.log`,

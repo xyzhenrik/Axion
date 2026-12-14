@@ -153,6 +153,9 @@ jobs:
           shot iphone-dark-bookmarks dark --quick-access bookmarks
           shot iphone-light-history light --quick-access history
           shot iphone-light-reading-list light --quick-access reading-list
+          shot iphone-light-playlist light --quick-access playlist
+          shot iphone-light-downloads light --quick-access downloads
+          shot iphone-dark-downloads dark --quick-access downloads
           shot iphone-light-settings light --open-settings
           shot iphone-dark-settings dark --open-settings
           AXION_CAPTURE_AFTER=10 shot iphone-light-scrolled light --scroll-demo --sheet-after 3
@@ -182,6 +185,8 @@ jobs:
           shot ipad-light-bookmarks light --quick-access bookmarks
           shot ipad-light-history light --quick-access history
           shot ipad-light-reading-list light --quick-access reading-list
+          shot ipad-light-playlist light --quick-access playlist
+          shot ipad-light-downloads light --quick-access downloads
           shot ipad-light-settings light --open-settings
           shot ipad-dark-settings dark --open-settings
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-ipad-light-main light --demo-tabs --select-tab 2

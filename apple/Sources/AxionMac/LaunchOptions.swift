@@ -13,6 +13,8 @@ import Foundation
 ///   --demo-tabs            open DemoData.tabs (four sites) after the --url ones
 ///   --select-tab N         select the N-th tab (1-based) once the tabs are open
 ///   --hide-sidebar         start with the sidebar hidden
+///   --quick-access NAME    open a Quick Access sheet from the sidebar: bookmarks, reading-list,
+///                          history, playlist, downloads or passwords
 ///   --window-size WxH      capture mode: the browser window's content size in points
 ///   --capture-dir DIR      capture mode: draw the windows into PNGs in DIR, log every step to
 ///                          stderr and DIR/PREFIX-capture.log, write PREFIX-windows.txt, quit
@@ -33,6 +35,7 @@ struct LaunchOptions: Sendable {
     var demoTabs = false
     var selectTab: Int?
     var hideSidebar = false
+    var quickAccess: QuickAccessPanel?
     var windowSize: CGSize?
     var captureDirectory: URL?
     var captureAfter: Double = 5
@@ -72,6 +75,7 @@ struct LaunchOptions: Sendable {
             case "--demo-tabs": demoTabs = true
             case "--select-tab": selectTab = next().flatMap { Int($0) }
             case "--hide-sidebar": hideSidebar = true
+            case "--quick-access": quickAccess = next().flatMap(Self.panel)
             case "--window-size": windowSize = next().flatMap(Self.size)
             case "--capture-dir": captureDirectory = next().map { URL(fileURLWithPath: $0, isDirectory: true) }
             case "--capture-after": captureAfter = next().flatMap(Double.init) ?? captureAfter
@@ -83,6 +87,12 @@ struct LaunchOptions: Sendable {
             }
             index += 1
         }
+    }
+
+    /// `reading-list` (or `readingList`) as a panel; nil for an unknown name.
+    static func panel(_ name: String) -> QuickAccessPanel? {
+        let key = name.lowercased().replacingOccurrences(of: "-", with: "")
+        return QuickAccessPanel.allCases.first { $0.rawValue.lowercased() == key }
     }
 
     /// `1300x760` as a size; nil when it is not two positive numbers.
