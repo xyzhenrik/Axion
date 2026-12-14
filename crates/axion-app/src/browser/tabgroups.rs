@@ -529,12 +529,16 @@ impl Browser {
         let tabs = &self.config.tabs;
         let (keep, max) = (tabs.restore_history, tabs.restore_history_max as usize);
         let private = find_tab(&self.tabs, &self.parked, view).is_none_or(|t| t.private);
-        let history = if keep && !private { self.engine.navigation_history(view) } else { None };
-        let history = history.and_then(axion_engine::NavHistory::without_unloadable).and_then(|mut h| {
+        let read = if keep && !private { self.engine.navigation_history(view) } else { None };
+        // No answer while keeping lists: the page has not committed yet, the list it had stays.
+        let unknown = keep && !private && read.is_none();
+        let history = read.and_then(axion_engine::NavHistory::without_unloadable).and_then(|mut h| {
             h.limit(max);
             session_history(&h)
         });
-        if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
+        if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view)
+            && !unknown
+        {
             tab.history = history;
         }
     }
