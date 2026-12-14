@@ -144,6 +144,8 @@ pub fn bundle_keys() -> Vec<BundleKey> {
     key_labels()
         .iter()
         .filter(|label| !label.desktop_only)
+        // Updates come from the App Store on iOS: the desktop updater's keys do not apply.
+        .filter(|label| !label.key.starts_with("updates."))
         .filter_map(|label| {
             let entry = entries.iter().find(|e| e.key == label.key)?;
             let control = control_of(entry)?;
@@ -477,6 +479,7 @@ mod tests {
         assert!(find(&keys, "window.decorations").is_none());
         assert!(find(&keys, "appearance.text_scale").is_none());
         assert!(find(&keys, "radii.window").is_none());
+        assert!(keys.iter().all(|k| !k.key.starts_with("updates.")));
         let entries = schema_entries();
         for key in &keys {
             let entry = entries.iter().find(|e| e.key == key.key).expect("a schema key");
