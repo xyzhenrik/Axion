@@ -397,7 +397,7 @@ mod devtools_tests {
 #[cfg(test)]
 mod network_tests {
     use super::*;
-    use axion_net::{Connection, ConnectionKind, ProxyConfig, SiteRule, Target};
+    use axion_net_types::{Connection, ConnectionKind, ProxyConfig, SiteRule, Target};
 
     #[test]
     fn network_defaults_are_safe_and_idle() {
@@ -2637,14 +2637,14 @@ impl Default for Shields {
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
     /// The connections the user set up.
-    pub connections: Vec<axion_net::Connection>,
+    pub connections: Vec<axion_net_types::Connection>,
     /// Connection for this account's tabs (`direct` or a connection id).
-    pub default_connection: axion_net::Target,
+    pub default_connection: axion_net_types::Target,
     /// Connection for private tabs (`direct` or an id). Unset: same as the account's.
-    pub private_connection: Option<axion_net::Target>,
+    pub private_connection: Option<axion_net_types::Target>,
     /// Per-site routes: they beat both defaults. `[[network.site_rules]]` with `host` (covers
     /// subdomains) and `connection`.
-    pub site_rules: Vec<axion_net::SiteRule>,
+    pub site_rules: Vec<axion_net_types::SiteRule>,
     /// When a connection is not up, block its traffic (with an explanation page) instead of
     /// sending it directly. Turning this off is the only way a request can ever leave
     /// directly although a route says otherwise.
@@ -2693,14 +2693,14 @@ pub struct Network {
     /// connection, whatever the defaults and site rules say; switching it off restores them.
     /// Only written to the file while `session_route_persist` is on, and ignored when loaded
     /// with it off.
-    pub session_route: Option<axion_net::Target>,
+    pub session_route: Option<axion_net_types::Target>,
 }
 
 impl Default for Network {
     fn default() -> Self {
         Self {
             connections: Vec::new(),
-            default_connection: axion_net::Target::Direct,
+            default_connection: axion_net_types::Target::Direct,
             private_connection: None,
             site_rules: Vec::new(),
             kill_switch: true,
@@ -2726,8 +2726,8 @@ impl Default for Network {
 impl Network {
     /// The routing the settings describe, without the session route (what Settings and the
     /// per-site choices edit).
-    pub fn routing(&self) -> axion_net::RoutingConfig {
-        axion_net::RoutingConfig {
+    pub fn routing(&self) -> axion_net_types::RoutingConfig {
+        axion_net_types::RoutingConfig {
             connections: self.connections.clone(),
             default: self.default_connection.clone(),
             private: self.private_connection.clone(),
@@ -2737,9 +2737,9 @@ impl Network {
     }
 
     /// The session route if it is usable: a connection that still exists.
-    pub fn session_target(&self) -> Option<axion_net::Target> {
+    pub fn session_target(&self) -> Option<axion_net_types::Target> {
         match &self.session_route {
-            Some(axion_net::Target::Connection(id)) if self.connection(id).is_some() => {
+            Some(axion_net_types::Target::Connection(id)) if self.connection(id).is_some() => {
                 self.session_route.clone()
             }
             _ => None,
@@ -2748,7 +2748,7 @@ impl Network {
 
     /// The routing in force: the settings' routing, or with a session route every tab (private
     /// ones too) through that connection and no per-site rules.
-    pub fn effective_routing(&self) -> axion_net::RoutingConfig {
+    pub fn effective_routing(&self) -> axion_net_types::RoutingConfig {
         match self.session_target() {
             Some(target) => self.routing().with_session_route(&target),
             None => self.routing(),
@@ -2764,15 +2764,15 @@ impl Network {
         network
     }
 
-    pub fn connection(&self, id: &str) -> Option<&axion_net::Connection> {
+    pub fn connection(&self, id: &str) -> Option<&axion_net_types::Connection> {
         self.connections.iter().find(|c| c.id == id)
     }
 
     /// Names a connection for a route (`Direct` for none).
-    pub fn target_name(&self, target: &axion_net::Target) -> String {
+    pub fn target_name(&self, target: &axion_net_types::Target) -> String {
         match target {
-            axion_net::Target::Direct => "Direct".to_owned(),
-            axion_net::Target::Connection(id) => {
+            axion_net_types::Target::Direct => "Direct".to_owned(),
+            axion_net_types::Target::Connection(id) => {
                 self.connection(id).map_or_else(|| "Unknown connection".to_owned(), |c| c.name.clone())
             }
         }

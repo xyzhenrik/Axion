@@ -28,6 +28,7 @@ axion-safebrowsing = { path = "crates/axion-safebrowsing" }
 axion-shields = { path = "crates/axion-shields" }
 axion-tabs = { path = "crates/axion-tabs" }
 axion-net = { path = "crates/axion-net" }
+axion-net-types = { path = "crates/axion-net-types" }
 axion-media = { path = "crates/axion-media" }
 axion-mediadl = { path = "crates/axion-mediadl" }
 axion-reader = { path = "crates/axion-reader" }

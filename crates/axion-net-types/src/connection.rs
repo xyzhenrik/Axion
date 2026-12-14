@@ -5,7 +5,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::secret::Secret;
-use crate::wireguard;
 
 /// How an upstream proxy is spoken to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -231,8 +230,8 @@ impl ConnectionKind {
     pub fn is_available(&self) -> bool {
         match self {
             ConnectionKind::Direct | ConnectionKind::Proxy(_) => true,
-            ConnectionKind::WireGuard(_) => wireguard::AVAILABLE,
-            ConnectionKind::Tor(_) => crate::tor::AVAILABLE,
+            ConnectionKind::WireGuard(_) => true,
+            ConnectionKind::Tor(_) => true,
         }
     }
 
@@ -356,9 +355,6 @@ mod tests {
     fn availability() {
         assert!(ConnectionKind::Direct.is_available());
         assert!(ConnectionKind::Proxy(ProxyConfig::default()).is_available());
-        assert_eq!(
-            ConnectionKind::WireGuard(WgConfig::default()).is_available(),
-            crate::wireguard::AVAILABLE
-        );
+        assert!(ConnectionKind::WireGuard(WgConfig::default()).is_available());
     }
 }

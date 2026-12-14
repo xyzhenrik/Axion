@@ -1,0 +1,20 @@
+[package]
+name = "axion-net-types"
+description = "Plain data types of Axion's privacy network (connections, routes, secrets, WireGuard conf parser): no tunnel, Tor or TLS stack, so settings crates can use them on every platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+thiserror.workspace = true
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+toml = "1"
+
+[lints]
+workspace = true

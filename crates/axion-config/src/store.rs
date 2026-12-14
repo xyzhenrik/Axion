@@ -538,12 +538,54 @@ mod tests {
     }
 
     fn with_connection(config: &mut Config) {
-        config.network.connections.push(axion_net::Connection {
+        config.network.connections.push(axion_net_types::Connection {
             id: "c-1".into(),
             name: "VPN".into(),
-            kind: axion_net::ConnectionKind::Tor(Default::default()),
+            kind: axion_net_types::ConnectionKind::Tor(Default::default()),
         });
-        config.network.session_route = Some(axion_net::Target::Connection("c-1".into()));
+        config.network.session_route = Some(axion_net_types::Target::Connection("c-1".into()));
+    }
+
+    #[test]
+    fn network_sections_keep_their_toml_format() {
+        let text = r#"
+[network]
+default_connection = "c-1"
+private_connection = "c-2"
+kill_switch = false
+
+[[network.connections]]
+id = "c-1"
+name = "Proxy"
+type = "proxy"
+scheme = "socks5"
+host = "p.example"
+port = 1080
+
+[[network.connections]]
+id = "c-2"
+name = "Tor"
+type = "tor"
+exit_country = "de"
+
+[[network.site_rules]]
+host = "example.org"
+connection = "direct"
+"#;
+        let paths = ConfigPaths::in_dir(temp_dir("network-format"));
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(&paths.config, text).unwrap();
+        let loaded = load_config(&paths).unwrap();
+        assert_eq!(loaded.network.connections.len(), 2);
+        assert_eq!(loaded.network.site_rules.len(), 1);
+        assert!(!loaded.network.kill_switch);
+        assert_eq!(
+            loaded.network.private_connection,
+            Some(axion_net_types::Target::Connection("c-2".into()))
+        );
+        save_config(&paths, &loaded).unwrap();
+        assert_eq!(load_config(&paths).unwrap().network, loaded.network);
+        std::fs::remove_dir_all(&paths.dir).unwrap();
     }
 
     #[test]
@@ -564,7 +606,7 @@ mod tests {
             "{text}"
         );
         let loaded = load_config(&paths).unwrap();
-        assert_eq!(loaded.network.session_route, Some(axion_net::Target::Connection("c-1".into())));
+        assert_eq!(loaded.network.session_route, Some(axion_net_types::Target::Connection("c-1".into())));
         assert!(loaded.network.session_target().is_some());
 
         // A hand-edited route is ignored while persistence is off.

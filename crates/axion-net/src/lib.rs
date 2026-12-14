@@ -12,16 +12,15 @@
 //! - [`socks5`] / [`server`] / [`conn`]: the minimal SOCKS5 and HTTP loopback servers.
 //! - [`proxy`]: the upstream-proxy backend.
 
+pub use axion_net_types::{NetError, connection, route, secret, wgconf};
+
 pub mod circuit;
 pub mod conn;
-pub mod connection;
 pub mod countries;
 pub mod manager;
 pub mod pac;
 pub mod peer;
 pub mod proxy;
-pub mod route;
-pub mod secret;
 pub mod secrets;
 pub mod server;
 pub mod socks5;
@@ -30,7 +29,6 @@ pub mod tor;
 pub mod tunnel;
 pub mod wg_net;
 pub mod wg_testing;
-pub mod wgconf;
 pub mod wireguard;
 
 pub use circuit::{CircuitInfo, Hop, HopRole};
@@ -50,18 +48,3 @@ pub use secret::{Credentials, Secret};
 pub use secrets::{NoSecrets, SecretError, SecretStore};
 pub use server::{LocalServer, ServerOptions};
 pub use tunnel::{LocalEndpoint, ProgressStage, Tunnel, TunnelProgress, TunnelStatus};
-
-/// Everything that can go wrong.
-#[derive(Debug, thiserror::Error)]
-pub enum NetError {
-    /// The user's input does not make a valid connection.
-    #[error("{0}")]
-    Invalid(String),
-    /// A backend that this build does not contain.
-    #[error("{0} connections are not available in this build yet")]
-    NotAvailable(&'static str),
-    #[error("{0}")]
-    Connect(String),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-}

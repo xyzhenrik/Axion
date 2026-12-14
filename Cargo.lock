@@ -921,7 +921,7 @@ name = "axion-config"
 version = "0.4.1"
 dependencies = [
  "axion-i18n",
- "axion-net",
+ "axion-net-types",
  "notify",
  "serde",
  "serde_json",
@@ -1071,6 +1071,7 @@ version = "0.4.1"
 dependencies = [
  "addr",
  "arti-client",
+ "axion-net-types",
  "base64 0.22.1",
  "boringtun",
  "futures",
@@ -1087,6 +1088,18 @@ dependencies = [
  "tor-proto",
  "tor-rtcompat",
  "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "axion-net-types"
+version = "0.4.1"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 1.1.8+spec-1.1.0",
  "zeroize",
 ]
 
