@@ -27,7 +27,7 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
 @Observable
 public final class BrowserModel {
     public private(set) var tabs: [BrowserTab] = []
-    public var selectedTabID: UUID?
+    public var selectedTabID: UUID? = nil
     /// What the address field shows or the user is typing.
     public var addressText = ""
     public var isEditingAddress = false
@@ -35,7 +35,7 @@ public final class BrowserModel {
     public private(set) var bookmarks: [Bookmark] = []
     public private(set) var history: [HistoryItem] = []
     /// The last error from the core, shown in the window (nil when everything worked).
-    public var errorMessage: String?
+    public var errorMessage: String? = nil
 
     public let profile: AxionProfile?
     public let searchTemplate: String

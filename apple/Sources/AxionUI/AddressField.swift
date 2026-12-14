@@ -26,6 +26,9 @@ public struct AddressField: View {
                     focused = false
                 }
                 .onChange(of: model.addressText) {
+                    // Only typing searches; page loads also change the text.
+                    guard focused else { return }
+                    model.isEditingAddress = true
                     model.addressEdited()
                 }
                 .accessibilityLabel(t("Search or enter website name"))
