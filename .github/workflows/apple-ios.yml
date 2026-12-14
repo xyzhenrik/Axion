@@ -3,8 +3,9 @@ name: Apple iOS
 # Builds the SwiftUI iOS/iPadOS app (apple/AxionIOS, an XcodeGen project over the apple/ Swift
 # package, with the generated Settings.bundle) for the simulator, runs the AxionKit tests on an
 # iOS Simulator, installs the app on an iPhone and an iPad simulator and uploads screenshots
-# (light/dark, German/English: start page, pages with four demo tabs, tab overview, Quick Access
-# sheets, the in-app Settings screen, a scrolled page with the minimized bar). There is no Mac in
+# (light/dark, German/English: start page, pages with four demo tabs, tab overview with page
+# pictures, Quick Access sheets, the in-app Settings screen, a scrolled page with the minimized
+# bar). There is no Mac in
 # development: this workflow is the only place the iOS code is compiled and looked at. See
 # apple/README.md (iOS and iPadOS) for the iteration loop.
 
@@ -154,8 +155,10 @@ jobs:
           shot iphone-dark-main dark
           AXION_CAPTURE_AFTER=12 shot iphone-light-page light --demo-tabs --select-tab 2
           AXION_CAPTURE_AFTER=12 shot iphone-dark-page dark --demo-tabs --select-tab 2
-          AXION_CAPTURE_AFTER=12 shot iphone-light-tabs light --demo-tabs --show-tabs --sheet-after 6
-          AXION_CAPTURE_AFTER=12 shot iphone-dark-tabs dark --demo-tabs --show-tabs --sheet-after 6
+          # --load-all-tabs: every demo tab is drawn and pictured (at most 12 s) before the
+          # overview opens, so all cards show their page.
+          AXION_CAPTURE_AFTER=24 shot iphone-light-tabs light --demo-tabs --load-all-tabs --show-tabs --sheet-after 4
+          AXION_CAPTURE_AFTER=24 shot iphone-dark-tabs dark --demo-tabs --load-all-tabs --show-tabs --sheet-after 4
           shot iphone-light-bookmarks light --quick-access bookmarks
           shot iphone-dark-bookmarks dark --quick-access bookmarks
           shot iphone-light-history light --quick-access history
@@ -168,7 +171,7 @@ jobs:
           AXION_CAPTURE_AFTER=10 shot iphone-light-scrolled light --scroll-demo --sheet-after 3
           AXION_CAPTURE_AFTER=16 shot iphone-light-page-scrolled light --demo-tabs --select-tab 3 --scroll-demo --sheet-after 10
           AXION_CAPTURE_LANG=en shot en-iphone-light-main light
-          AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-iphone-light-tabs light --demo-tabs --show-tabs --sheet-after 6
+          AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=24 shot en-iphone-light-tabs light --demo-tabs --load-all-tabs --show-tabs --sheet-after 4
           AXION_CAPTURE_LANG=en shot en-iphone-light-bookmarks light --quick-access bookmarks
           AXION_CAPTURE_LANG=en shot en-iphone-light-settings light --open-settings
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=10 shot en-iphone-dark-scrolled dark --scroll-demo --sheet-after 3
