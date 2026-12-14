@@ -711,6 +711,7 @@ dependencies = [
  "axion-net",
  "axion-reader",
  "axion-safebrowsing",
+ "axion-setup",
  "axion-shields",
  "axion-store",
  "axion-sync",
@@ -959,6 +960,17 @@ dependencies = [
  "tracing",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "axion-setup"
+version = "0.4.1"
+dependencies = [
+ "flate2",
+ "tar",
+ "thiserror 2.0.21",
+ "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
