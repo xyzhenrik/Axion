@@ -935,6 +935,7 @@ impl SettingsPanel {
         let before = ui.take_changed();
         let mut open = true;
         ui.modal_panel(PANEL, &mut open, frame, tokens.radius, |ui| {
+            ui.a11y_label_parent(tr("Settings"));
             screen(ui, shell, config, data, submitted, frame.w)
         });
         self.wrote |= ui.take_changed();

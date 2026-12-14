@@ -143,6 +143,8 @@ pub(crate) fn dim<M>(ui: &mut Ui<M>, key: &impl IntoKey, level: u8, amount: f32,
     ui.node_mut(node).layer = Some(Level::Glass(layer));
     if blocking {
         ui.node_mut(node).sense |= Sense::CLICK;
+        // The shade only catches presses: nothing for screen readers (Esc closes the sheet).
+        ui.node_mut(node).a11y.hidden = true;
     }
     ui.paint(node, PaintOp::Fill { color: Ink::Rgba([0.0, 0.0, 0.0, alpha]), inset: 0.0 });
     node

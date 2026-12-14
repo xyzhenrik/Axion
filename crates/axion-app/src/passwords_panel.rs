@@ -1727,7 +1727,10 @@ mod tests {
             let frame = crate::settings::panel_frame(&tokens, glam::Vec2::from(self.window));
             state.narrow = frame.w < config.controls.passwords.compact_below_width;
             self.ui.frame(info, |ui| {
-                ui.modal_panel(PANEL, &mut true, frame, tokens.radius, |ui| screen(ui, state, &model, config))
+                ui.modal_panel(PANEL, &mut true, frame, tokens.radius, |ui| {
+                    ui.a11y_label_parent(tr("Passwords"));
+                    screen(ui, state, &model, config)
+                })
             });
             let messages: Vec<Msg> = self.ui.drain_messages().collect();
             let mut outcomes = Vec::new();

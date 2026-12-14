@@ -103,6 +103,13 @@ impl<M> Ui<M> {
         self.a11y_mut(node).name = Some(range);
     }
 
+    /// Names the widget whose children are being built now (a modal panel from inside its
+    /// content: `ui.modal_panel(.., |ui| { ui.a11y_label_parent(tr("Settings")); .. })`).
+    pub fn a11y_label_parent(&mut self, text: &str) {
+        let node = NodeId(self.parents.last().copied().unwrap_or(0));
+        self.set_a11y_label(node, text);
+    }
+
     /// The text value of `node` (text fields; control authors).
     pub fn set_a11y_value(&mut self, node: NodeId, text: &str) {
         let range = self.push_text(text);
@@ -650,6 +657,7 @@ mod tests {
         password: String,
         blocking: bool,
         borders: bool,
+        restore: bool,
         selected: u32,
         sheet: bool,
     }
@@ -660,6 +668,7 @@ mod tests {
             password: "hunter2".into(),
             blocking: true,
             borders: false,
+            restore: false,
             selected: 1,
             sheet: false,
         }
@@ -686,6 +695,7 @@ mod tests {
             ui.switch("blocking", &mut m.blocking).a11y_label("Block trackers");
             ui.checkbox("borders", &mut m.borders, "Show borders");
             ui.secure_field("password", &mut m.password);
+            ui.form_switch("restore", "Reopen all windows", &mut m.restore);
             // Pure layout: left out, its children move up.
             ui.row("spacer-row", |ui| {
                 ui.label("Status: ready");
@@ -805,6 +815,10 @@ mod tests {
         assert_eq!(check.role(), accesskit::Role::CheckBox);
         assert_eq!(check.label(), Some("Show borders"));
         assert_eq!(check.toggled(), Some(Toggled::False));
+        // A form row's only control is named by the row's title, which is not read twice.
+        let restore = node(&t, "form/restore/controls/switch");
+        assert_eq!(restore.label(), Some("Reopen all windows"));
+        assert!(!text.contains("value=\"Reopen all windows\""), "{text}");
         let password = node(&t, "form/password");
         assert_eq!(password.role(), accesskit::Role::PasswordInput);
         assert_eq!(password.value(), None, "a password is never exposed");

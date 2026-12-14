@@ -357,6 +357,8 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, PicturePicker<'a, T, M>> {
             changed(self.ui(), msg);
         }
         let selected = *self.widget_mut().value == value;
+        // Screen readers: the chosen card is the checked choice.
+        self.ui().set_a11y_toggled(item, selected);
         let radio = self.widget_mut().radio;
         self.ui().with_parent(item, |ui| {
             let frame = ui.arena.children(item.0).next().map(NodeId);
@@ -463,6 +465,9 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
         let colors = self.ui().theme().theme.colors;
         let d = tokens.dot_size;
         let captions = self.widget_mut().captions;
+        // Screen readers: each dot is a named choice, the chosen one checked.
+        let was_chosen = *self.widget_mut().value == value;
+        let name = self.ui().push_text(label);
         let (slot, clicked) = self.ui().with_parent(parent, |ui| {
             let slot = ui.add_node(&("dot", index));
             let style = ui.style_mut(slot);
@@ -478,7 +483,9 @@ impl<'a, M, T: PartialEq + Clone> Builder<'_, M, AccentDots<'a, T, M>> {
                 let dot = ui.add_node(&"swatch");
                 let n = ui.node_mut(dot);
                 n.sense |= Sense::CLICK | Sense::FOCUS;
-                n.role = Role::Toggle;
+                n.role = Role::Radio;
+                n.a11y.toggled = Some(was_chosen);
+                n.a11y.name = Some(name);
                 n.corner = Corner::Circle;
                 n.clip = true;
                 let style = ui.style_mut(dot);

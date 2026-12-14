@@ -486,8 +486,44 @@ impl<M> Builder<'_, M, FormRow> {
     }
 }
 
+/// The interactive nodes under `id` (not looking inside them), at most `limit`.
+fn controls_under<M>(ui: &Ui<M>, id: u32, out: &mut Vec<u32>, limit: usize) {
+    for child in ui.arena.children(id) {
+        if out.len() >= limit {
+            return;
+        }
+        let n = ui.arena.node(child);
+        if n.a11y.hidden {
+            continue;
+        }
+        if n.sense.contains(Sense::FOCUS) || n.sense.contains(Sense::CLICK) {
+            out.push(child);
+        } else {
+            controls_under(ui, child, out, limit);
+        }
+    }
+}
+
 impl<M> Widget<M> for FormRow {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
+        // Screen readers: a row's only control is named by the row's title (a switch, a
+        // pop-up button, a field), and the title is not read a second time beside it.
+        let mut controls = Vec::new();
+        controls_under(ui, self.controls.0, &mut controls, 2);
+        let title =
+            ui.arena.children(self.title.0).find(|&c| ui.arena.node(c).role == Role::Label).and_then(|c| {
+                ui.arena.ops(c).find_map(|op| match op {
+                    PaintOp::Text { start, end, .. } => Some((c, (start, end))),
+                    _ => None,
+                })
+            });
+        if let ([control], Some((label, range))) = (controls.as_slice(), title) {
+            let a = &mut ui.arena.node_mut(*control).a11y;
+            if a.name.is_none() || a.name == a.placeholder {
+                a.name = Some(range);
+                ui.arena.node_mut(label).a11y.hidden = true;
+            }
+        }
         let m = metrics(ui);
         if self.centered {
             // No title column: the controls are centred in the whole row.

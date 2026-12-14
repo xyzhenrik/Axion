@@ -923,6 +923,7 @@ fn row_with_sense(
         Some(room) => super::tab_bar::ellipsized(ui, spec.label, TextRole::Chrome, spec.emphasized, room),
         None => spec.label.to_owned(),
     };
+    let is_tab = key.0 == "tab";
     let tooltip = spec.tooltip.then(|| spec.label.to_owned());
     let row = ui
         .row(key, |ui| {
@@ -1018,9 +1019,9 @@ fn row_with_sense(
         // Keyboard users reach every row with Tab (Space or Return opens it); screen readers
         // read a tab's row as a tab of the list, with its whole title.
         .focusable()
-        .role(if key.0 == "tab" { Role::Tab } else { Role::Button })
+        .role(if is_tab { Role::Tab } else { Role::Button })
         .a11y_label(spec.label);
-    let row = if spec.selected || key.0 == "tab" { row.a11y_selected(spec.selected) } else { row };
+    let row = if spec.selected || is_tab { row.a11y_selected(spec.selected) } else { row };
     let row = if placeholder { row.opacity(tokens.drag_placeholder_opacity) } else { row };
     match tooltip {
         Some(text) => row.tooltip(&text).response(),
