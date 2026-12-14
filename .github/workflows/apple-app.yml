@@ -18,8 +18,8 @@ on:
       runner:
         description: "macOS runner image (macos-26 shows real Liquid Glass)"
         type: choice
-        default: macos-15
-        options: [macos-15, macos-26]
+        default: macos-26
+        options: [macos-26, macos-15]
       xcode:
         description: "Xcode app to select (empty: the newest installed)"
         type: string
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   app:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
