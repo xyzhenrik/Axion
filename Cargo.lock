@@ -973,6 +973,7 @@ dependencies = [
  "axion-config",
  "axion-i18n",
  "axion-store",
+ "serde_json",
  "thiserror 2.0.21",
  "uniffi",
 ]
