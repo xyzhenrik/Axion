@@ -14,7 +14,7 @@ spec in the local docs).
 | `Frameworks/AxionCore.xcframework` | `libaxion_ffi.a` + header + module map (not committed) |
 | `Sources/AxionKit/` | Swift wrappers with plain Swift types; the only target importing `AxionFFI` |
 | `Sources/AxionUI/` | shared SwiftUI: `BrowserModel`, address field + suggestions, tab bar, start page, sidebar, Settings from the schema, `PageHost` |
-| `Sources/AxionMac/` | the macOS app: scenes, toolbar, launch options, CI window capture |
+| `Sources/AxionMac/` | the macOS app: scenes, toolbar, launch options, demo data, CI capture mode |
 | `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, `tr`) |
 | `scripts/build-core.sh` | Rust static library, Swift bindings, xcframework |
 | `scripts/bundle-app.sh` | `swift build` + `build/Axion.app` (ad-hoc signed) |
@@ -47,10 +47,13 @@ gh run download RUN_ID -n axion-mac-build-logs -D logs
 
 Artifacts:
 - `axion-mac-screenshots`: per run `light-main`, `light-settings`, `dark-main`, `dark-settings`,
-  `light-page` (example.org loaded) in German and `en-light-settings` in English. Each has
-  `NAME-N-TITLE.png` (`screencapture` of the window, faithful), `NAME-N-TITLE-inapp.png` (drawn
-  by the app; works without screen-recording permission, materials may look flat),
-  `NAME-fullscreen.png` and `NAME-app.log`.
+  `light-page` (example.org loaded) in German and `en-light-settings` in English. The app draws
+  its own windows (capture mode, no screen-recording permission needed) and quits by itself:
+  `NAME-N-TITLE-cgwindow.png` (the window server's image of the window, faithful),
+  `NAME-N-TITLE-inapp.png` (`cacheDisplay`, materials and web content may look flat),
+  `NAME-N-TITLE-layer.png` (layer tree, a second opinion), `NAME-capture.log` (every step) and
+  `NAME-app.log`. `NAME-N-TITLE.png` and `NAME-fullscreen.png` come from `screencapture` and are
+  only there when the runner allows it. The logs are also printed in the job log.
 - `axion-mac-build-logs`: `swift-build.log`, `swift-test.log`, `xcodebuild.log` (the xcodebuild
   step may fail without failing the job; SwiftPM is the gate).
 - `axion-mac-app`: `Axion-debug.zip`, the ad-hoc signed debug app to try on a Mac
@@ -73,7 +76,7 @@ open apple/build/Axion.app
 
 App options (all optional): `--lang de`, `--appearance light|dark`, `--open-settings`,
 `--seed-demo`, `--url URL`, `--capture-dir DIR` (+ `--capture-after S`, `--capture-prefix P`,
-`--quit-after-capture`). The profile lives in `~/Library/Application Support/Axion/Profile`
+`--capture-linger S`, `--capture-timeout S`; see `LaunchOptions.swift`). The profile lives in `~/Library/Application Support/Axion/Profile`
 unless `AXION_PROFILE_DIR` / `AXION_CONFIG_DIR` point elsewhere (use throwaway ones for tests).
 
 ## Not done yet (phase 1 limits)

@@ -83,15 +83,32 @@ jobs:
           xcodebuild -scheme AxionMac -destination 'platform=macOS' \
             -derivedDataPath ../build/xcode build 2>&1 | tee ../build-logs/xcodebuild.log
 
+      # Every shot runs even when one fails; the app's logs are printed into the job log by
+      # capture.sh and uploaded with the shots below. The step fails if any shot produced no PNG.
       - name: Screenshots
+        timeout-minutes: 20
         run: |
           app=apple/build/Axion.app
-          apple/scripts/capture.sh "$app" shots light-main light
-          apple/scripts/capture.sh "$app" shots light-settings light --open-settings
-          apple/scripts/capture.sh "$app" shots dark-main dark
-          apple/scripts/capture.sh "$app" shots dark-settings dark --open-settings
-          apple/scripts/capture.sh "$app" shots light-page light --url https://example.org/
-          AXION_CAPTURE_LANG=en apple/scripts/capture.sh "$app" shots en-light-settings light --open-settings
+          mkdir -p shots
+          failed=0
+          apple/scripts/capture.sh "$app" shots light-main light || failed=1
+          apple/scripts/capture.sh "$app" shots light-settings light --open-settings || failed=1
+          apple/scripts/capture.sh "$app" shots dark-main dark || failed=1
+          apple/scripts/capture.sh "$app" shots dark-settings dark --open-settings || failed=1
+          apple/scripts/capture.sh "$app" shots light-page light --url https://example.org/ || failed=1
+          AXION_CAPTURE_LANG=en apple/scripts/capture.sh "$app" shots en-light-settings light --open-settings || failed=1
+          ls -l shots
+          exit "$failed"
+
+      - name: Print the capture logs
+        if: always()
+        run: |
+          for f in shots/*-capture.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
 
       - name: Zip the app
         if: always()
