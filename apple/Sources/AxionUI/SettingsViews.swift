@@ -1,8 +1,10 @@
 import AxionKit
 import SwiftUI
 
-/// The Settings window, laid out like System Settings: a sidebar of categories with a search
-/// field, and a grouped form per category. Every row is generated from the core's schema.
+/// The Settings window, laid out like System Settings: a sidebar of panes with a search field,
+/// and a grouped form per pane. Every row is generated from the core's schema (labels, boxes,
+/// pickers and ranges come from `axion-config`); values are read from and saved to the account's
+/// `config.toml` through the core.
 public struct SettingsRootView: View {
     @Bindable var model: SettingsModel
     @Environment(\.localizer) private var t
@@ -35,31 +37,56 @@ public struct SettingsRootView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 520)
+        .onAppear { model.reloadFromDisk() }
     }
 }
 
-/// One category: the section's own keys first, then a box per nested table.
+/// One pane: its boxes, the keyboard shortcuts on Keyboard, and on Advanced the keys without a
+/// written label behind "Show All Keys".
 struct SettingsPane: View {
-    let model: SettingsModel
+    @Bindable var model: SettingsModel
     let section: SettingSection
     @Environment(\.localizer) private var t
 
     var body: some View {
         Form {
-            Section {
-                Text("PREVIEW: values are the defaults from the core schema; changes are not saved yet.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let error = model.storeError {
+                Section {
+                    Label(t("The settings file could not be read. Changes are not saved."), systemImage: "exclamationmark.triangle")
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let error = model.lastError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                }
             }
             ForEach(section.groups) { group in
+                SettingsBox(model: model, group: group)
+            }
+            if section.id == "keyboard" {
+                ShortcutList(model: model)
+            }
+            if !section.rawGroups.isEmpty {
                 Section {
-                    ForEach(group.entries) { entry in
-                        SettingRow(model: model, entry: entry)
+                    Toggle(t("Show All Keys"), isOn: $model.showAllKeys)
+                } footer: {
+                    Text(t("Every key of config.toml, by its name."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if model.showAllKeys {
+                    ForEach(section.rawGroups) { group in
+                        SettingsBox(model: model, group: group)
                     }
-                } header: {
-                    if !group.title.isEmpty {
-                        Text(t(group.title))
-                    }
+                }
+            }
+            if section.id == "advanced" && !model.removedKeys.isEmpty {
+                Section(t("Removed settings")) {
+                    Text(model.removedKeys.joined(separator: ", "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -68,7 +95,49 @@ struct SettingsPane: View {
     }
 }
 
-/// A row generated from a schema entry: a switch, a number or text field, or a read-only value.
+/// A box of rows with its header.
+private struct SettingsBox: View {
+    let model: SettingsModel
+    let group: SettingGroup
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        Section {
+            ForEach(group.entries) { entry in
+                SettingRow(model: model, entry: entry)
+            }
+        } header: {
+            if !group.title.isEmpty {
+                Text(t(group.title))
+            }
+        }
+    }
+}
+
+/// The app's keyboard shortcuts from the core's keymap (Settings › Keyboard lists them; they are
+/// changed in `config.toml`'s `[keymap]` for now).
+private struct ShortcutList: View {
+    let model: SettingsModel
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        ForEach(Array(model.shortcutGroups.enumerated()), id: \.offset) { _, group in
+            Section(t(group.title)) {
+                ForEach(group.shortcuts) { shortcut in
+                    LabeledContent(shortcut.title(t)) {
+                        Text(shortcut.chord?.symbols ?? "-")
+                            .monospaced()
+                            .foregroundStyle(.secondary)
+                    }
+                    .help(shortcut.action)
+                }
+            }
+        }
+    }
+}
+
+/// A row generated from a schema entry: a picker, switch, slider, number or text field, or a
+/// read-only value.
 struct SettingRow: View {
     let model: SettingsModel
     let entry: SettingEntry
@@ -76,46 +145,41 @@ struct SettingRow: View {
 
     var body: some View {
         row
+            .disabled(!model.isWritable)
             .help(entry.key)
             .contextMenu {
-                Button(t("Reset")) { model.set(entry, entry.defaultValue) }
-                    .disabled(!model.isEdited(entry))
+                Button(t("Reset")) { model.reset(entry) }
+                    .disabled(!model.isEdited(entry) || !model.isWritable)
             }
+    }
+
+    private var label: String {
+        entry.labeled ? t(entry.label) : entry.label
     }
 
     @ViewBuilder
     private var row: some View {
-        let label = t(entry.label)
-        switch entry.kind {
-        case .bool:
-            Toggle(label, isOn: boolBinding)
-        case .int:
-            LabeledContent(label) {
-                TextField(label, value: intBinding, format: .number)
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 110)
-            }
-        case .float:
-            LabeledContent(label) {
-                TextField(label, value: doubleBinding, format: .number.precision(.fractionLength(0...3)))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 110)
-            }
-        case .string:
-            LabeledContent(label) {
-                TextField(label, text: stringBinding)
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(minWidth: 160, maxWidth: 320)
-            }
-        case .list, .map, .optional:
-            LabeledContent(label) {
-                Text(summary)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        if !entry.choices.isEmpty {
+            ChoiceRow(model: model, entry: entry, label: label)
+        } else {
+            switch entry.kind {
+            case .bool:
+                Toggle(label, isOn: boolBinding)
+            case .int, .float:
+                if let range = entry.range {
+                    SliderRow(model: model, entry: entry, label: label, range: range)
+                } else {
+                    NumberRow(model: model, entry: entry, label: label)
+                }
+            case .string:
+                TextRow(model: model, entry: entry, label: label)
+            case .list, .map, .optional:
+                LabeledContent(label) {
+                    Text(summary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
         }
     }
@@ -130,6 +194,109 @@ struct SettingRow: View {
             get: { model.value(entry).boolValue ?? false },
             set: { model.set(entry, .bool($0)) })
     }
+}
+
+/// A pop-up of the values the core lists for the key (a value outside them shows as itself).
+private struct ChoiceRow: View {
+    let model: SettingsModel
+    let entry: SettingEntry
+    let label: String
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        Picker(label, selection: selection) {
+            ForEach(Array(entry.choices.enumerated()), id: \.offset) { index, choice in
+                Text(t(choice.label)).tag(index)
+            }
+            if current == nil {
+                Text(model.value(entry).summary).tag(-1)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+
+    private var current: Int? {
+        let value = model.value(entry)
+        return entry.choices.firstIndex { $0.value.sameValue(as: value) }
+    }
+
+    private var selection: Binding<Int> {
+        Binding(
+            get: { current ?? -1 },
+            set: { index in
+                guard entry.choices.indices.contains(index) else { return }
+                model.set(entry, entry.choices[index].value)
+            })
+    }
+}
+
+/// A slider over the core's range; the value is saved when the drag ends.
+private struct SliderRow: View {
+    let model: SettingsModel
+    let entry: SettingEntry
+    let label: String
+    let range: SettingRange
+    @State private var draft: Double? = nil
+
+    var body: some View {
+        let shown = draft ?? model.value(entry).doubleValue ?? range.min
+        LabeledContent(label) {
+            HStack(spacing: 10) {
+                Slider(
+                    value: Binding(get: { shown }, set: { draft = $0 }),
+                    in: range.min...max(range.max, range.min + range.step),
+                    step: range.step,
+                    onEditingChanged: { editing in
+                        if !editing, let value = draft {
+                            commit(value)
+                            draft = nil
+                        }
+                    }
+                )
+                .frame(minWidth: 140, maxWidth: 220)
+                Text(Self.format(shown, step: range.step))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, alignment: .trailing)
+            }
+        }
+    }
+
+    private func commit(_ value: Double) {
+        if entry.kind == .int {
+            model.set(entry, .int(Int64(value.rounded())))
+        } else {
+            model.set(entry, .float(value))
+        }
+    }
+
+    static func format(_ value: Double, step: Double) -> String {
+        let digits = step >= 1 ? 0 : (step >= 0.1 ? 1 : 2)
+        return String(format: "%.\(digits)f", value)
+    }
+}
+
+/// A number field; the value is saved when editing ends (Return or leaving the field).
+private struct NumberRow: View {
+    let model: SettingsModel
+    let entry: SettingEntry
+    let label: String
+
+    var body: some View {
+        LabeledContent(label) {
+            if entry.kind == .int {
+                TextField(label, value: intBinding, format: .number)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 110)
+            } else {
+                TextField(label, value: doubleBinding, format: .number.precision(.fractionLength(0...3)))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 110)
+            }
+        }
+    }
 
     private var intBinding: Binding<Int> {
         Binding(
@@ -142,11 +309,40 @@ struct SettingRow: View {
             get: { model.value(entry).doubleValue ?? 0 },
             set: { model.set(entry, .float($0)) })
     }
+}
 
-    private var stringBinding: Binding<String> {
-        Binding(
-            get: { model.value(entry).stringValue ?? "" },
-            set: { model.set(entry, .string($0)) })
+/// A text field; the text is saved on Return or when the field loses focus.
+private struct TextRow: View {
+    let model: SettingsModel
+    let entry: SettingEntry
+    let label: String
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        LabeledContent(label) {
+            TextField(label, text: $draft)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(minWidth: 160, maxWidth: 320)
+                .focused($focused)
+                .onSubmit(commit)
+                .onChange(of: focused) {
+                    if !focused { commit() }
+                }
+        }
+        .onAppear { draft = stored }
+        .onChange(of: stored) {
+            if !focused { draft = stored }
+        }
+    }
+
+    private var stored: String { model.value(entry).stringValue ?? "" }
+
+    private func commit() {
+        guard draft != stored else { return }
+        model.set(entry, .string(draft))
+        draft = stored
     }
 }
 
@@ -163,26 +359,22 @@ struct SectionIcon: View {
             .background(style.color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 
+    /// Per pane (`SettingCategory.id`).
     static func style(_ section: String) -> (symbol: String, color: Color) {
         switch section {
         case "general": return ("gearshape", .gray)
-        case "home": return ("house", .blue)
-        case "appearance", "ui", "toolbar", "window", "sidebar": return ("paintbrush", .indigo)
-        case "privacy", "permissions", "security", "safe_browsing": return ("hand.raised", .blue)
-        case "shields": return ("shield", .orange)
-        case "network": return ("network", .blue)
+        case "appearance": return ("paintbrush", .indigo)
         case "tabs": return ("square.on.square", .teal)
-        case "media", "playlist": return ("play.rectangle", .pink)
-        case "downloads": return ("arrow.down.circle", .blue)
-        case "passwords", "passkeys", "autofill": return ("key", .gray)
-        case "accounts", "sync": return ("person.crop.circle", .blue)
-        case "history", "data", "import": return ("clock", .gray)
-        case "search_everything", "address", "find", "command_palette": return ("magnifyingglass", .gray)
-        case "reader", "translation", "pdf", "print": return ("doc.text", .brown)
-        case "hardware": return ("cpu", .gray)
-        case "updates": return ("arrow.triangle.2.circlepath", .green)
-        case "extensions": return ("puzzlepiece.extension", .purple)
-        case "input", "zoom", "clipboard": return ("keyboard", .gray)
+        case "start-page": return ("house", .blue)
+        case "privacy": return ("hand.raised", .blue)
+        case "passwords": return ("key", .gray)
+        case "websites": return ("globe", .green)
+        case "media": return ("play.rectangle", .pink)
+        case "search": return ("magnifyingglass", .gray)
+        case "keyboard": return ("keyboard", .gray)
+        case "account": return ("person.crop.circle", .blue)
+        case "about": return ("info.circle", .gray)
+        case "advanced": return ("slider.horizontal.3", .gray)
         default: return ("slider.horizontal.3", .gray)
         }
     }

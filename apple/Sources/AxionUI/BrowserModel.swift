@@ -36,9 +36,15 @@ public final class BrowserModel {
     public private(set) var history: [HistoryItem] = []
     /// The last error from the core, shown in the window (nil when everything worked).
     public var errorMessage: String? = nil
+    /// Goes up each time something asks for the address field (the "focus address bar"
+    /// shortcut); the field takes the focus when it changes.
+    public private(set) var addressFocusRequest = 0
+    /// Addresses of closed tabs, the last closed last ("reopen closed tab").
+    public private(set) var closedTabs: [URL] = []
 
     public let profile: AxionProfile?
-    public let searchTemplate: String
+    /// The search URL (`general.search_url`; `{}` is the query).
+    public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
     private let makeHost: @MainActor () -> any PageHost
 
@@ -85,6 +91,7 @@ public final class BrowserModel {
 
     public func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if let url = tabs[index].page.url { closedTabs.append(url) }
         hosts[id]?.stopLoading()
         hosts[id] = nil
         tabs.remove(at: index)
@@ -94,6 +101,47 @@ public final class BrowserModel {
             selectedTabID = tabs[min(index, tabs.count - 1)].id
             syncAddress()
         }
+    }
+
+    /// Closes the selected tab.
+    public func closeSelectedTab() {
+        if let id = selectedTabID { close(id) }
+    }
+
+    /// Opens the last closed tab again.
+    public func reopenClosedTab() {
+        guard let url = closedTabs.popLast() else { return }
+        newTab(url: url)
+    }
+
+    /// The next tab (after the last: the first).
+    public func selectNextTab() {
+        selectTab(offset: 1)
+    }
+
+    /// The previous tab (before the first: the last).
+    public func selectPreviousTab() {
+        selectTab(offset: -1)
+    }
+
+    private func selectTab(offset: Int) {
+        guard !tabs.isEmpty, let index = tabs.firstIndex(where: { $0.id == selectedTabID }) else { return }
+        select(tabs[(index + offset + tabs.count) % tabs.count].id)
+    }
+
+    /// The n-th tab (1-based); nothing when there are fewer.
+    public func selectTab(number: Int) {
+        guard number >= 1, number <= tabs.count else { return }
+        select(tabs[number - 1].id)
+    }
+
+    public func selectLastTab() {
+        if let last = tabs.last { select(last.id) }
+    }
+
+    /// Asks the address field to take the focus.
+    public func focusAddressField() {
+        addressFocusRequest += 1
     }
 
     private func host(for id: UUID) -> any PageHost {
@@ -146,6 +194,21 @@ public final class BrowserModel {
 
     public func goBack() { selectedHost?.goBack() }
     public func goForward() { selectedHost?.goForward() }
+
+    public var canGoBack: Bool { selectedTab?.page.canGoBack == true }
+    public var canGoForward: Bool { selectedTab?.page.canGoForward == true }
+    /// A page is shown (the start page has nothing to reload).
+    public var canReload: Bool { selectedTab?.isStartPage == false }
+    public var isLoading: Bool { selectedTab?.page.isLoading == true }
+
+    public func reload() {
+        guard canReload else { return }
+        selectedHost?.reload()
+    }
+
+    public func stopLoading() {
+        selectedHost?.stopLoading()
+    }
 
     public func reloadOrStop() {
         guard selectedTab?.isStartPage == false, let host = selectedHost else { return }

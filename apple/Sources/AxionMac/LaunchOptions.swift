@@ -5,6 +5,8 @@ import Foundation
 ///   --lang CODE            interface language (default: the system's preferred language)
 ///   --appearance light|dark
 ///   --open-settings        open the Settings window after launch
+///   --settings-pane ID     the pane Settings opens on (`general`, `tabs`, `start-page`, ...)
+///   --show-all-keys        Advanced also lists the keys without a written label
 ///   --seed-demo            add demo bookmarks and history to an empty profile
 ///   --url URL              open URL in the first tab
 ///   --capture-dir DIR      capture mode: draw the windows into PNGs in DIR, log every step to
@@ -19,6 +21,8 @@ struct LaunchOptions: Sendable {
     var language: String?
     var appearance: String?
     var openSettings = false
+    var settingsPane: String?
+    var showAllKeys = false
     var seedDemo = false
     var url: URL?
     var captureDirectory: URL?
@@ -51,6 +55,8 @@ struct LaunchOptions: Sendable {
             case "--lang": language = next()
             case "--appearance": appearance = next()
             case "--open-settings": openSettings = true
+            case "--settings-pane": settingsPane = next()
+            case "--show-all-keys": showAllKeys = true
             case "--seed-demo": seedDemo = true
             case "--url": url = next().flatMap(URL.init(string:))
             case "--capture-dir": captureDirectory = next().map { URL(fileURLWithPath: $0, isDirectory: true) }

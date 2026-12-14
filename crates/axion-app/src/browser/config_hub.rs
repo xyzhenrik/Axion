@@ -186,69 +186,9 @@ impl ConfigHub {
 }
 
 /// `ours` with only the keys it changed against `base` applied onto `theirs` (a three-way
-/// merge by key; lists and other values are taken whole). If the result is not valid
-/// settings, `ours` (as before the merge existed).
+/// merge by key, see [`axion_config::merge_edits`]).
 pub(crate) fn merge_edits(base: &Config, ours: &Config, theirs: &Config) -> Config {
-    fn table(config: &Config) -> Option<toml::Table> {
-        toml::Table::try_from(config).inspect_err(|e| tracing::warn!("settings as TOML failed: {e}")).ok()
-    }
-    /// The changes from `base` to `ours`: `Some` sets a key, `None` removes it.
-    fn diff(
-        base: &toml::Table,
-        ours: &toml::Table,
-        path: &mut Vec<String>,
-        out: &mut Vec<(Vec<String>, Option<toml::Value>)>,
-    ) {
-        for (key, value) in ours {
-            path.push(key.clone());
-            match (base.get(key), value) {
-                (Some(toml::Value::Table(b)), toml::Value::Table(o)) => diff(b, o, path, out),
-                (Some(b), o) if b == o => {}
-                (_, o) => out.push((path.clone(), Some(o.clone()))),
-            }
-            path.pop();
-        }
-        for key in base.keys().filter(|k| !ours.contains_key(*k)) {
-            path.push(key.clone());
-            out.push((path.clone(), None));
-            path.pop();
-        }
-    }
-    fn apply(target: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
-        let Some((last, parents)) = path.split_last() else { return };
-        let mut at = target;
-        for key in parents {
-            let entry = at.entry(key.clone()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
-            if !entry.is_table() {
-                *entry = toml::Value::Table(toml::Table::new());
-            }
-            let Some(next) = entry.as_table_mut() else { return };
-            at = next;
-        }
-        match value {
-            Some(value) => {
-                at.insert(last.clone(), value);
-            }
-            None => {
-                at.remove(last);
-            }
-        }
-    }
-    let (Some(base), Some(ours_table), Some(mut merged)) = (table(base), table(ours), table(theirs)) else {
-        return ours.clone();
-    };
-    let mut changes = Vec::new();
-    diff(&base, &ours_table, &mut Vec::new(), &mut changes);
-    for (path, value) in changes {
-        apply(&mut merged, &path, value);
-    }
-    match toml::Value::Table(merged).try_into::<Config>() {
-        Ok(config) => config,
-        Err(e) => {
-            tracing::warn!("merging the settings of two windows failed ({e}); the later window's win");
-            ours.clone()
-        }
-    }
+    axion_config::merge_edits(base, ours, theirs)
 }
 
 #[cfg(test)]

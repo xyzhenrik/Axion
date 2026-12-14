@@ -1,7 +1,8 @@
 //! UniFFI bindings of Axion's UI-free core, for the native SwiftUI apps (macOS, iOS, iPadOS).
 //!
-//! This is the first slice: a [`Profile`] (the bookmarks and history database plus the search
-//! index over it), the settings schema as JSON, and the interface translations. More of the
+//! Exported so far: a [`Profile`] (the bookmarks and history database plus the search index over
+//! it), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
+//! labels as JSON, the keyboard shortcuts, and the interface translations. More of the
 //! core (shields, vault, sync, tabs planner) follows the same pattern: a thin wrapper type with
 //! plain records, errors through [`FfiError`], no UI or windowing types in the signatures.
 //!
@@ -15,6 +16,13 @@ use axion_config::{Config, ConfigPaths};
 use axion_i18n::Language;
 use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
+
+mod settings;
+
+pub use settings::{
+    LoadIssues, MacChordRecord, SettingPair, SettingValue, Settings, ShortcutRecord, config_categories_json,
+    default_shortcuts,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -31,9 +39,12 @@ pub enum FfiError {
     /// `config.toml` could not be read or parsed.
     #[error("config: {message}")]
     Config { message: String },
-    /// An argument was not usable (an empty address, an unknown id).
+    /// An argument was not usable (an empty address, an unknown id, a value a setting refuses).
     #[error("invalid input: {message}")]
     InvalidInput { message: String },
+    /// `config.toml` has settings Axion does not know (dotted paths).
+    #[error("unknown settings: {}", keys.join(", "))]
+    UnknownSettings { keys: Vec<String> },
 }
 
 impl From<axion_store::StoreError> for FfiError {
@@ -136,7 +147,8 @@ struct SearchState {
 pub struct Profile {
     store: Mutex<Store>,
     search: Mutex<SearchState>,
-    config: Config,
+    config_paths: ConfigPaths,
+    config: Mutex<Config>,
 }
 
 #[uniffi::export]
@@ -145,7 +157,8 @@ impl Profile {
     /// `config_dir/config.toml` (missing file: the defaults).
     #[uniffi::constructor]
     pub fn open(profile_dir: String, config_dir: String) -> Result<Arc<Self>, FfiError> {
-        let config = axion_config::load_config(&ConfigPaths::in_dir(config_dir.into()))?;
+        let config_paths = ConfigPaths::in_dir(config_dir.into());
+        let config = axion_config::load_config(&config_paths)?;
         let timeout = std::time::Duration::from_millis(u64::from(config.data.db_busy_timeout_ms));
         let path = Path::new(&profile_dir).join(DATABASE_FILE);
         let store = Store::open_with_busy_timeout(&path, timeout)?;
@@ -157,8 +170,17 @@ impl Profile {
                 syncer: Syncer::new(),
                 index: SearchIndex::new(),
             }),
-            config,
+            config_paths,
+            config: Mutex::new(config),
         }))
+    }
+
+    /// Reads `config.toml` again, after [`Settings`] saved a change (the search limits and the
+    /// ranking come from it).
+    pub fn reload_config(&self) -> Result<(), FfiError> {
+        let config = axion_config::load_config(&self.config_paths)?;
+        *lock(&self.config) = config;
+        Ok(())
     }
 
     /// All bookmarks, in their order.
@@ -204,14 +226,15 @@ impl Profile {
     /// same index), ranked; at most `search_everything.max_results` hits, each section at most
     /// `search_everything.per_section`.
     pub fn search_everything(&self, query: String) -> Result<Vec<SearchHit>, FfiError> {
-        let settings = &self.config.search_everything;
+        let config = lock(&self.config).clone();
+        let settings = &config.search_everything;
         let mut state = lock(&self.search);
         let SearchState { store, syncer, index } = &mut *state;
         syncer.sync(store, index)?;
         let sources = Sources::NONE.with(Source::Bookmark, true).with(Source::History, true);
         let params = Params {
             now: now(),
-            half_life_days: self.config.address.suggest_half_life_days,
+            half_life_days: config.address.suggest_half_life_days,
             per_source: settings.per_section as usize,
             sources,
         };
@@ -242,9 +265,12 @@ fn history_records(entries: Vec<axion_store::HistoryEntry>) -> Vec<HistoryRecord
         .collect()
 }
 
-/// The settings schema as a JSON array: `{key, section, kind, default, label}` per key
-/// (`kind` is `bool`, `int`, `float`, `string`, `list`, `map` or `optional`). Every frontend
-/// renders the same keys from this.
+/// The settings schema as a JSON array, one object per key: `key`, `section`, `kind` (`bool`,
+/// `int`, `float`, `string`, `list`, `map` or `optional`), `default`, `label` (English, a catalog
+/// key when `labeled`), `labeled`, `category` (a pane of [`config_categories_json`]; empty: not
+/// a form setting), `group` (English box title), `choices` (`[{value, label}]` for pickers),
+/// `range` (`{min, max, step}` or null) and `desktop_only`. Every frontend renders the same keys
+/// from this.
 #[uniffi::export]
 pub fn config_schema_json() -> String {
     axion_config::schema_json()

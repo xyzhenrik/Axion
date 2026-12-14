@@ -32,17 +32,6 @@ public struct AddressField: View {
                     model.addressEdited()
                 }
                 .accessibilityLabel(t("Search or enter website name"))
-            if model.selectedTab?.isStartPage == false {
-                Button {
-                    model.reloadOrStop()
-                } label: {
-                    Image(systemName: isLoading ? "xmark" : "arrow.clockwise")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(isLoading ? t("Stop") : t("Reload"))
-            }
         }
         .padding(.horizontal, 12)
         .frame(height: 30)
@@ -51,6 +40,9 @@ public struct AddressField: View {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
         }
         .frame(minWidth: 240, idealWidth: 520, maxWidth: 680)
+        .onChange(of: model.addressFocusRequest) {
+            focused = true
+        }
         .onChange(of: focused) {
             if focused {
                 model.isEditingAddress = true
@@ -69,8 +61,6 @@ public struct AddressField: View {
             }
         #endif
     }
-
-    private var isLoading: Bool { model.selectedTab?.page.isLoading ?? false }
 
     private var leadingSymbol: String {
         if focused || model.selectedTab?.isStartPage != false { return "magnifyingglass" }

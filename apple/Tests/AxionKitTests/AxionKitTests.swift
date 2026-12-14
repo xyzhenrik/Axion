@@ -78,33 +78,150 @@ final class SettingsSchemaTests: XCTestCase {
     func testTheCoreSchemaDecodes() throws {
         let schema = try SettingsSchema.load()
         XCTAssertGreaterThan(schema.entries.count, 100)
-        XCTAssertNotNil(schema.sections.first { $0.id == "tabs" })
-        XCTAssertNil(schema.sections.first { $0.id == "theme" }, "rendering tokens are hidden")
+        XCTAssertEqual(schema.sections.first?.id, "general", "panes come in the core's order")
+        let tabs = try XCTUnwrap(schema.sections.first { $0.id == "tabs" })
+        XCTAssertEqual(tabs.title, "Tabs")
+        XCTAssertTrue(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.freeze_after_minutes" })
+        XCTAssertFalse(
+            schema.sections.flatMap { $0.groups + $0.rawGroups }.flatMap(\.entries).contains { $0.section == "theme" },
+            "rendering tokens are not shown")
+        let pause = try XCTUnwrap(schema.entry("tabs.freeze_after_minutes"))
+        XCTAssertEqual(pause.label, "Pause tabs after")
+        XCTAssertTrue(pause.labeled)
+        XCTAssertNotNil(pause.range)
+        let theme = try XCTUnwrap(schema.entry("appearance.theme"))
+        XCTAssertEqual(theme.choices.map(\.label), ["Light", "Dark", "Auto"])
         let search = try XCTUnwrap(schema.entry("general.search_url"))
         XCTAssertEqual(search.kind, .string)
         XCTAssertEqual(search.defaultValue.stringValue, AddressInput.defaultSearchTemplate)
         XCTAssertTrue(schema.entries.contains { $0.kind == .bool && $0.defaultValue.boolValue != nil })
+        // The Mac app leaves out keys of the Linux and Windows interface.
+        XCTAssertFalse(schema.sections.flatMap(\.groups).flatMap(\.entries).contains { $0.key == "window.decorations" })
+        // German names come from the catalog.
+        XCTAssertEqual(Localizer(language: "de")(pause.label), "Tabs pausieren nach")
     }
 
     func testGroupsAndLabels() throws {
         let json = """
-            [{"key":"a.x","section":"a","kind":"int","default":3,"label":"X"},
-             {"key":"a.t.y_z","section":"a","kind":"float","default":1.5,"label":"Y z"},
-             {"key":"a.list","section":"a","kind":"list","default":["p","q"],"label":"List"},
-             {"key":"a.opt","section":"a","kind":"optional","default":null,"label":"Opt"},
-             {"key":"theme.c","section":"theme","kind":"string","default":"#fff","label":"C"}]
+            [{"key":"a.x","section":"a","kind":"int","default":3,"label":"X","labeled":true,"category":"one","group":""},
+             {"key":"a.t.y_z","section":"a","kind":"float","default":1.5,"label":"Y z","labeled":true,"category":"one","group":"Box"},
+             {"key":"a.list","section":"a","kind":"list","default":["p","q"],"label":"List","labeled":false,"category":"one","group":"A"},
+             {"key":"a.opt","section":"a","kind":"optional","default":null,"label":"Opt","labeled":true,"category":"two","group":"",
+              "choices":[{"value":"x","label":"Ex"},{"value":2,"label":"Two"}],"range":null},
+             {"key":"a.desk","section":"a","kind":"bool","default":true,"label":"Desk","labeled":true,"category":"one","group":"","desktop_only":true},
+             {"key":"theme.c","section":"theme","kind":"string","default":"#fff","label":"C","category":""}]
             """
-        let schema = try SettingsSchema(json: json)
-        XCTAssertEqual(schema.sections.map(\.id), ["a"])
-        let groups = schema.sections[0].groups
-        XCTAssertEqual(groups.map(\.id), ["", "t"])
-        XCTAssertEqual(groups[0].entries.map(\.key), ["a.x", "a.list", "a.opt"])
-        XCTAssertEqual(groups[1].title, "T")
+        let categories = """
+            [{"id":"two","title":"Two"},{"id":"one","title":"One"},{"id":"empty","title":"Empty"}]
+            """
+        let schema = try SettingsSchema(json: json, categoriesJSON: categories)
+        XCTAssertEqual(schema.sections.map(\.id), ["two", "one"], "category order, empty panes left out")
+        let one = schema.sections[1]
+        XCTAssertEqual(one.groups.map(\.title), ["", "Box"])
+        XCTAssertEqual(one.groups[0].entries.map(\.key), ["a.x"], "desktop-only keys are left out")
+        XCTAssertEqual(one.rawGroups.map(\.title), ["A"])
+        XCTAssertEqual(schema.sections[0].groups[0].entries[0].choices.map(\.label), ["Ex", "Two"])
         XCTAssertEqual(schema.entry("a.x")?.defaultValue.intValue, 3)
         XCTAssertEqual(schema.entry("a.t.y_z")?.defaultValue.doubleValue, 1.5)
         XCTAssertEqual(schema.entry("a.list")?.defaultValue.summary, "p, q")
         XCTAssertEqual(schema.entry("a.opt")?.defaultValue, .null)
         XCTAssertEqual(SettingsSchema.humanize("search_everything"), "Search everything")
+        let withDesktop = try SettingsSchema(json: json, categoriesJSON: categories, includeDesktopOnly: true)
+        XCTAssertEqual(withDesktop.sections[1].groups[0].entries.map(\.key), ["a.x", "a.desk"])
+    }
+
+    func testValuesRoundTripThroughJSON() throws {
+        let value = SchemaValue.list([.string("a"), .int(2), .map(["k": .bool(true)])])
+        XCTAssertEqual(try SchemaValue.decodeJSON(value.jsonText), value)
+        XCTAssertEqual(try SchemaValue.decodeJSON("null"), .null)
+        XCTAssertTrue(SchemaValue.int(1).sameValue(as: .float(1.0)))
+        XCTAssertFalse(SchemaValue.string("1").sameValue(as: .int(1)))
+    }
+}
+
+final class AxionSettingsTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("axion-settings-tests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testWriteSaveAndReadBack() throws {
+        let settings = try AxionSettings(configDirectory: directory)
+        XCTAssertEqual(try settings.value("home.show_clock"), .bool(true))
+        XCTAssertTrue(settings.isDefault("home.show_clock"))
+        try settings.set("home.show_clock", .bool(false))
+        try settings.set("appearance.theme", .string("dark"))
+        try settings.set("home.background_dim", .float(0.5))
+        XCTAssertTrue(settings.hasChanges)
+        try settings.save()
+        XCTAssertFalse(settings.hasChanges)
+
+        let text = try String(contentsOf: directory.appendingPathComponent("config.toml"), encoding: .utf8)
+        XCTAssertTrue(text.contains("show_clock = false"), text)
+
+        let again = try AxionSettings(configDirectory: directory)
+        XCTAssertEqual(try again.value("home.show_clock"), .bool(false))
+        XCTAssertEqual(try again.value("appearance.theme"), .string("dark"))
+        XCTAssertEqual(try again.value("home.background_dim").doubleValue ?? 0, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(again.values()["appearance.theme"], .string("dark"))
+        XCTAssertFalse(again.isDefault("home.show_clock"))
+
+        try again.reset("home.show_clock")
+        try again.save()
+        XCTAssertTrue(try AxionSettings(configDirectory: directory).isDefault("home.show_clock"))
+    }
+
+    func testRefusedValuesChangeNothing() throws {
+        let settings = try AxionSettings(configDirectory: directory)
+        XCTAssertThrowsError(try settings.set("home.show_clock", .string("yes"))) { error in
+            XCTAssertTrue(error is CoreError, "got \(error)")
+        }
+        XCTAssertThrowsError(try settings.set("appearance.theme", .string("purple")))
+        XCTAssertThrowsError(try settings.set("no.such_key", .bool(true)))
+        XCTAssertFalse(settings.hasChanges)
+    }
+
+    func testAnotherWritersChangeIsKept() throws {
+        let ours = try AxionSettings(configDirectory: directory)
+        let theirs = try AxionSettings(configDirectory: directory)
+        try theirs.set("tabs.limit_memory", .bool(true))
+        try theirs.save()
+        try ours.set("home.show_clock", .bool(false))
+        try ours.save()
+        let after = try AxionSettings(configDirectory: directory)
+        XCTAssertEqual(try after.value("tabs.limit_memory"), .bool(true))
+        XCTAssertEqual(try after.value("home.show_clock"), .bool(false))
+        XCTAssertTrue(try theirs.reload())
+        XCTAssertEqual(try theirs.value("home.show_clock"), .bool(false))
+    }
+
+    func testUnknownKeysAreReported() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "[tabs]\nnope = 1\n".write(
+            to: directory.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try AxionSettings(configDirectory: directory)) { error in
+            XCTAssertTrue(String(describing: error).contains("tabs.nope"), "got \(error)")
+        }
+    }
+
+    func testShortcutsComeFromTheKeymap() throws {
+        let settings = try AxionSettings(configDirectory: directory)
+        let focus = try XCTUnwrap(settings.shortcuts().first { $0.action == "focus_address_bar" })
+        XCTAssertEqual(focus.chord?.key, "l")
+        XCTAssertEqual(focus.chord?.command, true)
+        XCTAssertEqual(focus.chord?.symbols, "⌘L")
+        XCTAssertEqual(focus.title(Localizer(language: "en")), "Focus address bar")
+        let tab3 = try XCTUnwrap(settings.shortcuts().first { $0.action == "select_tab_3" })
+        XCTAssertEqual(tab3.title(Localizer(language: "en")), "Select tab 3")
+        try settings.set("keymap.focus_address_bar", .string("Ctrl+Shift+E"))
+        XCTAssertEqual(settings.shortcuts().first { $0.action == "focus_address_bar" }?.chord?.symbols, "⇧⌘E")
+        XCTAssertTrue(AxionCore.defaultShortcuts().contains { $0.mediaOnly })
     }
 }
 

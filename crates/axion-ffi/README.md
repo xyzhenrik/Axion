@@ -4,7 +4,7 @@ UniFFI bindings of Axion's UI-free core, for the native SwiftUI apps (macOS, iOS
 Proc-macro style: the Rust types carry `#[uniffi::...]` attributes, there is no UDL file.
 The crate builds as `lib`, `cdylib` and `staticlib`.
 
-## What is exported (first slice)
+## What is exported
 
 | Swift | Rust |
 |---|---|
@@ -12,9 +12,17 @@ The crate builds as `lib`, `cdylib` and `staticlib`.
 | `profile.bookmarks()`, `addBookmark`, `removeBookmark` | bookmarks |
 | `profile.recordVisit`, `recentHistory`, `searchHistory` | history |
 | `profile.searchEverything(query:)` | ranked hits over bookmarks and history (same index as the desktop panel; limits from `search_everything.*`) |
-| `configSchemaJson()` | every settings key as JSON: `key`, `section`, `kind`, `default`, `label` |
-| `tr(language:key:)`, `languages()` | interface translations (`key` is the English text) |
-| `FfiError` | `store`, `config`, `invalidInput` |
+| `profile.reloadConfig()` | reads `config.toml` again (after `Settings` saved) |
+| `Settings.open(configDir:)` | an account's `config.toml` (missing: defaults); fails with `FfiError.UnknownSettings(keys:)` on keys Axion does not know |
+| `settings.get(key:)`, `values()`, `isDefault(key:)` | current values (`SettingValue`: `bool`, `int`, `float`, `text`, `json`) |
+| `settings.set(key:value:)`, `reset(key:)` | change in memory, validated like a loaded file (type, enum names, ranges of the type) |
+| `settings.save()` | atomic write, the changed keys merged onto what the file holds now (`axion_config::merge_edits`, as the desktop's windows do); only non-default values are written |
+| `settings.reload()`, `hasChanges()`, `loadIssues()` | read again keeping unsaved changes; removed / ignored keys of the last load |
+| `settings.shortcuts()`, `defaultShortcuts()` | the keymap in Mac form (`ShortcutRecord`: action id, English name and group, chord and default chord with Command/Option/Control/Shift and `⇧⌘T` symbols) |
+| `configSchemaJson()` | every settings key as JSON: `key`, `section`, `kind`, `default`, `label`, `labeled`, `category`, `group`, `choices`, `range`, `desktop_only` |
+| `configCategoriesJson()` | the Settings panes `[{id, title}]` in sidebar order |
+| `tr(language:key:)`, `languages()` | interface translations (`key` is the English text; labels, groups, pane titles and shortcut names are catalog keys) |
+| `FfiError` | `.Store`, `.Config`, `.InvalidInput`, `.UnknownSettings(keys:)` |
 
 ## Generate the Swift bindings (works on Linux)
 

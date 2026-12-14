@@ -10,11 +10,13 @@ mod color;
 mod export;
 mod flags;
 mod keymap;
+mod labels;
 mod passkeys;
 mod preferences;
 mod safe_browsing;
 mod schema;
 mod security;
+mod shortcuts;
 mod store;
 mod theme;
 mod tokens;
@@ -23,19 +25,30 @@ mod watch;
 mod window_state;
 
 pub use color::{ACCENT_SWATCHES, Color};
-pub use export::{SchemaEntry, ValueKind, schema_entries, schema_json};
+pub use export::{
+    SchemaEntry, SetError, ValueKind, categories_json, is_known_key, schema_entries, schema_json, value_at,
+    with_value,
+};
 pub use flags::{CATALOG as FLAG_CATALOG, Change as FlagChange, Flag, FlagState, Internal};
 pub use flags::{parse_raw_switches, raw_switch_allowed, switches as flag_switches};
 pub use keymap::{
     Action, CaptureInput, Captured, Chord, Key, Keymap, KeymapConflict, Modifiers, REMOVED_ACTIONS,
     RESERVED_CHORDS, Refusal, capture, check_binding, default_chord,
 };
+pub use labels::{
+    CATEGORIES, Category, Choice, HIDDEN_SECTIONS, KeyLabel, SliderRange, key_label, key_labels,
+    section_title,
+};
 pub use passkeys::Passkeys;
 pub use preferences::*;
 pub use safe_browsing::{SafeBrowsing, SafeKind, SafeList};
 pub use schema::*;
 pub use security::{HttpsMode, Security};
-pub use store::{ConfigPaths, load_config, load_keymap, migrate_keymap_file, save_config};
+pub use shortcuts::{MacChord, mac_default_chord, mac_keymap};
+pub use store::{
+    ConfigPaths, LoadReport, load_config, load_config_report, load_keymap, merge_edits, migrate_keymap_file,
+    save_config,
+};
 pub use theme::*;
 pub use tokens::*;
 pub use toolbar::{
@@ -61,6 +74,8 @@ pub enum ConfigError {
     Serialize(#[from] toml::ser::Error),
     #[error("invalid key binding {chord:?}: {reason}")]
     Chord { chord: String, reason: String },
+    #[error("{path} has settings Axion does not know: {}", keys.join(", "))]
+    UnknownKeys { path: std::path::PathBuf, keys: Vec<String> },
     #[error("unknown action {0:?} in keymap")]
     UnknownAction(String),
     #[error("watching configuration files: {0}")]
