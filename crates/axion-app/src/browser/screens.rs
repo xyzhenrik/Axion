@@ -795,11 +795,13 @@ impl Browser {
         }
     }
 
-    /// Windows: tells the frame hook where the zoom button is (as last laid out), so resting
+    /// Windows: tells the frame hook where the zoom button is (as last laid out, physical px),
+    /// so resting
     /// the pointer on it shows Windows 11's snap layouts.
     #[cfg(windows)]
     fn sync_snap_button(&mut self) {
         let shown = crate::window_frame::lights_wanted(&self.config, self.window_fullscreen());
+        let scale = self.scale();
         let ui = self.kit.ui();
         let rect = ["toolbar/content/lights/zoom", "sidebar/lights/zoom"]
             .into_iter()
@@ -808,7 +810,16 @@ impl Browser {
             .filter(|&key| ui.key_path(key).is_some())
             .find_map(|key| ui.rect_of(key))
             .filter(|r| r.w > 0.0 && r.h > 0.0)
-            .map(|r| (r.x as i32, r.y as i32, (r.x + r.w).ceil() as i32, (r.y + r.h).ceil() as i32));
+            // The kit lays out in points; Windows hit-tests in physical pixels.
+            .map(|r| {
+                let s = scale;
+                (
+                    (r.x * s) as i32,
+                    (r.y * s) as i32,
+                    ((r.x + r.w) * s).ceil() as i32,
+                    ((r.y + r.h) * s).ceil() as i32,
+                )
+            });
         crate::platform::windows::set_zoom_button(&self.window, rect);
     }
 

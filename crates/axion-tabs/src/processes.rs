@@ -344,8 +344,19 @@ impl ProcessMonitor {
     }
 }
 
+/// Windows: the child whose command line says `--type=gpu-process` (`crate::win`).
+#[cfg(windows)]
+pub fn gpu_process(root: u32) -> Option<u32> {
+    crate::win::tree(root)
+        .iter()
+        .filter(|p| p.pid != root)
+        .find(|p| classify(&crate::win::command_line(p.pid), false).0 == ProcessKind::Gpu)
+        .map(|p| p.pid)
+}
+
 /// The process id of Chromium's GPU process below `root`, read from `/proc` without the
 /// memory counters (`None` where there is none, or no `/proc`).
+#[cfg(not(windows))]
 pub fn gpu_process(root: u32) -> Option<u32> {
     let dir = std::fs::read_dir("/proc").ok()?;
     let mut stats: HashMap<u32, Stat> = HashMap::new();

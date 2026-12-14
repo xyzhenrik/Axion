@@ -66,9 +66,9 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HTCLIENT, HTMAXBUTTON, TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    GetCursorPos, GetWindowRect, HTCLIENT, HTMAXBUTTON, TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
 };
 use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows as _};
 use winit::window::WindowAttributes;
@@ -103,7 +103,6 @@ struct FrameHook {
     zoom: Cell<Option<(i32, i32, i32, i32)>>,
     /// The last hit test answer, to log changes only.
     last_hit: Cell<LRESULT>,
-    plain: bool,
 }
 
 impl FrameHook {
@@ -130,11 +129,7 @@ pub fn install_frame_hook(window: &Window, custom: bool) {
             tracing::debug!("DWM frame not extended: no window shadow");
         }
     }
-    let hook = Box::into_raw(Box::new(FrameHook {
-        zoom: Cell::new(None),
-        last_hit: Cell::new(0),
-        plain: std::env::var_os("AXION_SNAP_PLAIN").is_some(),
-    }));
+    let hook = Box::into_raw(Box::new(FrameHook { zoom: Cell::new(None), last_hit: Cell::new(0) }));
     // SAFETY: `hwnd` is this thread's live window; the subclass gets a pointer it owns from
     // now on (freed in `frame_hook` at WM_NCDESTROY, or right here if installing failed).
     if unsafe { SetWindowSubclass(hwnd, Some(frame_hook), FRAME_HOOK_ID, hook as usize) } != 0 {
@@ -197,7 +192,6 @@ unsafe extern "system" fn frame_hook(
             }
             hit
         }
-        WM_NCMOUSEMOVE if hook.plain => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
         WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP
             if wparam == HTMAXBUTTON as WPARAM =>
         {
@@ -237,6 +231,13 @@ unsafe extern "system" fn frame_hook(
                     let info = &mut *(lparam as *mut TITLEBARINFOEX);
                     info.rgrect[3] = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
                     info.rgstate[3] = 0;
+                    // The title bar: the window's top strip down to the buttons' bottom.
+                    let mut window = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    if GetWindowRect(hwnd, &mut window) != 0 {
+                        info.rcTitleBar =
+                            RECT { left: window.left, top: window.top, right: window.right, bottom: br.y };
+                        info.rgstate[0] = 0;
+                    }
                 }
             }
             result
