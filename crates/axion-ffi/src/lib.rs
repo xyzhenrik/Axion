@@ -1,7 +1,7 @@
 //! UniFFI bindings of Axion's UI-free core, for the native SwiftUI apps (macOS, iOS, iPadOS).
 //!
-//! Exported so far: a [`Profile`] (the bookmarks and history database plus the search index over
-//! it), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
+//! Exported so far: a [`Profile`] (the bookmarks, history, downloads list and Playlist database
+//! plus the search index over it), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
 //! labels as JSON, the keyboard shortcuts, and the interface translations. More of the
 //! core (shields, vault, sync, tabs planner) follows the same pattern: a thin wrapper type with
 //! plain records, errors through [`FfiError`], no UI or windowing types in the signatures.
@@ -17,8 +17,11 @@ use axion_i18n::Language;
 use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
+mod library;
 mod settings;
 pub mod settings_bundle;
+
+pub use library::{DownloadRecord, PlaylistRecord};
 
 pub use settings::{
     LoadIssues, MacChordRecord, SettingPair, SettingValue, Settings, ShortcutRecord, config_categories_json,
@@ -316,8 +319,12 @@ mod tests {
         Profile::open(path.clone(), path).expect("open")
     }
 
+    /// A directory no other test (or run) uses: pid, nanoseconds and a counter.
     fn temp() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("axion-ffi-{}-{}", std::process::id(), now()));
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("axion-ffi-{}-{nanos}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
     }
@@ -352,6 +359,94 @@ mod tests {
         // A later write is seen by the next search.
         p.add_bookmark("https://rustup.rs/".into(), "rustup".into()).unwrap();
         assert!(p.search_everything("rustup".into()).unwrap().iter().any(|h| h.url == "https://rustup.rs/"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn downloads_list_add_remove_clear() {
+        let dir = temp();
+        let p = profile(&dir);
+        assert!(p.downloads(10).unwrap().is_empty());
+        let a = p
+            .add_download(
+                "https://e.org/a.zip".into(),
+                "/tmp/a.zip".into(),
+                "a.zip".into(),
+                "application/zip".into(),
+                2048,
+                "complete".into(),
+            )
+            .unwrap();
+        let b = p
+            .add_download(
+                "https://e.org/b.pdf".into(),
+                String::new(),
+                "b.pdf".into(),
+                String::new(),
+                0,
+                "failed".into(),
+            )
+            .unwrap();
+        let add = |url: &str, state: &str| {
+            p.add_download(url.into(), String::new(), String::new(), String::new(), 0, state.into())
+        };
+        assert!(matches!(add(" ", "complete"), Err(FfiError::InvalidInput { .. })));
+        assert!(matches!(add("https://e.org/", "running"), Err(FfiError::InvalidInput { .. })));
+        lock(&p.store).set_download_note(b, "Blocked").unwrap();
+        let list = p.downloads(10).unwrap();
+        assert_eq!(list.len(), 2);
+        let first = list.iter().find(|d| d.id == a).unwrap();
+        assert_eq!((first.file_name.as_str(), first.size, first.state.as_str()), ("a.zip", 2048, "complete"));
+        assert!(first.finished > 0);
+        assert_eq!(first.note, "");
+        assert_eq!(list.iter().find(|d| d.id == b).unwrap().note, "Blocked");
+        assert_eq!(p.downloads(1).unwrap().len(), 1);
+        p.remove_download(a).unwrap();
+        p.remove_download(9_999).unwrap();
+        assert_eq!(p.downloads(10).unwrap().len(), 1);
+        p.clear_downloads().unwrap();
+        assert!(p.downloads(10).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn playlist_add_progress_remove() {
+        let dir = temp();
+        let p = profile(&dir);
+        assert!(p.playlist_items(10).unwrap().is_empty());
+        let a = p
+            .add_playlist_item("A".into(), "https://e.org/a".into(), Some("https://e.org/a.mp4".into()), 61.5)
+            .unwrap();
+        let b = p.add_playlist_item(" B ".into(), "https://e.org/b".into(), Some(" ".into()), 0.0).unwrap();
+        let again = p
+            .add_playlist_item(
+                "A again".into(),
+                "https://e.org/x".into(),
+                Some("https://e.org/a.mp4".into()),
+                0.0,
+            )
+            .unwrap();
+        assert_eq!(again, a);
+        assert!(matches!(
+            p.add_playlist_item(String::new(), "  ".into(), None, 0.0),
+            Err(FfiError::InvalidInput { .. })
+        ));
+        let items = p.playlist_items(10).unwrap();
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [b, a]);
+        assert_eq!(items[0].title, "B");
+        assert_eq!(items[0].media_url, None);
+        assert_eq!(items[1].media_url.as_deref(), Some("https://e.org/a.mp4"));
+        assert_eq!(items[1].duration, 61.5);
+        assert_eq!(items[1].download_state, "none");
+        assert_eq!(p.playlist_items(1).unwrap().len(), 1);
+        p.set_playlist_progress(a, 30.0, true).unwrap();
+        let all = p.playlist_items(10).unwrap();
+        let item = all.iter().find(|i| i.id == a).unwrap();
+        assert!(item.watched);
+        assert_eq!(item.position, 30.0);
+        p.remove_playlist_item(b).unwrap();
+        p.remove_playlist_item(9_999).unwrap();
+        assert_eq!(p.playlist_items(10).unwrap().len(), 1);
         std::fs::remove_dir_all(dir).ok();
     }
 
