@@ -1,0 +1,59 @@
+name: Apple core
+
+# Builds and tests the UI-free Rust core on macOS and generates the Swift bindings, so the
+# SwiftUI apps (macOS 0.9.0, iOS/iPadOS 1.0.0) have a verification path without a local Mac.
+# See docs/roadmap.md (Apple platforms) and crates/axion-ffi/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/axion-ffi/**"
+      - "crates/axion-config/**"
+      - "crates/axion-net-types/**"
+      - "crates/axion-store/**"
+      - "crates/axion-i18n/**"
+      - ".github/workflows/apple-core.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: apple-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test the core crates
+        run: cargo test -p axion-ffi -p axion-config -p axion-store -p axion-i18n -p axion-net-types -- --test-threads 1
+
+      - name: Build the FFI library for macOS and iOS
+        run: |
+          cargo build --release -p axion-ffi --target aarch64-apple-darwin
+          cargo build --release -p axion-ffi --target aarch64-apple-ios
+          cargo build --release -p axion-ffi --target aarch64-apple-ios-sim
+
+      - name: Generate the Swift bindings
+        run: |
+          cargo run -p axion-ffi --bin uniffi-bindgen -- generate \
+            --library target/aarch64-apple-darwin/release/libaxion_ffi.dylib \
+            --language swift --out-dir target/swift
+
+      - name: Type-check the bindings with swiftc
+        run: |
+          ls target/swift
+          swiftc -parse target/swift/*.swift
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axion-ffi-swift
+          path: target/swift
