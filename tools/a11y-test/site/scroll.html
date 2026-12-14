@@ -1,0 +1,8 @@
+<!doctype html><html><head><title>Scroll</title></head><body>
+<h1 id="top">Top heading</h1>
+<div style="height:1000px"></div>
+<h2 id="mid">Middle heading</h2>
+<div id="box" style="height:100px; overflow:auto; border:1px solid"><div style="height:300px"></div><p id="inner">Inner text</p></div>
+<div style="height:1000px"></div>
+<script>setTimeout(() => { window.scrollTo(0, 600); document.getElementById('box').scrollTop = 150; }, 3000);</script>
+</body></html>

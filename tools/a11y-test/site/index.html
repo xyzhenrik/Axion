@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A11y Test Page</title></head>
+<body>
+<header><nav aria-label="Main"><a href="/second.html" id="next">Second page</a></nav></header>
+<main>
+<h1>Main Heading</h1>
+<p>Some paragraph text for reading.</p>
+<h2>Form section</h2>
+<form>
+<label for="name">Your name</label> <input id="name" type="text" placeholder="Jane Doe">
+<label><input id="agree" type="checkbox" checked> I agree</label>
+<button type="button" id="go" onclick="document.getElementById('out').textContent='clicked'">Press me</button>
+<details><summary>More</summary><p>Hidden detail</p></details>
+</form>
+<ul><li>First item</li><li>Second item</li></ul>
+<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="A tiny picture" width="20" height="20">
+<div id="out" role="status" aria-live="polite"></div>
+<iframe title="Inner frame" src="/frame.html" width="300" height="80"></iframe>
+<div style="height:2000px"></div>
+<p id="bottom">Bottom text</p>
+</main>
+</body></html>
