@@ -30,6 +30,8 @@ uniffi = { version = "0.33", features = ["cli"] }
 [dev-dependencies]
 # Only to check the generated Settings.bundle property lists parse (tests).
 plist = "1"
+# Only to make the saved session unreadable in a test (the store's own SQLite).
+rusqlite = { version = "0.40", features = ["bundled"] }
 
 [lints]
 workspace = true

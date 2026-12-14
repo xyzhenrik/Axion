@@ -1,14 +1,14 @@
 //! UniFFI bindings of Axion's UI-free core, for the native SwiftUI apps (macOS, iOS, iPadOS).
 //!
 //! Exported so far: a [`Profile`] (the bookmarks, history, downloads list and Playlist database
-//! plus the search index over it), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
+//! plus the search index over it, and the saved session: [`Profile::load_session`]), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
 //! labels as JSON, the keyboard shortcuts, and the interface translations. More of the
 //! core (shields, vault, sync, tabs planner) follows the same pattern: a thin wrapper type with
 //! plain records, errors through [`FfiError`], no UI or windowing types in the signatures.
 //!
 //! The crate depends on core crates only (`tools/check-core-deps.sh` enforces it).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,10 +18,12 @@ use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
 mod library;
+mod session;
 mod settings;
 pub mod settings_bundle;
 
 pub use library::{DownloadRecord, PlaylistRecord};
+pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 
 pub use settings::{
     LoadIssues, MacChordRecord, SettingPair, SettingValue, Settings, ShortcutRecord, config_categories_json,
@@ -153,6 +155,10 @@ pub struct Profile {
     search: Mutex<SearchState>,
     config_paths: ConfigPaths,
     config: Mutex<Config>,
+    /// The profile directory (session recovery files go next to the database).
+    profile_dir: PathBuf,
+    /// The session's write guard (see the `session` module).
+    session: Mutex<session::SessionKeeping>,
 }
 
 #[uniffi::export]
@@ -176,6 +182,8 @@ impl Profile {
             }),
             config_paths,
             config: Mutex::new(config),
+            profile_dir: PathBuf::from(profile_dir),
+            session: Mutex::new(session::SessionKeeping::default()),
         }))
     }
 
@@ -314,13 +322,13 @@ pub fn languages() -> Vec<LanguageRecord> {
 mod tests {
     use super::*;
 
-    fn profile(dir: &Path) -> Arc<Profile> {
+    pub(crate) fn profile(dir: &Path) -> Arc<Profile> {
         let path = dir.to_string_lossy().into_owned();
         Profile::open(path.clone(), path).expect("open")
     }
 
     /// A directory no other test (or run) uses: pid, nanoseconds and a counter.
-    fn temp() -> std::path::PathBuf {
+    pub(crate) fn temp() -> std::path::PathBuf {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

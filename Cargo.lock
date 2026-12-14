@@ -974,6 +974,7 @@ dependencies = [
  "axion-i18n",
  "axion-store",
  "plist",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
