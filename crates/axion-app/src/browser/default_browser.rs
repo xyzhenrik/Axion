@@ -12,19 +12,35 @@ pub(super) struct DefaultBrowser {
     service: Service,
     state: Option<State>,
     error: Option<String>,
+    /// The user finishes the change in the system's settings (Windows): asked again when the
+    /// window gets the focus back.
+    handed_to_system: bool,
 }
 
 impl DefaultBrowser {
     pub(super) fn new() -> Self {
         let target = Target::current();
-        Self { service: Service::new(Arc::new(SystemRunner), target), state: None, error: None }
+        Self {
+            service: Service::new(Arc::new(SystemRunner), target),
+            state: None,
+            error: None,
+            handed_to_system: false,
+        }
     }
 }
 
 impl Browser {
     /// Asks the desktop who the default browser is (the answer arrives through `pump`).
     pub(super) fn start_default_browser_check(&mut self) {
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", windows)) {
+            self.default_browser.borrow_mut().service.refresh();
+        }
+    }
+
+    /// The window has the focus again: after a hand-off to the system's settings, the
+    /// answer may have changed there.
+    pub(super) fn recheck_default_browser_on_focus(&mut self) {
+        if self.default_browser.borrow().handed_to_system {
             self.default_browser.borrow_mut().service.refresh();
         }
     }
@@ -35,6 +51,7 @@ impl Browser {
             state: self.default_browser.borrow().state.clone(),
             busy: self.default_browser.borrow().service.is_busy(),
             error: self.default_browser.borrow().error.clone(),
+            handed_to_system: self.default_browser.borrow().handed_to_system,
         }
     }
 
@@ -56,8 +73,15 @@ impl Browser {
             let Some(done) = self.default_browser.borrow_mut().service.poll() else { break };
             let mut default_browser = self.default_browser.borrow_mut();
             match done {
-                Done::State(state) => default_browser.state = Some(state),
+                Done::State(state) => {
+                    if state == State::Axion {
+                        default_browser.handed_to_system = false;
+                    }
+                    default_browser.state = Some(state);
+                }
                 Done::Made(Ok(state)) => {
+                    // Windows: Settings was opened at Axion's page; the user decides there.
+                    default_browser.handed_to_system = state != State::Axion;
                     default_browser.state = Some(state);
                     default_browser.error = None;
                 }

@@ -283,6 +283,9 @@ pub struct DefaultBrowserView {
     pub busy: bool,
     /// Why the last change did not work.
     pub error: Option<String>,
+    /// The choice was handed to the system's own settings (Windows: Default apps), where the
+    /// user finishes it.
+    pub handed_to_system: bool,
 }
 
 /// The current account as Settings shows it.

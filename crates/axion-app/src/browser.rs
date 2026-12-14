@@ -7110,6 +7110,7 @@ impl Browser {
             WindowEvent::Focused(focused) => {
                 if focused {
                     self.process.views.set_front(self.window_id());
+                    self.recheck_default_browser_on_focus();
                 }
                 self.frame_focus(focused);
                 if !focused {

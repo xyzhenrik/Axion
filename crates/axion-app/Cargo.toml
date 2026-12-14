@@ -68,6 +68,8 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 rustix = { version = "1.1", features = ["process", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
+# Registration as a browser and the Default apps hand-off (shared with the installer).
+axion-setup.workspace = true
 # Recycle Bin, ShellExecute, process liveness (see `downloads`, `instance`), work area
 # (`platform::windows`).
 windows-sys = { version = "0.61", features = [

@@ -1,6 +1,12 @@
-//! Axion as the system's default browser (Linux): what the desktop says the default is, and
-//! making Axion it.
+//! Axion as the system's default browser: what the desktop says the default is, and making
+//! Axion it.
 //!
+//! Windows: the default is the ProgId of the user's choice for `https` links; Windows lets no
+//! application change it, so "making Axion the default" registers Axion's capabilities (when no
+//! installer did) and opens Axion's page of the Default apps settings, where the user chooses
+//! (`axion_setup::system`).
+//!
+//! Linux:
 //! The default browser is the `.desktop` entry that `xdg-settings get default-web-browser`
 //! names; it is stored as the handler of `x-scheme-handler/http` and `/https` (and of HTML
 //! files) in `mimeapps.list`. Axion's own entry (`axion.desktop`, written by
@@ -10,12 +16,17 @@
 //! real desktop settings. The real calls take a moment (and `xdg-settings` may start helper
 //! processes), so [`Service`] runs them on a thread of their own and hands the answer back.
 
+// The xdg tools, their runner and the "no tool" state are Linux's; Windows shares only the types.
+#![cfg_attr(windows, allow(dead_code))]
+
 use std::ffi::OsStr;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::desktop_integration::{self, Target};
+#[cfg(not(windows))]
+use crate::desktop_integration;
+use crate::desktop_integration::Target;
 
 /// Axion's desktop entry, as the default browser setting names it.
 pub const DESKTOP_ID: &str = "axion.desktop";
@@ -75,14 +86,51 @@ impl State {
 /// A desktop entry id as a name to show: `firefox.desktop` and `org.mozilla.firefox.desktop`
 /// both read "Firefox".
 pub fn display_name(id: &str) -> String {
+    if cfg!(windows) {
+        return progid_name(id);
+    }
     let stem = id.strip_suffix(".desktop").unwrap_or(id);
     let name = stem.rsplit('.').next().unwrap_or(stem);
     let mut chars = name.chars();
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
+/// A Windows ProgId (the user's choice for links) as a name to show: the well-known browsers'
+/// by name, any other as it is.
+pub fn progid_name(id: &str) -> String {
+    let known = [
+        ("MSEdgeHTM", "Microsoft Edge"),
+        ("ChromeHTML", "Google Chrome"),
+        ("BraveHTML", "Brave"),
+        ("FirefoxURL", "Firefox"),
+        ("OperaStable", "Opera"),
+        ("VivaldiHTM", "Vivaldi"),
+        ("IE.HTTP", "Internet Explorer"),
+        ("AxionURL", "Axion"),
+    ];
+    known
+        .iter()
+        .find(|(prefix, _)| id.starts_with(prefix))
+        .map_or_else(|| id.to_owned(), |(_, name)| (*name).to_owned())
+}
+
 /// Asks the desktop who the default browser is.
 pub fn current(runner: &dyn Runner) -> State {
+    #[cfg(windows)]
+    {
+        let _ = runner;
+        match axion_setup::system::https_handler() {
+            Some(id) if id == axion_setup::entries::URL_PROGID => State::Axion,
+            Some(id) => State::Other(id),
+            None => State::Other(String::new()),
+        }
+    }
+    #[cfg(not(windows))]
+    current_linux(runner)
+}
+
+#[cfg(not(windows))]
+fn current_linux(runner: &dyn Runner) -> State {
     if !cfg!(target_os = "linux") {
         return State::Unavailable;
     }
@@ -102,6 +150,17 @@ pub fn current(runner: &dyn Runner) -> State {
 /// (so the setting names an entry that exists), then `xdg-settings`, else `xdg-mime`, and the
 /// result is read back. The error is a short reason for the user.
 pub fn make_default(runner: &dyn Runner, target: Option<&Target>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _ = (runner, target);
+        make_default_windows()
+    }
+    #[cfg(not(windows))]
+    make_default_linux(runner, target)
+}
+
+#[cfg(not(windows))]
+fn make_default_linux(runner: &dyn Runner, target: Option<&Target>) -> Result<(), String> {
     if let Some(target) = target
         && let Err(e) = desktop_integration::install(target)
     {
@@ -121,6 +180,20 @@ pub fn make_default(runner: &dyn Runner, target: Option<&Target>) -> Result<(), 
         State::Other(other) if other.is_empty() => Err("the desktop did not take the setting".to_owned()),
         State::Other(other) => Err(format!("the desktop still names {other}")),
     }
+}
+
+/// Windows: registers Axion as a browser if nothing did yet (a run from the zip; the
+/// installer registers the installed copy), then opens Axion's Default apps page.
+#[cfg(windows)]
+fn make_default_windows() -> Result<(), String> {
+    use axion_setup::system;
+    if !system::is_registered() {
+        let exe = std::env::current_exe().map_err(|e| format!("Axion's own path is unknown: {e}"))?;
+        system::register_handlers(&exe)
+            .map_err(|e| format!("Axion could not be registered as a browser: {e}"))?;
+        tracing::info!(exe = %exe.display(), "registered Axion as a browser");
+    }
+    system::open_default_apps().map_err(|e| format!("Windows Settings could not be opened: {e}"))
 }
 
 /// A finished background job.
@@ -173,7 +246,10 @@ impl Service {
         self.busy = true;
         let (runner, tx, target) = (self.runner.clone(), self.tx.clone(), self.target.clone());
         self.spawn(move || {
-            let result = make_default(&*runner, target.as_ref()).map(|()| State::Axion);
+            // Linux reads the setting back inside `make_default`; Windows only opened its
+            // settings, so the answer is whatever is set now.
+            let result = make_default(&*runner, target.as_ref())
+                .map(|()| if cfg!(windows) { current(&*runner) } else { State::Axion });
             let _ = tx.send(Done::Made(result));
         });
     }
@@ -261,6 +337,13 @@ mod tests {
 
     fn target(dir: &std::path::Path) -> Target {
         Target { data_home: dir.to_path_buf(), exe: PathBuf::from("/usr/bin/axion"), version: "1.0.0".into() }
+    }
+
+    #[test]
+    fn windows_progids_read_as_names() {
+        assert_eq!(progid_name("MSEdgeHTM"), "Microsoft Edge");
+        assert_eq!(progid_name("FirefoxURL-308046B0AF4A39CB"), "Firefox");
+        assert_eq!(progid_name("SomethingElse"), "SomethingElse");
     }
 
     #[test]

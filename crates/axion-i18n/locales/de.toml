@@ -1004,6 +1004,7 @@
 "Default browser" = "Standardbrowser"
 "Links from other apps" = "Links aus anderen Apps"
 "Axion could not be made the default browser: {reason}" = "Axion konnte nicht als Standardbrowser festgelegt werden: {reason}"
+"Choose Axion in Windows Settings to finish." = "Zum Abschluss in den Windows-Einstellungen Axion auswählen."
 
 # Updater: progress page, tarball installs, notifications
 "Axion can't write to {path}, so it can't replace this installation." = "Axion kann nicht in {path} schreiben und diese Installation daher nicht ersetzen."
