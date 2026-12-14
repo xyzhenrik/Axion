@@ -17,7 +17,8 @@ func core<T>(_ body: () throws -> T) throws -> T {
 ///
 /// The core object is thread-safe (Rust `Mutex` inside), so this wrapper is `Sendable`.
 public final class AxionProfile: @unchecked Sendable {
-    private let profile: Profile
+    /// The core object (internal: the session wrappers in SessionModels.swift use it).
+    let profile: Profile
     public let profileDirectory: URL
     public let configDirectory: URL
 

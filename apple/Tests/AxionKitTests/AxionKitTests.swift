@@ -124,6 +124,42 @@ final class AxionProfileTests: XCTestCase {
         }
         XCTAssertEqual(try openProfile().bookmarks().map(\.url), ["https://example.org/"])
     }
+
+    func testSessionRoundTripAndWriteGuard() throws {
+        let tabs = [
+            SessionTabState(url: "https://a.example/", title: "A", isPinned: true),
+            SessionTabState(url: "", title: "", isSelectedInSet: true),
+            SessionTabState(
+                url: "https://w.example/2", title: "W", groupID: 1, isSelectedInSet: true,
+                history: [
+                    SessionHistoryEntry(url: "https://w.example/1", title: "One"),
+                    SessionHistoryEntry(url: "https://w.example/2", title: "W"),
+                ], historyIndex: 1),
+            SessionTabState(url: "https://secret.example/", title: "S", isPrivate: true),
+        ]
+        let window = SessionWindowState(
+            tabs: tabs, activeIndex: 2, groups: [SessionGroupState(id: 1, name: "Work", color: "green", position: 0)])
+        do {
+            let profile = try openProfile()
+            // Not read yet: nothing is written.
+            XCTAssertFalse(try profile.saveSession([window]))
+            XCTAssertEqual(try profile.loadSession(), [])
+            XCTAssertTrue(try profile.saveSession([window]))
+            XCTAssertTrue(profile.restoresSessionAtLaunch)
+        }
+        let loaded = try openProfile().loadSession()
+        XCTAssertEqual(loaded.count, 1)
+        let restored = try XCTUnwrap(loaded.first)
+        // The private tab was dropped; the rest came back as saved (seconds precision).
+        XCTAssertEqual(restored.tabs.map(\.url), ["https://a.example/", "", "https://w.example/2"])
+        XCTAssertEqual(restored.activeIndex, 2)
+        XCTAssertEqual(restored.tabs[0].isPinned, true)
+        XCTAssertEqual(restored.tabs[2].groupID, 1)
+        XCTAssertEqual(restored.tabs[2].history.map(\.url), ["https://w.example/1", "https://w.example/2"])
+        XCTAssertEqual(restored.tabs[2].historyIndex, 1)
+        XCTAssertEqual(restored.groups.map(\.name), ["Work"])
+        XCTAssertEqual(restored.groups.first?.color, "green")
+    }
 }
 
 final class SettingsSchemaTests: XCTestCase {
