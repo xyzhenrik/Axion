@@ -9,7 +9,7 @@ import SwiftUI
 #endif
 
 /// What the page's state looks like to the chrome.
-public struct PageState: Equatable, Sendable {
+public struct PageState: Hashable, Sendable {
     public var url: URL?
     public var title: String
     public var isLoading: Bool
