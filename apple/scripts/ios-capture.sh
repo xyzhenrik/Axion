@@ -4,8 +4,15 @@
 #   e.g. ios-capture.sh "$IPHONE" shots iphone-light-settings light --open-settings
 #
 # The app must be installed (ios-sim.sh prepare). Every launch starts the app fresh with
-# `--lang` (AXION_CAPTURE_LANG, default de), `--appearance MODE` and `--seed-demo`; the
-# simulator's own appearance is switched too. Waits AXION_CAPTURE_AFTER seconds (default 8;
+# `--lang` (AXION_CAPTURE_LANG, default de), `--appearance MODE`, `--seed-demo` and
+# `--fresh-session` (the tabs of an earlier capture are not restored); the simulator's own
+# appearance is switched too.
+# Session restore test: AXION_CAPTURE_PRELAUNCH="ARGS" first launches the app with ARGS (and
+# --fresh-session), waits for its `session saved` log line plus AXION_CAPTURE_PRELAUNCH_SETTLE
+# seconds (default 10: the pages load and their titles are saved), terminates it, then launches
+# it again in the same data container WITHOUT --fresh-session and waits for
+# `capture-ready: restored-session`. The first launch's log is OUT_DIR/NAME-first-app.log.
+# Waits AXION_CAPTURE_AFTER seconds (default 8;
 # with --show-tabs/--quick-access/--open-settings/--scroll-demo/--demo-audio it waits for the app's
 # `capture-ready` log line instead, max AXION_CAPTURE_READY_TIMEOUT s, default 60),
 # then `simctl io screenshot` (works headless) writes OUT_DIR/NAME.png.
@@ -29,15 +36,46 @@ out="$(cd "$out" && pwd)"
 xcrun simctl ui "$udid" appearance "$mode" || echo "could not switch the simulator appearance (optional)"
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
 
-echo "capture $name: launching $bundle ($mode, $lang) $*"
-xcrun simctl launch --stdout="$out/$name-stdout.log" --stderr="$out/$name-app.log" \
-  "$udid" "$bundle" --lang "$lang" --appearance "$mode" --seed-demo "$@"
-
-# Launch-option states (overview, sheets, scrolled page) are event-driven: the app prints
-# `[axion-ios] capture-ready: NAME` once the state is on screen and settled. Everything else
-# (and a missing marker after AXION_CAPTURE_READY_TIMEOUT seconds) uses the fixed delay.
 ready_timeout="${AXION_CAPTURE_READY_TIMEOUT:-60}"
+fresh="--fresh-session"
 event_driven=0
+if [ -n "${AXION_CAPTURE_PRELAUNCH:-}" ]; then
+  first_log="$out/$name-first-app.log"
+  echo "capture $name: first launch (session to restore): $AXION_CAPTURE_PRELAUNCH"
+  # Word splitting of the argument list is intended.
+  # shellcheck disable=SC2086
+  xcrun simctl launch --stdout="$out/$name-first-stdout.log" --stderr="$first_log" \
+    "$udid" "$bundle" --lang "$lang" --appearance "$mode" --seed-demo --fresh-session $AXION_CAPTURE_PRELAUNCH
+  waited=0
+  until grep -qs "session saved:" "$first_log"; do
+    if [ "$waited" -ge "$ready_timeout" ]; then
+      echo "::warning::capture $name: the first launch logged no saved session after ${ready_timeout}s"
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  sleep "${AXION_CAPTURE_PRELAUNCH_SETTLE:-10}"
+  # The same app and data container: the next launch reads what this one saved.
+  xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
+  echo "::group::first launch log $name"
+  cat "$first_log" 2>/dev/null || true
+  echo "::endgroup::"
+  sleep 2
+  fresh=""
+  event_driven=1
+fi
+
+echo "capture $name: launching $bundle ($mode, $lang) $fresh $*"
+# $fresh is one word or empty (then no argument at all).
+# shellcheck disable=SC2086
+xcrun simctl launch --stdout="$out/$name-stdout.log" --stderr="$out/$name-app.log" \
+  "$udid" "$bundle" --lang "$lang" --appearance "$mode" --seed-demo $fresh "$@"
+
+# Launch-option states (overview, sheets, scrolled page, restored session) are event-driven: the
+# app prints `[axion-ios] capture-ready: NAME` once the state is on screen and settled.
+# Everything else (and a missing marker after AXION_CAPTURE_READY_TIMEOUT seconds) uses the
+# fixed delay.
 for arg in "$@"; do
   case "$arg" in
     --show-tabs|--quick-access|--open-settings|--scroll-demo|--demo-audio) event_driven=1 ;;

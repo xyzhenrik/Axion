@@ -99,8 +99,7 @@ never to content:
   Pinned tabs (`BrowserTab.isPinned`) come first in their set (a newly pinned one at the end of
   the pinned ones, an unpinned one right after them), are small icon-only capsules in the tab bar,
   show a pin in the sidebar and on their card, and have no close button (Unpin first, or Close
-  Tab in the menu). Pins live in memory only: tabs are not restored after a relaunch yet (a later
-  work package). WebKit's public API has neither an "audible" flag nor a per-view mute, so
+  Tab in the menu). Pins are saved with the session (see Session restore below). WebKit's public API has neither an "audible" flag nor a per-view mute, so
   `WebKitPageHost` runs a script in an isolated content world in every frame: it reports media
   elements that play with sound (not paused or ended, volume above 0, not muted by the page;
   `WKScriptMessageHandler`) and, while the tab is muted, sets `muted` on every media element
@@ -358,9 +357,8 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
 
 ### Not done yet (iOS phase 1 limits)
 
-- No reader, downloads, share sheet or pull-to-refresh; tabs are not restored after a relaunch
-  (a tab only finds its old picture when it opens the same page); tab groups and private tabs
-  are local to the window (no tab FFI yet).
+- No reader, downloads, share sheet or pull-to-refresh; private tabs are local to the window and
+  never saved.
 - Demo data (`--seed-demo`, `--demo-tabs`) is CI-only: the Playlist's YouTube entry and the
   download list's `example.org` files are made-up addresses (their rows show file and status
   glyphs, never a page or icon); the Reading List and Passwords are empty states (no storage yet).
@@ -369,6 +367,52 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   Axion's Settings screen (no editors yet); a Settings app value is not written back when
   `config.toml` changes elsewhere (one-way sync by design).
 - No UI tests (XCUITest) yet; the screenshots only show launch states.
+
+## Session restore (macOS, iPadOS, iOS)
+
+The open tabs survive a relaunch, in the SAME session format as the desktop browser
+(`axion-store`'s `session_tabs`, `session_groups`, `session_windows`, through
+`Profile.loadSession`/`saveSession` of `axion-ffi`), so one profile restores the same tabs on
+every platform.
+
+- **What is saved**: per window the tabs (address, title, pin, group, the selected tab of each set,
+  when each was last shown, its back/forward entries cut to `tabs.restore_history_max`; none with
+  `tabs.restore_history` off), the groups (name, colour key; the desktop's icon and fold flag are
+  written back unchanged), the selected tab and the fold of the tabs outside every group. Private
+  tabs are never saved. The start page is stored as `axion://home/`, as on the desktop.
+- **When**: `SessionKeeper` (AxionUI) saves one second after the first change of tabs, groups,
+  pins, selection or a page's address or title (changes in between go together), and at once when
+  the app quits (macOS `applicationWillTerminate`, i.e. `NSApplication.willTerminateNotification`,
+  also when it stops being the active app) or a window leaves the foreground (iOS scene phase
+  `.inactive`/`.background`; `UIApplication.willTerminateNotification` too).
+- **Write guard** (the desktop's): nothing is written before the session was read at launch; a
+  read that fails (busy or damaged database) pauses saving for the launch, copies the rows to
+  `session_tabs_backup` and shows the error; tabs that cannot be written go to
+  `session-recovery-<time>.json` in the profile.
+- **Restore**: at launch, before the first window shows, when the desktop's startup plan says so
+  (`tabs.restore_session`, default on, unless `preferences.startup.open_pages` names pages;
+  `--fresh-session` skips it). Restored tabs start unloaded and load when first shown; the shown
+  tab loads at once. Launch addresses (`--url`, `--demo-tabs`) open in new tabs after them.
+- **Back/forward and scroll**: WebKit's `interactionState` (public since iOS 15 / macOS 12) of
+  every loaded tab is archived in Caches/Axion/TabState/<profile key>/<tab id>.state, with
+  `session.json` listing the saved tabs' ids and addresses (the core's tables have no tab ids: a
+  tab takes its old id only when the address at its place still matches). A tab restored with it
+  gets its exact back/forward list and scroll position; without it (cleared caches, or the desktop
+  wrote the session since) it loads its stored address, and the stored entries stay in the
+  session until it has loaded (the core keeps URL/title entries for the other platforms).
+- **Windows**: iPadOS: every saved window comes back as a window of its own (each scene the
+  system brings back takes the next saved window; the first window opens the rest with
+  `openWindow`, and what still has no window comes back in the first one). iPhone (one scene) and
+  the Mac app (one browser window for now) put every saved window's tabs and groups into the one
+  window, as the desktop does with `window.restore_windows` off; that key also merges on the iPad.
+  Saved windows no window has taken yet stay in the session when it is saved.
+- **CI**: `apple-app.yml` (step Session restore: `capture.sh` with `AXION_CAPTURE_PROFILE`, two
+  launches over one profile, `restore-2-restored` must log `session: restored`) and
+  `apple-ios.yml` (`AXION_CAPTURE_PRELAUNCH` in `ios-capture.sh`: a first launch with the demo
+  tabs, `simctl terminate`, a second launch in the same data container that must log
+  `[axion-ios] capture-ready: restored-session`; shots `iphone-light-restored`,
+  `ipad-light-restored`). Every other iOS capture passes `--fresh-session`. XCTests:
+  `AxionKitTests.testSessionRoundTripAndWriteGuard` and `AxionUITests/SessionRestoreTests`.
 
 ## Settings: where they open (to confirm)
 

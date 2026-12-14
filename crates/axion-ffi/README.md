@@ -13,6 +13,8 @@ The crate builds as `lib`, `cdylib` and `staticlib`.
 | `profile.recordVisit`, `recentHistory`, `searchHistory` | history |
 | `profile.searchEverything(query:)` | ranked hits over bookmarks and history (same index as the desktop panel; limits from `search_everything.*`) |
 | `profile.reloadConfig()` | reads `config.toml` again (after `Settings` saved) |
+| `profile.loadSession()`, `saveSession(windows:)` | the saved session (`SessionWindowRecord`: tabs with address, title, pin, group, selection and back/forward entries; groups; fold) in the desktop's tables (first window in `session_tabs`/`session_groups`, the others in `session_windows`); private tabs are never written; the desktop's write guard: nothing is written before `loadSession` read the session, a failed read pauses saving, blocked or failed writes go to `session-recovery-*.json` |
+| `profile.restoresSessionAtLaunch()`, `restoresWindows()` | the desktop's startup plan (`tabs.restore_session` unless startup pages are set) and `window.restore_windows` |
 | `Settings.open(configDir:)` | an account's `config.toml` (missing: defaults); fails with `FfiError.UnknownSettings(keys:)` on keys Axion does not know |
 | `settings.get(key:)`, `values()`, `isDefault(key:)` | current values (`SettingValue`: `bool`, `int`, `float`, `text`, `json`) |
 | `settings.set(key:value:)`, `reset(key:)` | change in memory, validated like a loaded file (type, enum names, ranges of the type) |

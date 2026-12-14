@@ -11,6 +11,8 @@
 # optional and may fail without the permission.
 # Exits 1 when the app wrote no PNG for NAME. The log is printed into the job log either way.
 # The profile and settings are throwaway directories; the system appearance is restored after.
+# AXION_CAPTURE_PROFILE=DIR uses DIR/profile and DIR/config instead and keeps them (the session
+# restore test launches twice with the same profile).
 set -euo pipefail
 
 app="$1"
@@ -25,6 +27,8 @@ timeout_s="${AXION_CAPTURE_TIMEOUT:-90}"
 
 mkdir -p "$out"
 scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/axion-capture.XXXXXX")"
+profile_base="${AXION_CAPTURE_PROFILE:-$scratch}"
+mkdir -p "$profile_base"
 previous="$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)"
 pid=""
 
@@ -49,7 +53,7 @@ log="$out/$name-app.log"
 listing="$out/$name-windows.txt"
 rm -f "$listing"
 echo "capture $name: launching $app ($mode)"
-AXION_PROFILE_DIR="$scratch/profile" AXION_CONFIG_DIR="$scratch/config" \
+AXION_PROFILE_DIR="$profile_base/profile" AXION_CONFIG_DIR="$profile_base/config" \
   "$app/Contents/MacOS/AxionMac" --lang "${AXION_CAPTURE_LANG:-de}" --appearance "$mode" \
   --seed-demo --capture-dir "$out" --capture-prefix "$name" --capture-after "$after" \
   --capture-linger "$linger" --capture-timeout "$timeout_s" "$@" \

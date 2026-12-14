@@ -177,6 +177,13 @@ jobs:
           AXION_CAPTURE_LANG=en shot en-iphone-light-bookmarks light --quick-access bookmarks
           AXION_CAPTURE_LANG=en shot en-iphone-light-settings light --open-settings
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=10 shot en-iphone-dark-scrolled dark --scroll-demo --sheet-after 3
+          # Session restore: a first launch opens the demo tabs (tab 3 pinned) and saves them; the
+          # app is terminated and launched again in the same container without tabs asked for.
+          AXION_CAPTURE_PRELAUNCH="--demo-tabs --select-tab 2 --demo-audio" shot iphone-light-restored light --sheet-after 8
+          if ! grep -q "capture-ready: restored-session" "$dir/iphone-light-restored-app.log"; then
+            echo "::error::the iPhone app restored no session"
+            failed=1
+          fi
           apple/scripts/ios-sim.sh shutdown "$IPHONE_UDID"
           ls -l "$dir"
           exit "$failed"
@@ -208,6 +215,12 @@ jobs:
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-ipad-light-main light --demo-tabs --select-tab 2
           AXION_CAPTURE_LANG=en shot en-ipad-dark-start dark
           AXION_CAPTURE_LANG=en shot en-ipad-light-settings light --open-settings
+          # Session restore (see the iPhone step).
+          AXION_CAPTURE_PRELAUNCH="--demo-tabs --select-tab 2 --demo-audio" shot ipad-light-restored light --sheet-after 8
+          if ! grep -q "capture-ready: restored-session" "$dir/ipad-light-restored-app.log"; then
+            echo "::error::the iPad app restored no session"
+            failed=1
+          fi
           apple/scripts/ios-sim.sh shutdown "$IPAD_UDID"
           ls -l "$dir"
           exit "$failed"

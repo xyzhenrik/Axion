@@ -152,10 +152,34 @@ jobs:
           ls -l shots/layout
           exit "$failed"
 
+      # Session restore: a first launch opens the four demo tabs (tab 3 pinned by --demo-audio)
+      # and saves them when it quits; a second launch with the same profile and no tabs asked
+      # for must bring them back (restore-2-restored shows them; its capture log names them).
+      - name: Session restore
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          app=apple/build/Axion.app
+          profile="$RUNNER_TEMP/axion-restore-profile"
+          rm -rf "$profile"
+          mkdir -p shots/restore
+          failed=0
+          AXION_CAPTURE_PROFILE="$profile" AXION_CAPTURE_AFTER=12 \
+            apple/scripts/capture.sh "$app" shots/restore restore-1-saved light --demo-tabs --select-tab 2 --demo-audio --window-size 1300x700 || failed=1
+          AXION_CAPTURE_PROFILE="$profile" AXION_CAPTURE_AFTER=10 \
+            apple/scripts/capture.sh "$app" shots/restore restore-2-restored light --window-size 1300x700 || failed=1
+          if ! grep -q "session: restored" shots/restore/restore-2-restored-capture.log; then
+            echo "::error::the second launch restored no session"
+            failed=1
+          fi
+          ls -l shots/restore
+          rm -rf "$profile"
+          exit "$failed"
+
       - name: Print the capture logs
         if: always()
         run: |
-          for f in shots/*-capture.log shots/settings/*-capture.log shots/layout/*-capture.log; do
+          for f in shots/*-capture.log shots/settings/*-capture.log shots/layout/*-capture.log shots/restore/*-capture.log; do
             [ -f "$f" ] || continue
             echo "::group::$f"
             cat "$f"
