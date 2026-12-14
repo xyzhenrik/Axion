@@ -16,6 +16,7 @@ use glam::Vec2;
 use super::dmabuf::{self, ImportCache};
 use super::network::{Network, build_request_handler};
 use super::settle::Settle;
+use crate::nav_history;
 use crate::{
     CursorKind, EngineEvent, INTERNAL_SCHEME, IconLink, NewViewKind, PAGE_MESSAGE_PREFIX, PageMeta,
     ThemeColor, ViewId,
@@ -69,6 +70,8 @@ pub(super) struct Shared {
     pub popups: RefCell<Vec<CreatedPopup>>,
     /// Hands what pages copy to the browser, when it is on (see `clipboard.js`).
     pub clipboard: RefCell<Option<ClipboardForward>>,
+    /// Tags the scroll and form reports of the engine's own probes (see `nav_history`).
+    pub restore_nonce: String,
 }
 
 impl Shared {
@@ -284,6 +287,8 @@ pub(super) struct ViewContext {
     pub devtools_panel: Rc<RefCell<Option<&'static str>>>,
     /// The view is a popup made by `window.open()`: set until the engine has taken it.
     pub popup: Option<PopupOf>,
+    /// What the view keeps across an unload, and the part of its back/forward list Axion holds.
+    pub restore: Rc<RefCell<super::history::ViewRestore>>,
 }
 
 impl ViewContext {
@@ -776,6 +781,18 @@ wrap_display_handler! {
             _line: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             let message = message.map(|m| m.to_string()).unwrap_or_default();
+            if let Some(report) = message.strip_prefix(nav_history::SCROLL_REPORT) {
+                if let Some(at) = nav_history::parse_scroll_report(report, &self.ctx.shared.restore_nonce) {
+                    self.ctx.restore.borrow_mut().scroll = Some(at);
+                }
+                return 1;
+            }
+            if let Some(report) = message.strip_prefix(nav_history::FORM_REPORT) {
+                if let Some(form) = nav_history::parse_form_report(report, &self.ctx.shared.restore_nonce) {
+                    self.ctx.restore.borrow_mut().form = Some(form);
+                }
+                return 1;
+            }
             if let Some(meta) = message.strip_prefix(PAGE_META_PREFIX) {
                 let meta = parse_page_meta(meta);
                 self.ctx.emit(browser, EngineEvent::PageMetaChanged { view: self.ctx.view, meta });
@@ -895,6 +912,18 @@ type CursorHandle = cef::sys::HICON;
 #[cfg(not(target_os = "windows"))]
 type CursorHandle = ::std::os::raw::c_ulong;
 
+/// Gives a restored page its scroll position and form contents back (see `Engine::restore`).
+fn restore_page(frame: &Frame, extras: &super::history::PageExtras) {
+    if let Some(form) = extras.form.as_deref() {
+        let script = nav_history::form_restore_script(form);
+        frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+    }
+    if let Some((x, y)) = extras.scroll {
+        let script = nav_history::scroll_script(x, y);
+        frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+    }
+}
+
 /// Switches a DevTools window to a panel (`"console"`, …) through the frontend's host API
 /// (what Chromium's own "Console" shortcut calls). The frontend sets that API up a moment
 /// after its document loads, so this retries for a few seconds.
@@ -918,6 +947,12 @@ wrap_load_handler! {
     impl LoadHandler {
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame else { return };
+            if frame.is_main() == 1 && !self.ctx.devtools {
+                let extras = self.ctx.restore.borrow_mut().on_load.take();
+                if let Some(extras) = extras {
+                    restore_page(frame, &extras);
+                }
+            }
             if self.ctx.devtools
                 && frame.is_main() == 1
                 && let Some(panel) = self.ctx.devtools_panel.borrow_mut().take()
@@ -948,9 +983,21 @@ wrap_load_handler! {
             }
         }
 
-        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, transition_type: TransitionType) {
             let Some(frame) = frame else { return };
             let url = CefString::from(&frame.url()).to_string();
+            if frame.is_main() == 1 && !self.ctx.devtools {
+                let zoom = {
+                    let mut restore = self.ctx.restore.borrow_mut();
+                    restore.committed(transition_type.get_raw());
+                    restore.zoom_due.take()
+                };
+                if let Some(level) = zoom
+                    && let Some(host) = browser.as_deref().and_then(|b| b.host())
+                {
+                    host.set_zoom_level(level);
+                }
+            }
             if frame.is_main() == 1 && !self.ctx.devtools {
                 frame.execute_java_script(Some(&PAGE_META_SCRIPT.into()), Some(&url.as_str().into()), 0);
             }
@@ -996,11 +1043,18 @@ wrap_load_handler! {
             can_go_back: ::std::os::raw::c_int,
             can_go_forward: ::std::os::raw::c_int,
         ) {
+            let (can_go_back, can_go_forward) = {
+                let mut restore = self.ctx.restore.borrow_mut();
+                if is_loading == 0 {
+                    restore.list.load_ended();
+                }
+                restore.flags(can_go_back != 0, can_go_forward != 0)
+            };
             self.ctx.emit(browser, EngineEvent::LoadingStateChanged {
                 view: self.ctx.view,
                 loading: is_loading != 0,
-                can_go_back: can_go_back != 0,
-                can_go_forward: can_go_forward != 0,
+                can_go_back,
+                can_go_forward,
             });
         }
     }
@@ -1088,6 +1142,7 @@ wrap_life_span_handler! {
                     devtools: false,
                     devtools_panel: Rc::default(),
                     popup: Some(PopupOf { opener: self.ctx.view, url: url.clone(), document_pip }),
+                    restore: Rc::default(),
                     ..self.ctx.clone()
                 };
                 *window_info = WindowInfo {

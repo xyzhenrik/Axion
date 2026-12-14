@@ -2511,3 +2511,10 @@
 "Spelling" = "Rechtschreibung"
 "Translation" = "Übersetzung"
 "Updates" = "Updates"
+
+# crates/axion-app/src/settings/tabs.rs
+"An unloaded tab comes back as you left it. Form contents stay in memory only, never passwords." = "Ein entladener Tab kommt so zurück, wie du ihn verlassen hast. Formularinhalte bleiben nur im Arbeitsspeicher, Passwörter nie."
+"Keep back and forward history" = "Verlauf für Zurück und Vor behalten"
+"Keep form contents" = "Formularinhalte behalten"
+"Keep scroll position" = "Scrollposition behalten"
+"Unloaded tabs" = "Entladene Tabs"

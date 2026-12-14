@@ -240,6 +240,9 @@ pub struct Tab {
     /// The tab whose page opened this one with `window.open()` and is still connected to it
     /// (`window.opener`): when the page closes itself, the opener is shown again.
     pub opener: Option<ViewId>,
+    /// Its back/forward list as last read from the engine, for the saved session (`None`
+    /// unless `tabs.restore_history`).
+    pub history: Option<axion_store::SessionHistory>,
 }
 
 impl Tab {
@@ -268,6 +271,7 @@ impl Tab {
             group: None,
             capture: Default::default(),
             opener: None,
+            history: None,
             last_viewed: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64),

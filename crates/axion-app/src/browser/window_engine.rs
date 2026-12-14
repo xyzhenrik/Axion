@@ -19,9 +19,9 @@ use axion_engine::cef::CefEngine;
 use axion_engine::{
     ClearData, ContentKind, ContentValue, ContextCommand, CookieData, DevToolsOptions, DialogAnswer,
     DialogId, DownloadAction, DownloadOptions, DropData, Engine, EngineError, EngineEvent, FindRequest,
-    Frame, InputEvent, InternalPages, MediaViewOptions, Modifiers, PasteData, PdfOptions, PermissionAnswer,
-    PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ScreenPick, SecurityInfo,
-    ViewDisplay, ViewId, ViewSize,
+    Frame, InputEvent, InternalPages, MediaViewOptions, Modifiers, NavHistory, PasteData, PdfOptions,
+    PermissionAnswer, PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, RestoreOptions,
+    ScreenPick, SecurityInfo, ViewDisplay, ViewId, ViewSize,
 };
 use glam::Vec2;
 
@@ -218,6 +218,15 @@ impl Engine for WindowEngine {
     fn create_discarded_view(&mut self, url: &str, size: ViewSize, private: bool) -> ViewId {
         let view = self.engine.borrow_mut().create_discarded_view(url, size, private);
         self.registered(view)
+    }
+    fn set_restore_options(&mut self, options: RestoreOptions) {
+        self.engine.borrow_mut().set_restore_options(options);
+    }
+    fn navigation_history(&self, view: ViewId) -> Option<NavHistory> {
+        self.engine.borrow().navigation_history(view)
+    }
+    fn set_navigation_history(&mut self, view: ViewId, history: NavHistory) {
+        self.engine.borrow_mut().set_navigation_history(view, history);
     }
     fn set_focus(&mut self, view: ViewId, focused: bool) {
         self.engine.borrow_mut().set_focus(view, focused);

@@ -19,6 +19,7 @@ mod drag;
 pub mod fetch;
 mod flags;
 mod gpu;
+mod history;
 mod input;
 mod mediaproxy;
 mod netprefs;
@@ -50,8 +51,9 @@ pub use stats::Counters;
 
 use crate::{
     ContentKind, ContentValue, DevToolsOptions, DevToolsPanel, DropData, Engine, EngineError, EngineEvent,
-    FindRequest, Frame, InputEvent, MediaViewOptions, Modifiers, PasteData, PermissionAnswer, PermissionId,
-    PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, ViewDisplay, ViewId, ViewSize,
+    FindRequest, Frame, InputEvent, MediaViewOptions, Modifiers, NavEntry, NavHistory, PasteData,
+    PermissionAnswer, PermissionId, PermissionKind, ProxyLogin, ProxySetting, RequestPolicy, RestoreOptions,
+    ViewDisplay, ViewId, ViewSize,
 };
 use client::{
     ClipboardForward, CreatedPopup, FaviconRequest, Shared, ViewContext, ViewFrames, ViewGeometry,
@@ -232,16 +234,70 @@ fn clipboard_forwarded(mode: crate::PageCopyMode) -> bool {
 }
 
 /// The script that reports copies of pages (`clipboard.js`) with this run's secret.
+/// What a view about to be discarded keeps of its page.
+fn keep_page(browser: &Browser, ctx: &ViewContext, options: &RestoreOptions) -> Saved {
+    let mut restore = ctx.restore.replace(history::ViewRestore::default());
+    let host = browser.host();
+    let history = options
+        .history
+        .then(|| host.as_ref().and_then(history::read))
+        .flatten()
+        .and_then(|(page, current)| restore.list.whole(&page, current))
+        .and_then(NavHistory::without_unloadable)
+        .map(|mut h| {
+            h.limit(options.max_entries);
+            h
+        });
+    let zoom = host.as_ref().map(|h| h.zoom_level()).filter(|z| options.zoom && z.abs() > 1e-6);
+    let extras = history::PageExtras {
+        scroll: restore.scroll.filter(|_| options.scroll),
+        form: restore.form.take().filter(|_| options.forms),
+    };
+    tracing::debug!(
+        view = ?ctx.view,
+        entries = history.as_ref().map_or(0, |h| h.entries.len()),
+        scroll = extras.scroll.is_some(),
+        form = extras.form.is_some(),
+        "unloading a tab: its page state is kept"
+    );
+    Saved { history, extras, zoom }
+}
+
+/// Hands what a discarded view kept to its new page; returns the address to load when the
+/// kept list says which.
+fn give_back(ctx: &ViewContext, saved: Saved) -> Option<String> {
+    let mut restore = ctx.restore.borrow_mut();
+    *restore = history::ViewRestore::default();
+    let mut url = None;
+    if let Some((list, current)) =
+        saved.history.as_ref().and_then(crate::nav_history::RestoredHistory::restore)
+    {
+        restore.list = list;
+        url = Some(current);
+    }
+    restore.zoom_due = saved.zoom;
+    let extras = saved.extras;
+    if extras.scroll.is_some() || extras.form.is_some() {
+        restore.on_load = Some(extras);
+    }
+    url
+}
+
+/// A secret for the reports of the engine's page scripts (128 bits, hex).
+fn random_nonce() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // `RandomState` is seeded by the operating system, differently for every instance.
+    let random = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", random(), random())
+}
+
 fn clipboard_forward(
     max_bytes: usize,
     read_wait_ms: u32,
     ask_wait_ms: u32,
     copies: bool,
 ) -> ClipboardForward {
-    use std::hash::{BuildHasher, Hasher};
-    // `RandomState` is seeded by the operating system, differently for every instance.
-    let random = || std::collections::hash_map::RandomState::new().build_hasher().finish();
-    let nonce = format!("{:016x}{:016x}", random(), random());
+    let nonce = random_nonce();
     let script = include_str!("clipboard.js")
         .replace("__AXION_NONCE__", &nonce)
         .replace("__AXION_MAX__", &max_bytes.to_string())
@@ -390,6 +446,16 @@ struct ViewState {
     devtools: Option<ViewId>,
     /// The page's site is exempt from force dark mode (`Engine::set_force_dark_exempt`).
     dark_exempt: bool,
+    /// What a discarded view gets back when it is restored.
+    saved: Option<Saved>,
+}
+
+/// What a discarded view keeps of its page (see `RestoreOptions`).
+#[derive(Default)]
+struct Saved {
+    history: Option<NavHistory>,
+    extras: history::PageExtras,
+    zoom: Option<f64>,
 }
 
 pub struct CefEngine {
@@ -421,6 +487,8 @@ pub struct CefEngine {
     force_dark: bool,
     schedule: Arc<PumpSchedule>,
     shut_down: bool,
+    /// What a discarded view keeps (`Engine::set_restore_options`).
+    restore_options: RestoreOptions,
     /// How long `shutdown` waits for the pages to close.
     close_timeout: Duration,
 }
@@ -495,6 +563,7 @@ impl CefEngine {
         let shared = Rc::new(Shared {
             frame_settle: options.frame_settle,
             partial_uploads: options.partial_uploads,
+            restore_nonce: random_nonce(),
             ..Default::default()
         });
         shared.next_view.set(1);
@@ -527,6 +596,7 @@ impl CefEngine {
             force_dark: false,
             schedule,
             shut_down: false,
+            restore_options: RestoreOptions::default(),
             close_timeout: SHUTDOWN_TIMEOUT,
         })
     }
@@ -717,6 +787,7 @@ impl CefEngine {
                     devtools_of: None,
                     devtools: None,
                     dark_exempt: false,
+                    saved: None,
                     // Only this first browser is the page's window: a browser made for the
                     // view later (`restore`, the software fallback) is an ordinary one, so it
                     // is never reported (and given a tab) as a new popup again.
@@ -817,6 +888,54 @@ impl CefEngine {
         }
     }
 
+    /// Back (`back`) or Forward of a restored view at the end of Chromium's own list: loads
+    /// the next entry Axion holds. Returns whether it did (or one is on its way).
+    fn restored_step(&mut self, view: ViewId, back: bool) -> bool {
+        let Some(state) = self.views.get(&view).filter(|v| !v.closing) else { return false };
+        let Some(browser) = state.browser.as_ref() else { return false };
+        let mut restore = state.ctx.restore.borrow_mut();
+        let held = if back { restore.list.has_back() } else { restore.list.has_forward() };
+        if !held {
+            return false;
+        }
+        let Some(host) = browser.host() else { return false };
+        let Some((page, current)) = history::read(&host) else { return false };
+        let at_end = if back { current == 0 } else { current + 1 >= page.len() };
+        if !at_end {
+            return false;
+        }
+        let step = if back { restore.list.step_back(&page) } else { restore.list.step_forward(&page) };
+        drop(restore);
+        let Some(url) = step else {
+            // A step is on its way already.
+            return true;
+        };
+        tracing::debug!(?view, back, "restored tab: loading an entry Axion holds");
+        if let Some(frame) = browser.main_frame() {
+            frame.load_url(Some(&url.as_str().into()));
+        }
+        true
+    }
+
+    /// Cuts Chromium's list of each view whose step of a restored list committed, and tells
+    /// the browser what Back and Forward can do now.
+    fn cut_restored_lists(&self, events: &mut Vec<EngineEvent>) {
+        for (view, state) in &self.views {
+            let mut restore = state.ctx.restore.borrow_mut();
+            if !restore.reset_due {
+                continue;
+            }
+            restore.reset_due = false;
+            let Some(host) = state.browser.as_ref().and_then(|b| b.host()) else { continue };
+            history::reset(&host);
+            let left = history::read(&host).map_or(0, |(page, _)| page.len());
+            tracing::debug!(?view, entries_left = left, "restored tab: Chromium's list cut");
+            // After the cut Chromium's list holds the current entry alone.
+            let (can_go_back, can_go_forward) = restore.flags(false, false);
+            events.push(EngineEvent::NavigationStateChanged { view: *view, can_go_back, can_go_forward });
+        }
+    }
+
     /// Closes all views and shuts Chromium down. Called automatically on drop.
     pub fn shutdown(&mut self) {
         if self.shut_down {
@@ -913,6 +1032,7 @@ impl Engine for CefEngine {
             devtools: false,
             devtools_panel: Rc::default(),
             popup: None,
+            restore: Rc::default(),
         };
         let state = ViewState {
             browser: None,
@@ -924,6 +1044,7 @@ impl Engine for CefEngine {
             devtools_of: None,
             devtools: None,
             dark_exempt: false,
+            saved: None,
         };
         self.views.insert(view, state);
         view
@@ -1139,6 +1260,7 @@ impl Engine for CefEngine {
             devtools: true,
             devtools_panel: Rc::new(std::cell::RefCell::new(devtools_panel_name(options.panel))),
             popup: None,
+            restore: Rc::default(),
         };
         // Chromium's own window (windowless DevTools are not supported by the Chrome runtime);
         // our client only watches it open and close.
@@ -1160,6 +1282,7 @@ impl Engine for CefEngine {
                 devtools_of: Some(view),
                 devtools: None,
                 dark_exempt: false,
+                saved: None,
             },
         );
         if let Some(state) = self.views.get_mut(&view) {
@@ -1187,6 +1310,7 @@ impl Engine for CefEngine {
             return;
         }
         let Some(browser) = state.browser.take() else { return };
+        state.saved = Some(keep_page(&browser, &state.ctx, &self.restore_options));
         // Keep the last frame as the tab's snapshot. Chromium's shared GPU buffers are
         // recycled once the page closes, so those are copied; software frames are ours.
         let frames = &state.ctx.frames;
@@ -1203,7 +1327,12 @@ impl Engine for CefEngine {
     }
 
     fn restore(&mut self, view: ViewId) -> Result<(), EngineError> {
-        let Some(state) = self.views.get(&view).filter(|v| v.browser.is_none()) else { return Ok(()) };
+        let Some(state) = self.views.get_mut(&view).filter(|v| v.browser.is_none()) else { return Ok(()) };
+        if let Some(saved) = state.saved.take()
+            && let Some(url) = give_back(&state.ctx, saved)
+        {
+            state.url = url;
+        }
         let (ctx, url, private) = (state.ctx.clone(), state.url.clone(), state.private);
         let exempt = state.dark_exempt;
         let (browser, browser_id) = self.create_browser(&ctx, &url, private)?;
@@ -1225,8 +1354,17 @@ impl Engine for CefEngine {
         if let Some(state) = self.views.get_mut(&view)
             && state.browser.is_none()
         {
-            // Loads when the view is restored.
+            // Loads when the view is restored: a new entry of the list it keeps.
             state.url = url.to_owned();
+            if let Some(saved) = state.saved.as_mut() {
+                if let Some(history) = saved.history.as_mut() {
+                    history.entries.truncate(history.current + 1);
+                    history.entries.push(NavEntry { url: url.to_owned(), title: String::new() });
+                    history.current = history.entries.len() - 1;
+                }
+                // Not this page's.
+                saved.extras = history::PageExtras::default();
+            }
             return;
         }
         if let Some(frame) = self.browser(view).and_then(|b| b.main_frame()) {
@@ -1235,15 +1373,39 @@ impl Engine for CefEngine {
     }
 
     fn go_back(&mut self, view: ViewId) {
-        if let Some(b) = self.browser(view) {
+        if !self.restored_step(view, true)
+            && let Some(b) = self.browser(view)
+        {
             b.go_back();
         }
     }
 
     fn go_forward(&mut self, view: ViewId) {
-        if let Some(b) = self.browser(view) {
+        if !self.restored_step(view, false)
+            && let Some(b) = self.browser(view)
+        {
             b.go_forward();
         }
+    }
+
+    fn set_restore_options(&mut self, options: RestoreOptions) {
+        self.restore_options = options;
+    }
+
+    fn navigation_history(&self, view: ViewId) -> Option<NavHistory> {
+        let state = self.views.get(&view).filter(|v| v.devtools_of.is_none())?;
+        let Some(browser) = state.browser.as_ref() else {
+            return state.saved.as_ref().and_then(|s| s.history.clone());
+        };
+        let (page, current) = history::read(&browser.host()?)?;
+        state.ctx.restore.borrow().list.whole(&page, current)
+    }
+
+    fn set_navigation_history(&mut self, view: ViewId, history: NavHistory) {
+        let Some(state) = self.views.get_mut(&view).filter(|v| v.browser.is_none()) else { return };
+        let Some(url) = history.current_entry().map(|e| e.url.clone()) else { return };
+        state.url = url;
+        state.saved.get_or_insert_with(Saved::default).history = Some(history);
     }
 
     fn reload(&mut self, view: ViewId, ignore_cache: bool) {
@@ -1304,6 +1466,22 @@ impl Engine for CefEngine {
         let Some(host) = self.host(view) else { return };
         if hidden && let Some(state) = self.views.get(&view) {
             state.ctx.drag.cancel(&host);
+            // Where the page stands, in case it is unloaded while hidden.
+            let options = &self.restore_options;
+            if (options.scroll || options.forms)
+                && state.devtools_of.is_none()
+                && let Some(frame) = state.browser.as_ref().and_then(|b| b.main_frame())
+            {
+                let nonce = &self.shared.restore_nonce;
+                if options.scroll {
+                    let script = crate::nav_history::scroll_probe_script(nonce);
+                    frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+                }
+                if options.forms {
+                    let script = crate::nav_history::form_probe_script(nonce);
+                    frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+                }
+            }
         }
         host.was_hidden(hidden as _);
     }
@@ -1724,6 +1902,7 @@ impl Engine for CefEngine {
                 | EngineEvent::AddressChanged { view, .. }
                 | EngineEvent::TitleChanged { view, .. }
                 | EngineEvent::LoadingStateChanged { view, .. }
+                | EngineEvent::NavigationStateChanged { view, .. }
                 | EngineEvent::LoadProgress { view, .. }
                 | EngineEvent::FaviconUrlsChanged { view, .. }
                 | EngineEvent::PageMetaChanged { view, .. }
@@ -1799,6 +1978,7 @@ impl Engine for CefEngine {
                 events.push(event);
             }
         }
+        self.cut_restored_lists(&mut events);
         // Downloads go on when their tab closes, so they aren't filtered by view.
         let downloads = &self.shared.downloads;
         events.extend(downloads.updates.borrow_mut().drain(..).map(EngineEvent::DownloadUpdated));

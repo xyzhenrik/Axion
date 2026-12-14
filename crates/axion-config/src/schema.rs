@@ -2877,6 +2877,19 @@ pub struct Tabs {
     /// crashed" page with a Reload button. Off: the page is reloaded once at once (and left
     /// as it is when it crashes again within seconds).
     pub crash_page: bool,
+    /// An unloaded tab keeps its back/forward list: shown again, Back and Forward still go
+    /// to the pages it had (it loads only the page it showed; the others load as they are
+    /// reached). Also kept for the tabs of a restored session.
+    pub restore_history: bool,
+    /// How many entries of a tab's back/forward list are kept (the ones farthest from the
+    /// page shown go first).
+    pub restore_history_max: u32,
+    /// An unloaded tab comes back scrolled to where it was.
+    pub restore_scroll: bool,
+    /// An unloaded tab comes back with what was typed into its forms. Kept in memory only
+    /// (never written to disk, gone when Axion quits); password fields, card numbers and
+    /// one-time codes are never kept.
+    pub restore_form_state: bool,
     /// Reopen the last session's tabs at start (they load when first shown).
     pub restore_session: bool,
     /// Tabs opened from links start in the background.
@@ -3035,6 +3048,10 @@ impl Default for Tabs {
             memory_saver_maximum: [1.0, 3.0],
             keep_media_awake: true,
             crash_page: true,
+            restore_history: true,
+            restore_history_max: 50,
+            restore_scroll: true,
+            restore_form_state: false,
             restore_session: true,
             open_links_in_background: true,
             middle_click_closes_tab: true,

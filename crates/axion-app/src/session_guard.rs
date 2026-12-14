@@ -191,6 +191,7 @@ mod tests {
                             group: None,
                             pinned: false,
                             set_active: true,
+                            history: None,
                         }],
                         ..SessionState::default()
                     })
@@ -230,6 +231,7 @@ mod tests {
                 group: None,
                 pinned: false,
                 set_active: true,
+                history: None,
             };
             s.save_session_state(&[tab], 0, &[], &[("k", Some("1"))]).unwrap();
         }

@@ -16,6 +16,7 @@ pub mod fetch;
 mod ime;
 mod input;
 pub mod internal;
+mod nav_history;
 mod permission;
 mod policy;
 mod prefs;
@@ -32,6 +33,7 @@ pub use download::{ClearData, DownloadAction, DownloadInfo, DownloadOptions, Dow
 pub use ime::{ImeComposition, ImeSpan, composition as ime_composition};
 pub use input::{CursorKind, InputEvent, Modifiers, MouseButton};
 pub use internal::{INTERNAL_SCHEME, InternalPages, InternalRequest, InternalResponse};
+pub use nav_history::{NavEntry, NavHistory, RestoreOptions};
 pub use permission::{PermissionAnswer, PermissionId, PermissionKind};
 pub use policy::{
     MediaViewOptions, NavigationRequest, RequestPolicy, RequestVerdict, ResourceKind, ResourceRequest,
@@ -190,6 +192,13 @@ pub enum EngineEvent {
     LoadingStateChanged {
         view: ViewId,
         loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    /// Back or Forward became possible or impossible without a load (a restored tab's list
+    /// changed hands, see [`Engine::set_restore_options`]).
+    NavigationStateChanged {
+        view: ViewId,
         can_go_back: bool,
         can_go_forward: bool,
     },
@@ -506,6 +515,7 @@ impl EngineEvent {
             E::AddressChanged { view, .. }
             | E::TitleChanged { view, .. }
             | E::LoadingStateChanged { view, .. }
+            | E::NavigationStateChanged { view, .. }
             | E::LoadProgress { view, .. }
             | E::FaviconUrlsChanged { view, .. }
             | E::PageMetaChanged { view, .. }
@@ -657,6 +667,16 @@ pub trait Engine {
     /// Creates a view that starts discarded (e.g. a restored session's background tab): it
     /// costs nothing until [`Engine::restore`].
     fn create_discarded_view(&mut self, url: &str, size: ViewSize, private: bool) -> ViewId;
+    /// What [`Engine::discard`] keeps of a page for [`Engine::restore`]: its back/forward
+    /// list (Back and Forward of the restored tab walk it), scroll position, zoom and, if
+    /// asked for, form contents (memory only).
+    fn set_restore_options(&mut self, options: RestoreOptions);
+    /// The view's whole back/forward list (for a discarded view the one it keeps); `None`
+    /// when it has none yet.
+    fn navigation_history(&self, view: ViewId) -> Option<NavHistory>;
+    /// Gives a discarded view the back/forward list it gets when it is restored (a tab of a
+    /// restored session); its current entry is the address it loads.
+    fn set_navigation_history(&mut self, view: ViewId, history: NavHistory);
     fn set_focus(&mut self, view: ViewId, focused: bool);
     /// Turns the page's accessibility tree on or off: while on, Chromium computes it and every
     /// change arrives as [`EngineEvent::PageAccessibility`] (a full tree first). Off by default;

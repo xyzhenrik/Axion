@@ -3627,19 +3627,21 @@ impl Browser {
             if planned.set == plan.shown {
                 kept_shown += 1;
             }
-            // Merged tabs stay unloaded: the user is working in the window already.
-            let view = if plan.live == Some(planned.index) && !merge {
-                match self.engine.create_view(url, size, false) {
-                    Ok(view) => view,
-                    Err(e) => {
-                        tracing::error!("restoring {url} failed: {e}");
-                        self.engine.create_discarded_view(url, size, false)
-                    }
-                }
-            } else {
-                self.engine.create_discarded_view(url, size, false)
-            };
+            // Every tab starts unloaded with its back/forward list; the one shown loads at
+            // once. Merged tabs stay unloaded: the user is working in the window already.
+            let view = self.engine.create_discarded_view(url, size, false);
+            let history = saved_tab.history.as_ref().filter(|_| self.config.tabs.restore_history);
+            if let Some(history) = history.and_then(|h| tabgroups::nav_history(h, url)) {
+                self.engine.set_navigation_history(view, history);
+            }
+            if plan.live == Some(planned.index)
+                && !merge
+                && let Err(e) = self.engine.restore(view)
+            {
+                tracing::error!("restoring {url} failed: {e}");
+            }
             let mut tab = Tab::new(view, url);
+            tab.history = history.cloned();
             tab.title.clone_from(title);
             tab.pinned = saved_tab.pinned;
             if saved_tab.last_viewed > 0 {
@@ -5173,6 +5175,7 @@ impl Browser {
                     self.sync_tab_zoom(view);
                     self.sync_view_force_dark(view);
                     self.apply_site_mute(view);
+                    self.refresh_tab_history(view);
                 }
                 EngineEvent::TitleChanged { view, title } => {
                     if let (Some(store), Some(tab)) = (
@@ -5249,6 +5252,17 @@ impl Browser {
                         }
                         self.tabs_changed = true;
                     }
+                    if !loading {
+                        self.refresh_tab_history(view);
+                    }
+                }
+                EngineEvent::NavigationStateChanged { view, can_go_back, can_go_forward } => {
+                    if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
+                        tab.can_go_back = can_go_back;
+                        tab.can_go_forward = can_go_forward;
+                        self.tabs_changed = true;
+                    }
+                    self.refresh_tab_history(view);
                 }
                 EngineEvent::LoadProgress { view, progress } => {
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
@@ -5519,6 +5533,7 @@ impl Browser {
                 self.keymap = load_keymap(&self.config);
                 self.settings.invalidate();
                 self.engine.set_download_options(Downloads::options(&self.config));
+                self.engine.set_restore_options(crate::lifecycle::restore_options(&self.config));
                 self.apply_shields_config();
                 self.apply_network_config();
                 self.apply_theme();
@@ -6469,6 +6484,7 @@ impl Browser {
                 self.keymap = load_keymap(&self.config);
                 self.settings.invalidate();
                 self.engine.set_download_options(Downloads::options(&self.config));
+                self.engine.set_restore_options(crate::lifecycle::restore_options(&self.config));
                 self.apply_shields_config();
                 self.apply_network_config();
                 self.apply_theme();

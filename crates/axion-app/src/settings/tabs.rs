@@ -82,6 +82,21 @@ pub fn pane() -> Pane {
             )
             .note(tr_mark("Pauses and unloads unused tabs. Tabs playing sound keep running.")),
             section(
+                "unloaded",
+                tr_mark("Unloaded tabs"),
+                vec![
+                    switch(tr_mark("Keep back and forward history"), bind!(tabs.restore_history))
+                        .words("back forward history discard zurück vor verlauf entladen"),
+                    switch(tr_mark("Keep scroll position"), bind!(tabs.restore_scroll))
+                        .words("scroll position bildlauf"),
+                    switch(tr_mark("Keep form contents"), bind!(tabs.restore_form_state))
+                        .words("form input text formular eingaben"),
+                ],
+            )
+            .note(tr_mark(
+                "An unloaded tab comes back as you left it. Form contents stay in memory only, never passwords.",
+            )),
+            section(
                 "exceptions",
                 tr_mark("Always keep these sites active"),
                 vec![

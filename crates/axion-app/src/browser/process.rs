@@ -547,6 +547,7 @@ impl Process {
         net.apply_to_engine(&mut engine, &config);
         crate::nwtrace::mark("new.network");
         engine.set_download_options(Downloads::options(&config));
+        engine.set_restore_options(crate::lifecycle::restore_options(&config));
         Downloads::prune(store.as_ref(), &config, unix_now());
         // What the last quit should have removed, in case it didn't get to (a crash).
         Downloads::on_quit(store.as_ref(), &config, &mut engine);

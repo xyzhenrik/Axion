@@ -34,6 +34,19 @@ pub fn policy(config: &Config) -> Policy {
     }
 }
 
+/// What an unloaded tab keeps of its page (see `axion_engine::RestoreOptions`).
+pub fn restore_options(config: &Config) -> axion_engine::RestoreOptions {
+    let tabs = &config.tabs;
+    axion_engine::RestoreOptions {
+        history: tabs.restore_history,
+        max_entries: tabs.restore_history_max as usize,
+        scroll: tabs.restore_scroll,
+        forms: tabs.restore_form_state,
+        // The tab's zoom is the tab's own state, not an option.
+        zoom: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

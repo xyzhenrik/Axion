@@ -20,6 +20,34 @@ pub(super) fn load_muted_sites(store: Option<&axion_store::Store>) -> HashSet<St
         .unwrap_or_default()
 }
 
+/// A tab's back/forward list as the session saves it (`None`: a list of one page, which the
+/// tab's address already says).
+pub(super) fn session_history(history: &axion_engine::NavHistory) -> Option<axion_store::SessionHistory> {
+    (history.entries.len() > 1).then(|| axion_store::SessionHistory {
+        entries: history
+            .entries
+            .iter()
+            .map(|e| axion_store::SessionEntry { url: e.url.clone(), title: e.title.clone() })
+            .collect(),
+        current: history.current,
+    })
+}
+
+/// A saved tab's list for the engine; `None` unless its current entry is the tab's address
+/// (`url`: what the tab opens either way).
+pub(super) fn nav_history(
+    saved: &axion_store::SessionHistory,
+    url: &str,
+) -> Option<axion_engine::NavHistory> {
+    let entries = saved
+        .entries
+        .iter()
+        .map(|e| axion_engine::NavEntry { url: e.url.clone(), title: e.title.clone() })
+        .collect();
+    axion_engine::NavHistory::new(entries, saved.current)
+        .filter(|h| h.current_entry().is_some_and(|e| e.url == url))
+}
+
 /// Where one saved tab goes when a session comes back (see [`Browser::plan_restore`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PlannedTab {
@@ -495,6 +523,22 @@ impl Browser {
 
     // ---- session ----
 
+    /// Reads the tab's back/forward list again for the saved session (after a load, a move
+    /// in the list, an address change). Private tabs keep none.
+    pub(super) fn refresh_tab_history(&mut self, view: ViewId) {
+        let tabs = &self.config.tabs;
+        let (keep, max) = (tabs.restore_history, tabs.restore_history_max as usize);
+        let private = find_tab(&self.tabs, &self.parked, view).is_none_or(|t| t.private);
+        let history = if keep && !private { self.engine.navigation_history(view) } else { None };
+        let history = history.and_then(axion_engine::NavHistory::without_unloadable).and_then(|mut h| {
+            h.limit(max);
+            session_history(&h)
+        });
+        if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
+            tab.history = history;
+        }
+    }
+
     /// The saved groups for the session, in the sidebar's order.
     pub(super) fn session_groups(tabs: &Tabs) -> Vec<axion_store::SessionGroup> {
         tabs.groups()
@@ -531,6 +575,7 @@ impl Browser {
                     group: set,
                     pinned: t.pinned,
                     set_active: i == selected,
+                    history: t.history.clone(),
                 });
             }
         }
@@ -629,6 +674,24 @@ mod tests {
     use super::*;
     use crate::tabs::Tab;
 
+    /// A tab's list goes into the session and back; a list of one page is no list, and a
+    /// saved list whose current entry is not the tab's address is not used.
+    #[test]
+    fn tab_history_round_trips_through_the_session() {
+        let entry = |u: &str| axion_engine::NavEntry { url: u.into(), title: format!("T {u}") };
+        let one = axion_engine::NavHistory::new(vec![entry("https://a/")], 0).unwrap();
+        assert_eq!(session_history(&one), None);
+        let list = axion_engine::NavHistory::new(vec![entry("https://a/"), entry("https://b/")], 1).unwrap();
+        let saved = session_history(&list).unwrap();
+        assert_eq!(nav_history(&saved, "https://b/"), Some(list));
+        assert_eq!(nav_history(&saved, "https://other/"), None);
+        let mut tabs = Tabs::default();
+        let mut tab = Tab::new(ViewId(1), "https://b/");
+        tab.history = Some(saved.clone());
+        tabs.insert(tab, true);
+        assert_eq!(Browser::session_tabs(&tabs).0[0].history, Some(saved));
+    }
+
     /// Every tab set goes into the session with its group, pins and selected tab; the active
     /// tab is the shown set's.
     #[test]
@@ -670,6 +733,7 @@ mod tests {
             group,
             pinned: false,
             set_active: true,
+            history: None,
         }
     }
 
@@ -801,6 +865,7 @@ mod tests {
             group,
             pinned: false,
             set_active,
+            history: None,
         }
     }
 

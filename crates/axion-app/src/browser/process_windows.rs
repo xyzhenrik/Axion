@@ -273,6 +273,7 @@ mod tests {
                 group: None,
                 pinned: false,
                 set_active: true,
+                history: None,
             }],
             ..Default::default()
         };
