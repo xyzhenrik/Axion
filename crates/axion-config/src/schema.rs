@@ -3027,7 +3027,7 @@ impl Default for Tabs {
             .map(String::from)
             .to_vec(),
             popups_keep_opener: true,
-            freeze_after_minutes: 5.0,
+            freeze_after_minutes: 10.0,
             discard_after_minutes: 20.0,
             limit_memory: true,
             memory_budget_mb: 0,

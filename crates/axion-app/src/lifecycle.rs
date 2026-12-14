@@ -45,7 +45,7 @@ mod tests {
         config.tabs.memory_budget_mb = 2048;
         let p = policy(&config);
         assert_eq!(p.freeze_after, None);
-        assert_eq!(p.discard_after, Some(Duration::from_secs(5 * 60)));
+        assert_eq!(p.discard_after, Some(Duration::from_secs(20 * 60)));
         assert_eq!(p.memory_budget, Some(2048 * MIB));
         config.tabs.limit_memory = false;
         assert_eq!(memory_budget(&config), None);
