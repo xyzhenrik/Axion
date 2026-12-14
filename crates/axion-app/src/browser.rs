@@ -783,6 +783,12 @@ pub struct Browser {
     kit_focus_after_build: Option<String>,
     /// Frames skipped as unchanged in a row (see `ui.idle_frames_before_slowing`).
     idle_skips: u32,
+    /// The page frame count and the time of the earliest timer (a blinking caret, a tooltip
+    /// delay) at the last skipped frame. When the next frame is drawn because that timer is due,
+    /// with no input or page frame in between, it does not end the idle state (`idle_skips`
+    /// stays): a caret blinking twice a second used to bring back thirty frames at the display's
+    /// rate after each toggle.
+    timer_idle: Option<(u64, Instant)>,
     /// Whether the pointer was hidden with the fullscreen player's controls at the last check.
     player_pointer_hidden: bool,
     frame_interval: Duration,
@@ -1215,6 +1221,7 @@ impl Browser {
             idle_redraw_at: None,
             kit_focus_after_build: None,
             idle_skips: 0,
+            timer_idle: None,
             player_pointer_hidden: false,
             frame_interval: frame_rate::display_interval(None),
             refresh_watch: RefreshWatch::default(),
@@ -6988,6 +6995,7 @@ impl Browser {
         if !matches!(event, WindowEvent::RedrawRequested) {
             // Input: the next frame runs at once.
             self.idle_redraw_at = None;
+            self.timer_idle = None;
         }
         // Screen readers follow the window's focus and bounds.
         if let Some(access) = &mut self.access {
@@ -9385,34 +9393,55 @@ impl Browser {
             self.frames_skipped += 1;
             self.idle_skips = self.idle_skips.saturating_add(1);
             let mut next = now + self.idle_wait();
+            // What set the wake time (the perf log reports it: who keeps an idle window awake).
+            let mut source = "idle check";
+            let mut timer_at: Option<Instant> = None;
+            let mut earlier = |at: Instant, name: &'static str, next: &mut Instant| {
+                timer_at = Some(timer_at.map_or(at, |t| t.min(at)));
+                if at < *next {
+                    *next = at;
+                    source = name;
+                }
+            };
             if self.kit.polling() {
                 // Glass probe results may still come: look at the display's rate.
-                next = next.min(now + self.frame_interval);
+                earlier(now + self.frame_interval, "kit polling", &mut next);
             }
             if let Some(at) = self.kit.wake_at() {
-                // A kit timer (tooltip delay, long press) is due before the next idle check.
-                next = next.min(at.max(now));
+                // A kit timer (tooltip delay, long press, caret blink) is due before the next
+                // idle check.
+                earlier(at.max(now), "kit timer", &mut next);
             }
             if let Some(wait) = self.tooltip.wake_in(self.config.motion.tooltip.delay) {
                 // A page tooltip's wait or fade runs.
-                next = next.min(now + Duration::from_secs_f32(wait.min(0.05)));
+                earlier(now + Duration::from_secs_f32(wait.min(0.05)), "page tooltip", &mut next);
             }
             if let Some(at) = self.now_tick_at {
                 // The Now Playing card's clock runs while its track plays.
-                next = next.min(at.max(now));
+                earlier(at.max(now), "now playing clock", &mut next);
             }
             if let Some(at) = self.player.hide_at(&self.config) {
                 // The fullscreen player's controls hide then (a paused page sends no frames).
-                next = next.min(at.max(now));
+                earlier(at.max(now), "player controls", &mut next);
             }
             if self.compositor.band_pending() {
                 // The bars' tint measurement comes back: look at the display's rate.
-                next = next.min(now + self.frame_interval);
+                earlier(now + self.frame_interval, "bar tint", &mut next);
             }
+            if let Some(log) = &mut self.perf_log {
+                log.skipped_because(source);
+            }
+            self.timer_idle = timer_at.map(|at| (self.engine.counters().page_frames, at));
             self.idle_redraw_at = Some(next);
             return Ok(());
         }
-        self.idle_skips = 0;
+        let by_timer = self
+            .timer_idle
+            .take()
+            .is_some_and(|(frames, at)| frames == self.engine.counters().page_frames && now + Duration::from_millis(2) >= at);
+        if !by_timer {
+            self.idle_skips = 0;
+        }
         self.idle_redraw_at = None;
         if tracing::enabled!(tracing::Level::TRACE) {
             // Debug aid: which layers changed since the frame shown (why it was drawn).
