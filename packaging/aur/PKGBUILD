@@ -1,0 +1,90 @@
+# Maintainer: Henrik Grüter <henrik at xyzhenrik dot github dot io>
+#
+# Axion from the release tarball (tools/package.sh): the same files as the AppImage, installed
+# into /opt/axion, with the desktop entry, icons and AppStream metadata in /usr/share.
+#
+# Checksums: the tarball's sum below is pinned (updpkgsums, or packaging/aur/update.sh which
+# takes it from the release's SHA256SUMS); prepare() checks the tarball against that
+# SHA256SUMS too, so a release whose SHA256SUMS does not list this exact file fails to build.
+#
+# The tree carries an `axion-install.json` marker of kind "package": Axion then never tries to
+# update itself (pacman does) and never writes a desktop entry of its own into ~/.local.
+
+pkgname=axion-browser-bin
+_pkgname=axion
+pkgver=0.4.1
+pkgrel=1
+pkgdesc="Private web browser on Chromium with a Safari-like interface"
+arch=('x86_64')
+url="https://github.com/xyzhenrik/Axion"
+# Axion is MIT; the bundled Chromium (CEF) comes with its own licenses (CREDITS-chromium.html).
+license=('MIT' 'BSD-3-Clause' 'LicenseRef-Chromium')
+# What libcef.so and the axion binary link from the system (ldd of 0.4.1). libtss2 (the TPM
+# backend of the password vault) is bundled in the tarball; tpm2-tss is still listed because the
+# vault only uses the TPM when the system's TPM stack is there.
+depends=(
+  'alsa-lib' 'at-spi2-core' 'cairo' 'dbus' 'expat' 'fontconfig' 'freetype2' 'glib2' 'glibc'
+  'libcups' 'libdrm' 'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes'
+  'libxi' 'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'nss' 'openssl' 'pango' 'systemd-libs'
+  'zlib'
+)
+optdepends=(
+  'tpm2-tss: keep the password vault key in the TPM'
+  'xdg-desktop-portal: file dialogs and screen sharing through the desktop'
+  'orca: screen reader'
+  'wl-clipboard: clipboard for pages on Wayland without data-control'
+)
+provides=('axion-browser')
+conflicts=('axion-browser')
+options=('!strip' '!debug')
+source=(
+  "Axion-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/Axion-${pkgver}-linux-x86_64.tar.gz"
+  "SHA256SUMS-${pkgver}::${url}/releases/download/v${pkgver}/SHA256SUMS"
+)
+# The first is the tarball's sum from the release's SHA256SUMS (packaging/aur/update.sh fills it
+# in); the SHA256SUMS file itself changes with every release and is checked in prepare().
+sha256sums=('1579971dc1369a0ce22f94f700b3d118d800fab6cf50e9807d9e607a724d7f88'
+            'SKIP')
+
+prepare() {
+  # The tarball must be listed, with this sum, in the release's SHA256SUMS.
+  local listed
+  listed=$(awk -v f="Axion-${pkgver}-linux-x86_64.tar.gz" '$2 == f || $2 == "*" f {print $1}' "SHA256SUMS-${pkgver}")
+  [ -n "$listed" ] || { echo "SHA256SUMS does not list the tarball" >&2; return 1; }
+  echo "${listed}  Axion-${pkgver}-linux-x86_64.tar.gz" | sha256sum -c -
+}
+
+package() {
+  local tree="Axion-${pkgver}-linux-x86_64"
+
+  install -d "${pkgdir}/opt/${_pkgname}"
+  cp -a "${tree}/." "${pkgdir}/opt/${_pkgname}/"
+  # The tarball's portable extras are not needed here.
+  rm -f "${pkgdir}/opt/${_pkgname}/install.sh" "${pkgdir}/opt/${_pkgname}/axion"
+  # A package-managed tree: no self-updates, no desktop entry in ~/.local (see the top).
+  printf '{"kind":"package","version":"%s","installed_at":0}\n' "${pkgver}" \
+    >"${pkgdir}/opt/${_pkgname}/axion-install.json"
+
+  # The command: AppRun checks the sandbox and starts usr/bin/axion (it resolves symlinks).
+  install -d "${pkgdir}/usr/bin"
+  ln -s "/opt/${_pkgname}/AppRun" "${pkgdir}/usr/bin/${_pkgname}"
+
+  # Desktop entry (without the AppImage's version key), icons, AppStream metadata.
+  install -d "${pkgdir}/usr/share/applications"
+  grep -v '^X-AppImage-' "${tree}/usr/share/applications/axion.desktop" \
+    >"${pkgdir}/usr/share/applications/axion.desktop"
+  chmod 644 "${pkgdir}/usr/share/applications/axion.desktop"
+  install -d "${pkgdir}/usr/share/icons"
+  cp -a "${tree}/usr/share/icons/hicolor" "${pkgdir}/usr/share/icons/"
+  if [ -f "${tree}/usr/share/metainfo/io.github.xyzhenrik.Axion.metainfo.xml" ]; then
+    install -Dm644 "${tree}/usr/share/metainfo/io.github.xyzhenrik.Axion.metainfo.xml" \
+      "${pkgdir}/usr/share/metainfo/io.github.xyzhenrik.Axion.metainfo.xml"
+  fi
+
+  # Licenses.
+  install -Dm644 "${tree}/usr/share/doc/axion/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  if [ -f "${tree}/usr/share/doc/axion/CREDITS-chromium.html" ]; then
+    install -Dm644 "${tree}/usr/share/doc/axion/CREDITS-chromium.html" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/CREDITS-chromium.html"
+  fi
+}

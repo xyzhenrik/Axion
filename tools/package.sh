@@ -172,6 +172,9 @@ cp "$appdir/usr/share/applications/axion.desktop" "$appdir/axion.desktop"
 cp assets/icons/hicolor/256x256/apps/axion.png "$appdir/axion.png"
 ln -s axion.png "$appdir/.DirIcon"
 install -m 644 LICENSE "$appdir/usr/share/doc/axion/LICENSE"
+# AppStream metadata (software centres; packaging/aur and packaging/flatpak install it from here).
+install -Dm 644 packaging/linux/io.github.xyzhenrik.Axion.metainfo.xml \
+  "$appdir/usr/share/metainfo/io.github.xyzhenrik.Axion.metainfo.xml"
 install -m 755 tools/package/AppRun "$appdir/AppRun"
 command -v desktop-file-validate >/dev/null && desktop-file-validate "$appdir/axion.desktop" || true
 

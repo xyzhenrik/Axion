@@ -1,0 +1,111 @@
+# Flatpak manifest of Axion: the release tarball (tools/package.sh) repackaged, like the AUR
+# package. Building Chromium/CEF inside flatpak-builder is out of reach (hours, tens of GB), so
+# this ships the same prebuilt files as the AppImage.
+#
+# UNTESTED: written without running flatpak-builder or downloading runtimes (see README.md in
+# this folder for what is known to need work). Build on a machine with flatpak-builder:
+#
+#   flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.xyzhenrik.Axion.yml
+#   flatpak run io.github.xyzhenrik.Axion
+#
+# Sandbox permissions, and why (each one is checked against the code that needs it):
+#   --device=dri                 GPU: wgpu (Vulkan) draws the window, Chromium's GPU process
+#                                rasterises pages; without it both fall back to software.
+#   --socket=wayland             the window (Wayland first).
+#   --socket=fallback-x11        X11 only where there is no Wayland session.
+#   --share=ipc                  MIT-SHM for X11 (Chromium's software paths use it).
+#   --share=network              it is a browser.
+#   --socket=pulseaudio          page audio (Chromium talks to PulseAudio / PipeWire-Pulse).
+#   --filesystem=xdg-download    the default download folder; other places go through the
+#                                FileChooser portal (crate axion-app, filechooser.rs).
+#   --talk-name=org.freedesktop.Notifications
+#                                the one desktop notification (a failed media download).
+#   --own-name=org.mpris.MediaPlayer2.axion.*
+#                                MPRIS: media keys and the desktop's player controls
+#                                (bus name org.mpris.MediaPlayer2.axion.instance<pid>).
+#   --talk-name=org.a11y.Bus     screen readers: the AccessKit adapter (AT-SPI) of the
+#                                interface and Chromium's page accessibility.
+#   --talk-name=org.kde.KWin     KDE only: picture in picture stays on top through a KWin
+#                                script (pip.rs); harmless elsewhere.
+#   --talk-name=org.freedesktop.FileManager1
+#                                "Show in Folder" for downloads.
+# Axion knows it runs in a Flatpak by FLATPAK_ID (set by Flatpak): it then never updates itself
+# and never writes a desktop entry (axion-update `package_managed`), like with the marker below.
+#   Portals need no permission: FileChooser (open/save dialogs), OpenURI (links to other apps),
+#   Trash (deleting a download's file), Settings (light/dark and accent colour).
+#
+# Not granted on purpose:
+#   TPM: the vault seals its key with /dev/tpmrm0 where it can; Flatpak can only grant that
+#        with --device=all (every device). Without it the vault keeps its key in
+#        ~/.var/app/io.github.xyzhenrik.Axion/data/axion/device.key (still device-bound, not
+#        TPM-sealed). Users who want the TPM can add --device=all with Flatseal.
+#   --filesystem=home / host: nothing needs it (downloads elsewhere go through the portal).
+#   Widevine: the CEF build has none; nothing to allow.
+#
+# Chromium's sandbox: user namespaces are not available inside a Flatpak, so Chromium's own
+# sandbox cannot start there. zypak (from the Chromium BaseApp) redirects it to Flatpak's
+# sandbox (flatpak-spawn --sandbox); /app/bin/axion starts Axion through zypak-wrapper. This
+# is how Flathub's Chromium-based browsers run; with CEF it is untested.
+
+id: io.github.xyzhenrik.Axion
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.chromium.Chromium.BaseApp
+base-version: '24.08'
+command: axion
+separate-locales: false
+
+# The window's Wayland app id and X11 class stay `axion`; the desktop entry and icons are
+# renamed to the app id (Flatpak requires it) and keep StartupWMClass=axion so the shell can
+# match the window to them.
+rename-desktop-file: axion.desktop
+rename-icon: axion
+rename-appdata-file: io.github.xyzhenrik.Axion.metainfo.xml
+
+finish-args:
+  - --device=dri
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  - --socket=pulseaudio
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+  - --own-name=org.mpris.MediaPlayer2.axion.*
+  - --talk-name=org.a11y.Bus
+  - --talk-name=org.kde.KWin
+  - --talk-name=org.freedesktop.FileManager1
+
+modules:
+  - name: axion
+    buildsystem: simple
+    sources:
+      - type: archive
+        # Keep url and sha256 in step with the release's SHA256SUMS (the tarball's line), and the
+        # version in the marker below.
+        url: https://github.com/xyzhenrik/Axion/releases/download/v0.4.1/Axion-0.4.1-linux-x86_64.tar.gz
+        sha256: 1579971dc1369a0ce22f94f700b3d118d800fab6cf50e9807d9e607a724d7f88
+        dest: axion
+      - type: file
+        path: ../linux/io.github.xyzhenrik.Axion.metainfo.xml
+      - type: script
+        dest-filename: axion-launcher
+        commands:
+          # Chromium's sandbox through Flatpak's (see the top). AXION_LAUNCHER: what Axion would
+          # put into a desktop entry (it writes none in a Flatpak).
+          - export AXION_LAUNCHER=/app/bin/axion
+          - exec zypak-wrapper /app/lib/axion/usr/bin/axion "$@"
+    build-commands:
+      - install -d /app/lib/axion
+      - cp -a axion/. /app/lib/axion/
+      - rm -f /app/lib/axion/install.sh /app/lib/axion/axion
+      # A package-managed tree: no self-updates, no desktop entry of its own.
+      - printf '{"kind":"package","version":"0.4.1","installed_at":0}\n' >/app/lib/axion/axion-install.json
+      - install -Dm755 axion-launcher /app/bin/axion
+      - install -d /app/share/applications
+      - grep -v '^X-AppImage-' axion/usr/share/applications/axion.desktop >/app/share/applications/axion.desktop
+      - install -d /app/share/icons
+      - cp -a axion/usr/share/icons/hicolor /app/share/icons/
+      - install -Dm644 io.github.xyzhenrik.Axion.metainfo.xml /app/share/metainfo/io.github.xyzhenrik.Axion.metainfo.xml
+      - install -Dm644 axion/usr/share/doc/axion/LICENSE /app/share/licenses/io.github.xyzhenrik.Axion/LICENSE

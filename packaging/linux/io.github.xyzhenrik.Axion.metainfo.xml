@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata of Axion (software centres, Flathub, the AppImage's usr/share/metainfo).
+  Validate: appstreamcli validate -\-no-net packaging/linux/io.github.xyzhenrik.Axion.metainfo.xml
+  The screenshots are placeholders: the images do not exist yet (see packaging/README.md).
+-->
+<component type="desktop-application">
+  <id>io.github.xyzhenrik.Axion</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Axion</name>
+  <summary>A private web browser with Liquid Glass</summary>
+  <summary xml:lang="de">Ein privater Webbrowser mit Liquid Glass</summary>
+
+  <developer id="io.github.xyzhenrik">
+    <name>Henrik Grüter</name>
+  </developer>
+
+  <description>
+    <p>
+      Axion is a desktop web browser built on Chromium with an interface of its own, modelled
+      on Safari: a calm toolbar, a sidebar with tab groups, a tab overview and Settings in the
+      style of System Settings.
+    </p>
+    <p xml:lang="de">
+      Axion ist ein Desktop-Webbrowser auf Chromium-Basis mit eigener Oberfläche nach dem
+      Vorbild von Safari: eine ruhige Symbolleiste, eine Seitenleiste mit Tabgruppen, eine
+      Tab-Übersicht und Einstellungen im Stil der Systemeinstellungen.
+    </p>
+    <ul>
+      <li>Shields block ads, trackers and fingerprinting like Brave Shields</li>
+      <li xml:lang="de">Shields blockieren Werbung, Tracker und Fingerprinting wie Brave Shields</li>
+      <li>Tabs that sleep and unload within a memory budget you choose</li>
+      <li xml:lang="de">Tabs schlafen und werden entladen, innerhalb eines selbst gewählten Speicherbudgets</li>
+      <li>Its own media player with fullscreen and picture in picture</li>
+      <li xml:lang="de">Ein eigener Medienplayer mit Vollbild und Bild-in-Bild</li>
+      <li>A password vault bound to this computer</li>
+      <li xml:lang="de">Ein Passworttresor, der an diesen Computer gebunden ist</li>
+      <li>Every setting, shortcut and limit can be changed</li>
+      <li xml:lang="de">Jede Einstellung, jedes Tastenkürzel und jedes Limit lässt sich ändern</li>
+      <li>Screen reader support for its own controls (AT-SPI)</li>
+      <li xml:lang="de">Bildschirmleser-Unterstützung für die eigenen Bedienelemente (AT-SPI)</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">axion.desktop</launchable>
+  <provides>
+    <binary>axion</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/xyzhenrik/Axion</url>
+  <url type="bugtracker">https://github.com/xyzhenrik/Axion/issues</url>
+  <url type="vcs-browser">https://github.com/xyzhenrik/Axion</url>
+
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <keywords>
+    <keyword>browser</keyword>
+    <keyword>web</keyword>
+    <keyword>internet</keyword>
+    <keyword>privacy</keyword>
+    <keyword>chromium</keyword>
+  </keywords>
+
+  <!-- Placeholders: add the images under docs/screenshots/ before a store submission. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>A page with the toolbar and the sidebar</caption>
+      <image type="source" width="1600" height="1000">https://raw.githubusercontent.com/xyzhenrik/Axion/main/docs/screenshots/window-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The tab overview</caption>
+      <image type="source" width="1600" height="1000">https://raw.githubusercontent.com/xyzhenrik/Axion/main/docs/screenshots/overview-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings</caption>
+      <image type="source" width="1600" height="1000">https://raw.githubusercontent.com/xyzhenrik/Axion/main/docs/screenshots/settings.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <releases>
+    <release version="0.4.1" date="2026-11-04">
+      <description>
+        <p>The welcome tour's language step uses the glass dropdown of Settings.</p>
+      </description>
+    </release>
+    <release version="0.4.0" date="2026-11-04"/>
+  </releases>
+</component>
