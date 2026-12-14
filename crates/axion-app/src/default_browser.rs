@@ -120,7 +120,10 @@ pub fn current(runner: &dyn Runner) -> State {
     {
         let _ = runner;
         match axion_setup::system::https_handler() {
-            Some(id) if id == axion_setup::entries::URL_PROGID => State::Axion,
+            // (A choice left behind by an uninstalled Axion names a ProgId that is gone.)
+            Some(id) if id == axion_setup::entries::URL_PROGID && axion_setup::system::is_registered() => {
+                State::Axion
+            }
             Some(id) => State::Other(id),
             None => State::Other(String::new()),
         }
