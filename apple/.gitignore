@@ -1,0 +1,7 @@
+# Produced by scripts/build-core.sh (never commit generated bindings or the Rust library).
+/Frameworks/
+/Sources/AxionFFI/axion_ffi.swift
+# SwiftPM and bundle output.
+/.build/
+/.swiftpm/
+/build/

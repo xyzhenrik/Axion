@@ -1,0 +1,46 @@
+// swift-tools-version:5.10
+//
+// Axion's Apple frontends: SwiftUI over the UI-free Rust core (crates/axion-ffi, UniFFI).
+//
+// Before building, `scripts/build-core.sh` must have produced
+//   Frameworks/AxionCore.xcframework   (libaxion_ffi.a + the C header and module map)
+//   Sources/AxionFFI/axion_ffi.swift   (the generated UniFFI bindings)
+// Neither is committed. See README.md.
+//
+// Targets:
+//   AxionFFI   the generated bindings (nothing hand-written)
+//   AxionKit   Swift wrappers with plain Swift types; the only target that imports AxionFFI
+//   AxionUI    SwiftUI views and view models shared by macOS and (later) iOS/iPadOS
+//   AxionMac   the macOS app (an executable; scripts/bundle-app.sh wraps it into Axion.app)
+
+import PackageDescription
+
+let package = Package(
+    name: "Axion",
+    platforms: [.macOS(.v14), .iOS(.v17)],
+    products: [
+        .library(name: "AxionKit", targets: ["AxionKit"]),
+        .library(name: "AxionUI", targets: ["AxionUI"]),
+        .executable(name: "AxionMac", targets: ["AxionMac"]),
+    ],
+    targets: [
+        .binaryTarget(name: "AxionCore", path: "Frameworks/AxionCore.xcframework"),
+        .target(
+            name: "AxionFFI",
+            dependencies: ["AxionCore"],
+            linkerSettings: [
+                // System libraries the Rust static library may reference (TLS roots, proxy
+                // settings, DNS). Linking one that is not used costs nothing.
+                .linkedFramework("Security"),
+                .linkedFramework("SystemConfiguration"),
+                .linkedFramework("CoreFoundation"),
+                .linkedLibrary("resolv"),
+                .linkedLibrary("iconv"),
+            ]
+        ),
+        .target(name: "AxionKit", dependencies: ["AxionFFI"]),
+        .target(name: "AxionUI", dependencies: ["AxionKit"]),
+        .executableTarget(name: "AxionMac", dependencies: ["AxionKit", "AxionUI"]),
+        .testTarget(name: "AxionKitTests", dependencies: ["AxionKit"]),
+    ]
+)
