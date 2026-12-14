@@ -146,6 +146,8 @@ jobs:
           apple/scripts/capture.sh "$app" shots/layout dark-narrow-tabs dark $tabs --window-size 700x600 || failed=1
           apple/scripts/capture.sh "$app" shots/layout light-wide-no-sidebar light $tabs --hide-sidebar --window-size 1300x700 || failed=1
           apple/scripts/capture.sh "$app" shots/layout light-narrow-no-sidebar light $tabs --hide-sidebar --window-size 700x600 || failed=1
+          # --demo-audio: tab 2 shows its speaker (marked as playing, no sound), tab 3 is pinned.
+          apple/scripts/capture.sh "$app" shots/layout light-wide-audio light $tabs --demo-audio --window-size 1300x700 || failed=1
           AXION_CAPTURE_AFTER=5 apple/scripts/capture.sh "$app" shots/layout light-narrow-start light --window-size 700x600 || failed=1
           ls -l shots/layout
           exit "$failed"

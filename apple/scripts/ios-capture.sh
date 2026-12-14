@@ -6,7 +6,7 @@
 # The app must be installed (ios-sim.sh prepare). Every launch starts the app fresh with
 # `--lang` (AXION_CAPTURE_LANG, default de), `--appearance MODE` and `--seed-demo`; the
 # simulator's own appearance is switched too. Waits AXION_CAPTURE_AFTER seconds (default 8;
-# with --show-tabs/--quick-access/--open-settings/--scroll-demo it waits for the app's
+# with --show-tabs/--quick-access/--open-settings/--scroll-demo/--demo-audio it waits for the app's
 # `capture-ready` log line instead, max AXION_CAPTURE_READY_TIMEOUT s, default 60),
 # then `simctl io screenshot` (works headless) writes OUT_DIR/NAME.png.
 # The app's stderr goes to OUT_DIR/NAME-app.log and is printed into the job log.
@@ -40,7 +40,7 @@ ready_timeout="${AXION_CAPTURE_READY_TIMEOUT:-60}"
 event_driven=0
 for arg in "$@"; do
   case "$arg" in
-    --show-tabs|--quick-access|--open-settings|--scroll-demo) event_driven=1 ;;
+    --show-tabs|--quick-access|--open-settings|--scroll-demo|--demo-audio) event_driven=1 ;;
   esac
 done
 if [ "$event_driven" = 1 ]; then

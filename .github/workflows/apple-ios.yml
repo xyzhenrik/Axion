@@ -159,6 +159,8 @@ jobs:
           # overview opens, so all cards show their page.
           AXION_CAPTURE_AFTER=24 shot iphone-light-tabs light --demo-tabs --load-all-tabs --show-tabs --sheet-after 4
           AXION_CAPTURE_AFTER=24 shot iphone-dark-tabs dark --demo-tabs --load-all-tabs --show-tabs --sheet-after 4
+          # The cards with a speaker (tab 2, marked as playing) and a pinned tab first (tab 3).
+          shot iphone-light-tabs-audio light --demo-tabs --demo-audio --load-all-tabs --show-tabs --sheet-after 4
           shot iphone-light-bookmarks light --quick-access bookmarks
           shot iphone-dark-bookmarks dark --quick-access bookmarks
           shot iphone-light-history light --quick-access history
@@ -200,6 +202,9 @@ jobs:
           shot ipad-light-settings light --open-settings
           shot ipad-dark-settings dark --open-settings
           AXION_CAPTURE_AFTER=14 shot ipad-light-two-windows light --demo-tabs --select-tab 2 --open-second-window
+          # --demo-audio: tab 2 shows its speaker (marked as playing, no sound), tab 3 is pinned;
+          # capture-ready comes --sheet-after seconds after the window appeared (pages loaded).
+          shot ipad-light-audio light --demo-tabs --select-tab 2 --demo-audio --sheet-after 8
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-ipad-light-main light --demo-tabs --select-tab 2
           AXION_CAPTURE_LANG=en shot en-ipad-dark-start dark
           AXION_CAPTURE_LANG=en shot en-ipad-light-settings light --open-settings
