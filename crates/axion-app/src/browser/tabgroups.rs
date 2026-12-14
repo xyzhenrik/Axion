@@ -448,6 +448,14 @@ impl Browser {
     /// set if that is another one; with no page on screen the latest viewed tab is.
     pub(super) fn verify_selection(&mut self) {
         use crate::tabs::Selection;
+        // A view is one tab. Twins (a page's window reported twice) are dropped, after any
+        // change of the tabs: the first tab keeps the page.
+        if self.tabs_changed {
+            let twins = self.tabs.drop_twins() + self.parked.drop_twins();
+            if twins > 0 {
+                tracing::warn!(twins, "tabs that shared their page with another tab: removed");
+            }
+        }
         let state = self.tabs.check_selection();
         let first = self.tabs.selection_transition(state);
         if state == Selection::Fine {

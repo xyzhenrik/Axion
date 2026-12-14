@@ -1446,6 +1446,13 @@ impl Browser {
             self.engine.close_view(view);
             return;
         };
+        // A view is one tab: a second report for a view that has its tab already (its page
+        // made again after it was unloaded) must not add a twin that shares its page.
+        if find_tab(&self.tabs, &self.parked, view).is_some() {
+            tracing::warn!(?view, "a page's window was reported again for a view that has a tab: ignored");
+            return;
+        }
+        tracing::info!(?view, ?opener, "a page opened a window: new tab");
         let mut tab = Tab::new(view, url);
         tab.private = private;
         tab.opener = Some(opener);

@@ -862,6 +862,32 @@ impl Tabs {
         self.tabs.get(self.active).map(|t| t.view) != before
     }
 
+    /// Removes every tab that shares its view with an earlier one (shown set first, then the
+    /// stashed sets), keeping each set's selected view selected where it survives. A view is
+    /// one page: two tabs of it show the same page twice, and closing either one closes the
+    /// other's page too. Returns how many tabs went (their views stay: the first tab has them).
+    pub fn drop_twins(&mut self) -> usize {
+        let mut seen: HashSet<ViewId> = HashSet::new();
+        let mut dropped = 0;
+        let mut dedup = |tabs: &mut Vec<Tab>, active: &mut usize| {
+            let selected = tabs.get(*active).map(|t| t.view);
+            let before = tabs.len();
+            tabs.retain(|t| seen.insert(t.view));
+            if tabs.len() == before {
+                return;
+            }
+            dropped += before - tabs.len();
+            *active = selected
+                .and_then(|v| tabs.iter().position(|t| t.view == v))
+                .unwrap_or_else(|| (*active).min(tabs.len().saturating_sub(1)));
+        };
+        dedup(&mut self.tabs, &mut self.active);
+        for s in &mut self.stash {
+            dedup(&mut s.tabs, &mut s.active);
+        }
+        dropped
+    }
+
     /// Whether the bookkeeping is consistent: every set's selected index is in range, no set
     /// is stashed twice or while shown, no view is in two places, and no tab carries a group.
     #[cfg(test)]
@@ -1274,6 +1300,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A popup's page made again (restored after it was unloaded) was once reported as a new
+    /// window: a second tab of the same view, selected. The twin goes, its page stays selected.
+    #[test]
+    fn a_twin_tab_of_a_view_is_dropped_and_its_page_stays_selected() {
+        let mut t = tabs(3);
+        t.insert(Tab::new(ViewId(1), "https://t1.example"), true);
+        assert_eq!(t.len(), 4);
+        assert_eq!(t.active().map(|x| x.view), Some(ViewId(1)));
+        assert_eq!(t.drop_twins(), 1);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t.active().map(|x| x.view), Some(ViewId(1)));
+        assert!(t.is_consistent());
+        assert_eq!(t.drop_twins(), 0, "nothing left to drop");
+        // In a set that is not shown, and against the shown set's tabs, too.
+        let g = t.create_group("Work", GroupColor::Green);
+        t.push_to_set(Some(g), Tab::new(ViewId(10), "https://g.example"), true);
+        t.push_to_set(Some(g), Tab::new(ViewId(2), "https://t2.example"), false);
+        t.push_to_set(Some(g), Tab::new(ViewId(10), "https://g.example"), false);
+        assert_eq!(t.drop_twins(), 2);
+        assert!(t.is_consistent());
+        t.switch_set(Some(g));
+        assert_eq!(t.len(), 1);
+        assert_eq!(t.active().map(|x| x.view), Some(ViewId(10)));
     }
 
     #[test]

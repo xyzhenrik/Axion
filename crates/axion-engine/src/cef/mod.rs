@@ -687,6 +687,13 @@ impl CefEngine {
         for CreatedPopup { ctx, browser } in created {
             let id = browser.identifier();
             let Some(popup) = ctx.popup.clone() else { continue };
+            if self.views.contains_key(&ctx.view) {
+                // The view has its tab already: this is its page made again (restored after
+                // it was unloaded, or the software fallback), not a new window. The view keeps
+                // its state (the caller fills in the browser) and gets no second tab.
+                tracing::debug!(view = ?ctx.view, browser = id, "a popup's page made again");
+                continue;
+            }
             let opener = self.views.get(&popup.opener).filter(|v| !v.closing);
             let Some(private) = opener.map(|v| v.private) else {
                 // The opener is gone: nobody could take the window.
@@ -710,7 +717,10 @@ impl CefEngine {
                     devtools_of: None,
                     devtools: None,
                     dark_exempt: false,
-                    ctx: ctx.clone(),
+                    // Only this first browser is the page's window: a browser made for the
+                    // view later (`restore`, the software fallback) is an ordinary one, so it
+                    // is never reported (and given a tab) as a new popup again.
+                    ctx: ViewContext { popup: None, ..ctx.clone() },
                 },
             );
             events.push(EngineEvent::PopupOpened {
