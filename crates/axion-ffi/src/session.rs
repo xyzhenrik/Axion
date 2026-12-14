@@ -103,6 +103,22 @@ pub(crate) struct SessionKeeping {
 
 #[uniffi::export]
 impl Profile {
+    /// Whether a launch reopens the last session's tabs: `tabs.restore_session`, unless
+    /// `preferences.startup.open_pages` names pages to open instead (the desktop's startup
+    /// plan).
+    pub fn restores_session_at_launch(&self) -> bool {
+        let config = lock(&self.config);
+        let startup = &config.preferences.startup;
+        let pages = startup.open_pages && startup.pages.iter().any(|p| !p.trim().is_empty());
+        !pages && config.tabs.restore_session
+    }
+
+    /// Whether every saved window comes back as a window of its own (`window.restore_windows`);
+    /// off, the other windows' tabs and groups come back in the first window.
+    pub fn restores_windows(&self) -> bool {
+        lock(&self.config).window.restore_windows
+    }
+
     /// The saved session: its windows, the first one first (an empty list for a fresh
     /// profile). Tries again a few times while the database is busy
     /// (`data.session_read_retries`, `data.session_read_retry_ms` doubling). Reading it lifts
@@ -508,6 +524,26 @@ mod tests {
         drop(p);
         let p = profile(&dir);
         assert_eq!(p.load_session().unwrap(), two_windows());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_startup_plan_follows_the_desktops_keys() {
+        let dir = temp();
+        let p = profile(&dir);
+        assert!(p.restores_session_at_launch());
+        assert!(p.restores_windows());
+        std::fs::write(dir.join("config.toml"), "[tabs]\nrestore_session = false\n").unwrap();
+        p.reload_config().unwrap();
+        assert!(!p.restores_session_at_launch());
+        std::fs::write(
+            dir.join("config.toml"),
+            "[preferences.startup]\nopen_pages = true\npages = [\"https://e.org/\"]\n[window]\nrestore_windows = false\n",
+        )
+        .unwrap();
+        p.reload_config().unwrap();
+        assert!(!p.restores_session_at_launch());
+        assert!(!p.restores_windows());
         std::fs::remove_dir_all(dir).ok();
     }
 
