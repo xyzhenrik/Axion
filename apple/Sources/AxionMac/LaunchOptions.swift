@@ -9,6 +9,7 @@ import Foundation
 ///   --settings-pane ID     the pane Settings opens on (`general`, `tabs`, `start-page`, ...)
 ///   --show-all-keys        Advanced also lists the keys without a written label
 ///   --seed-demo            add demo bookmarks and history to an empty profile
+///   --fresh-session        do not restore the last session's tabs (the first save replaces it)
 ///   --url URL              open URL in the first tab (repeat for more tabs)
 ///   --demo-tabs            open DemoData.tabs (four sites) after the --url ones
 ///   --select-tab N         select the N-th tab (1-based) once the tabs are open
@@ -33,6 +34,7 @@ struct LaunchOptions: Sendable {
     var settingsPane: String?
     var showAllKeys = false
     var seedDemo = false
+    var freshSession = false
     var urls: [URL] = []
     var demoTabs = false
     var selectTab: Int?
@@ -73,6 +75,7 @@ struct LaunchOptions: Sendable {
             case "--settings-pane": settingsPane = next()
             case "--show-all-keys": showAllKeys = true
             case "--seed-demo": seedDemo = true
+            case "--fresh-session": freshSession = true
             case "--url":
                 if let url = next().flatMap(URL.init(string:)) { urls.append(url) }
             case "--demo-tabs": demoTabs = true

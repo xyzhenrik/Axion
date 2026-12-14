@@ -41,6 +41,17 @@ struct AxionMacApp: App {
         let template = settingsModel.value("general.search_url")?.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
+        // Session restore, before the window shows: the saved tabs (`tabs.restore_session` and
+        // the desktop's startup plan) replace the start page. The Mac app has one browser
+        // window, so every saved window's tabs come back in it.
+        let logsSession = options.captureDirectory != nil
+        let keeper = SessionKeeper.standard(profile: profile) { message in
+            if logsSession { captureLog(message) }
+        }
+        keeper.load(restore: (profile?.restoresSessionAtLaunch ?? false) && !options.freshSession)
+        keeper.restore(into: model, mergingRest: true)
+        keeper.register(model)
+        AppContext.session = keeper
         // `home.fetch_missing_site_icons`: may icons of sites not visited yet be fetched.
         FaviconStore.shared.fetchesUnvisitedSites =
             settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
@@ -102,9 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         AppearanceOverride.apply(options.appearance)
         if let browser = AppContext.browser {
-            // The first address goes into the tab the window opened with, the rest into new tabs.
+            // The first address goes into the tab the window opened with, the rest into new tabs
+            // (after a restored session, every address gets a new tab).
             for (index, url) in options.launchURLs.enumerated() {
-                if index == 0 { browser.open(url) } else { browser.newTab(url: url) }
+                if index == 0 && !browser.restoredSession { browser.open(url) } else { browser.newTab(url: url) }
             }
             if let number = options.selectTab { browser.selectTab(number: number) }
             if options.demoAudio { browser.applyDemoAudio() }
@@ -120,6 +132,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    /// Quitting (`NSApplication.willTerminateNotification`): the tabs as they are now are saved,
+    /// without waiting for the delayed save.
+    func applicationWillTerminate(_ notification: Notification) {
+        AppContext.session?.saveNow()
+    }
+
+    /// Another app comes to the front: save now, so a crash or a forced quit loses nothing.
+    func applicationDidResignActive(_ notification: Notification) {
+        AppContext.session?.saveNow()
     }
 }
 

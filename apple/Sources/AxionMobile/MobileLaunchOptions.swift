@@ -9,6 +9,8 @@
     ///   --lang CODE            interface language (default: the system's preferred language)
     ///   --appearance light|dark
     ///   --seed-demo            add demo bookmarks and history to an empty profile
+    ///   --fresh-session        do not restore the last session's tabs (the first save replaces
+    ///                          it; ios-capture.sh passes it except for its restore test)
     ///   --url URL              open URL; repeat it for more tabs (the last one is selected)
     ///   --demo-tabs            open four demo sites as tabs (after any --url)
     ///   --select-tab N         select the n-th tab after launch (1-based)
@@ -31,6 +33,7 @@
         var language: String?
         var appearance: String?
         var seedDemo = false
+        var freshSession = false
         var urls: [URL] = []
         var demoTabs = false
         var selectTab: Int?
@@ -66,6 +69,7 @@
                 case "--lang": language = next()
                 case "--appearance": appearance = next()
                 case "--seed-demo": seedDemo = true
+                case "--fresh-session": freshSession = true
                 case "--url":
                     if let url = next().flatMap(URL.init(string:)) { urls.append(url) }
                 case "--demo-tabs": demoTabs = true

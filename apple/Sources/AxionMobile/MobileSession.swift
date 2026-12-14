@@ -10,6 +10,12 @@
     /// language. Every window (iPad: several scenes) gets its own `BrowserModel` (its own tabs)
     /// over the same profile and settings.
     ///
+    /// Session restore (`SessionKeeper`): the saved session is read at launch; each new window
+    /// takes the next saved window (iPad: the system brings back its windows, and the first
+    /// window opens the ones it did not; iPhone: every saved window's tabs come back in the one
+    /// window). The tabs are saved a second after each change and when a window goes to the
+    /// background.
+    ///
     /// Browser settings live in the system Settings app (the generated `Settings.bundle`): at
     /// launch and each time a window comes back to the foreground, `SystemSettingsSync` copies
     /// what the user changed there into `config.toml` (system → user defaults → core, one way).
@@ -21,6 +27,9 @@
         let profile: AxionProfile?
         let openError: String?
         let options: MobileLaunchOptions
+        /// Saves and restores the windows' tabs.
+        let sessionKeeper: SessionKeeper
+        @ObservationIgnored private var terminateObserver: NSObjectProtocol?
         /// The keys the Settings app shows (the rest is listed in the app's own Settings screen).
         let systemSettingKeys: Set<String>
         /// Values from the Settings app the core refused at the last sync, by key.
@@ -74,6 +83,11 @@
             openError = failure
             mobileLog("profile " + (opened == nil ? "failed: " + (failure ?? "unknown error") : "open"))
 
+            // The saved session is read before the first window asks for its tabs.
+            let keeper = SessionKeeper.standard(profile: opened, log: { mobileLog($0) })
+            keeper.load(restore: (opened?.restoresSessionAtLaunch ?? false) && !options.freshSession)
+            sessionKeeper = keeper
+
             let settingsModel = SettingsModel(configDirectory: options.configDirectory)
             settings = settingsModel
             // Every stored property is set: an observed property may be assigned now.
@@ -83,6 +97,13 @@
                 self?.settingsChanged()
             }
             applyIconSetting()
+            // iOS rarely tells an app it ends (the scenes' background phase saves first), but
+            // when it does, the tabs as they are now are saved.
+            terminateObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sessionKeeper.saveNow() }
+            }
         }
 
         /// `home.fetch_missing_site_icons` (the desktop's key): may icons of sites not visited
@@ -119,10 +140,16 @@
             model.showsAudioIndicator = showsAudioIndicator
             browsers.removeAll { $0.model == nil }
             browsers.append(WeakBrowser(model: model))
+            // The next saved window; without windows of their own (iPhone) all of them.
+            if sessionKeeper.hasPendingWindows {
+                sessionKeeper.restore(into: model, mergingRest: !Self.hasWindows)
+            }
+            sessionKeeper.register(model)
             if !launchURLsConsumed {
                 launchURLsConsumed = true
+                // After a restored session every launch address gets a new tab.
                 for (index, url) in options.urls.enumerated() {
-                    if index == 0 { model.open(url) } else { model.newTab(url: url) }
+                    if index == 0 && !model.restoredSession { model.open(url) } else { model.newTab(url: url) }
                 }
                 if let number = options.selectTab { model.selectTab(number: number) }
                 if options.demoAudio {
@@ -140,12 +167,19 @@
             return model
         }
 
+        /// Whether the app can show several windows (iPad; the iPhone has one scene whatever the
+        /// scene manifest says).
+        static var hasWindows: Bool {
+            UIDevice.current.userInterfaceIdiom == .pad && UIApplication.shared.supportsMultipleScenes
+        }
+
         /// What the first window does after launch (nil afterwards).
         func takeLaunchActions() -> MobileLaunchActions? {
             defer { launchActionsConsumed = true }
             guard !launchActionsConsumed else { return nil }
             return MobileLaunchActions(
                 sheet: options.launchSheet, showTabs: options.showTabs, scrollDemo: options.scrollDemo,
+                restoresWindows: sessionKeeper.restoresWindows,
                 openSecondWindow: options.openSecondWindow, demoAudio: options.demoAudio,
                 loadAllTabs: options.loadAllTabs,
                 loadAllTabsTimeout: options.loadAllTabsTimeout, delay: options.sheetAfter)
@@ -193,6 +227,8 @@
         var sheet: MobileSheet?
         var showTabs: Bool
         var scrollDemo: Bool
+        /// Saved windows the system did not bring back are opened as windows of their own.
+        var restoresWindows: Bool
         var openSecondWindow: Bool
         /// `--demo-audio` (applied when the window's browser was made): only says capture-ready.
         var demoAudio: Bool

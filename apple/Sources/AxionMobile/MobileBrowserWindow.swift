@@ -72,7 +72,12 @@
                     }
             }
             .onChange(of: scenePhase) {
-                if scenePhase == .active { session.syncSystemSettings() }
+                switch scenePhase {
+                case .active: session.syncSystemSettings()
+                // Leaving the foreground: the tabs as they are now are saved.
+                case .inactive, .background: session.sessionKeeper.saveNow()
+                @unknown default: break
+                }
             }
             // Only the compact layout has a tab overview, so only it pictures its tabs.
             .onChange(of: sizeClass, initial: true) {
@@ -80,6 +85,7 @@
             }
             .task {
                 guard let launch = session.takeLaunchActions() else { return }
+                await openSavedWindows(launch, browser: browser)
                 try? await Task.sleep(nanoseconds: UInt64(max(0, launch.delay) * 1_000_000_000))
                 if launch.loadAllTabs && sizeClass != .regular {
                     let ready = await browser.waitForThumbnails(timeout: .seconds(launch.loadAllTabsTimeout))
@@ -112,7 +118,8 @@
                 // The requested state is on screen: after a second for the presentation
                 // animation, tell ios-capture.sh (it screenshots 2 s later).
                 let overview = launch.showTabs && sizeClass != .regular
-                if overview || launch.sheet != nil || launch.scrollDemo || launch.demoAudio {
+                let restored = browser.restoredSession
+                if overview || launch.sheet != nil || launch.scrollDemo || launch.demoAudio || restored {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     let state: String
                     if overview {
@@ -121,11 +128,36 @@
                         state = which.id
                     } else if launch.scrollDemo {
                         state = "scrolled-page"
-                    } else {
+                    } else if launch.demoAudio {
                         state = "demo-audio"
+                    } else {
+                        state = "restored-session"
+                        mobileLog("restored session: \(browser.tabs.count) tabs, \(browser.groups.count) groups")
                     }
                     mobileLog("capture-ready: \(state)")
                 }
+            }
+        }
+
+        /// iPad: saved windows the system did not bring back as windows of their own are opened
+        /// now (each new window takes the next one); what is left when no window opens comes
+        /// back in this window.
+        private func openSavedWindows(_ launch: MobileLaunchActions, browser: BrowserModel) async {
+            let keeper = session.sessionKeeper
+            guard keeper.hasPendingWindows else { return }
+            if launch.restoresWindows && MobileSession.hasWindows {
+                // The system brings back its own windows first.
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                var attempts = keeper.restoredWindowCount
+                while keeper.hasPendingWindows && attempts > 0 {
+                    attempts -= 1
+                    openWindow(id: MobileCommands.windowID)
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                }
+                mobileLog("session: \(UIApplication.shared.connectedScenes.count) scenes connected after restoring windows")
+            }
+            if keeper.hasPendingWindows {
+                keeper.restore(into: browser, mergingRest: true, replacing: false)
             }
         }
 

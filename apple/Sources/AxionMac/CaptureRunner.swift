@@ -8,6 +8,8 @@ import SwiftUI
 enum AppContext {
     static var browser: BrowserModel?
     static var settings: SettingsModel?
+    /// Saves the browser window's tabs for session restore.
+    static var session: SessionKeeper?
     static var localizer = Localizer(language: "en")
 }
 
