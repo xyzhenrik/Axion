@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 axion-config.workspace = true
+ed25519-dalek = "2"
 flate2 = "1"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
@@ -25,3 +26,7 @@ toml = "1"
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "axion-sign"
+path = "src/bin/axion-sign.rs"

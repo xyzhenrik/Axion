@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::UpdateError;
 use crate::http::Http;
-use crate::release::{Asset, Release};
+use crate::release::{Asset, Release, SignedDocument};
 use crate::source::{Repository, Source};
 use crate::version::{is_newer, parse_version};
 
@@ -84,6 +84,7 @@ impl GhRelease {
                 .into_iter()
                 .map(|a| Asset { name: a.name, url: a.browser_download_url, size: a.size, sha256: None })
                 .collect(),
+            manifest: None,
         })
     }
 }
@@ -132,6 +133,7 @@ impl GitHub {
             notes: String::new(),
             tag,
             assets: Vec::new(),
+            manifest: None,
         }))
     }
 }
@@ -225,13 +227,20 @@ impl Manifest {
                     sha256: a.sha256.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()),
                 })
                 .collect(),
+            manifest: Some(Box::new(SignedDocument { text: text.to_owned(), signature: None })),
         })
     }
 }
 
 impl Provider for Manifest {
     fn latest(&self, http: &Http, channel: UpdateChannel) -> Result<Option<Release>, UpdateError> {
-        let release = Self::parse(&http.get_text(&self.url)?, &self.url)?;
+        let text = http.get_text(&self.url)?;
+        let mut release = Self::parse(&text, &self.url)?;
+        // The detached signature (`latest.json.sig`), when the manifest has one; whether that
+        // is enough is decided at install time (`updates.require_signature`).
+        if let Some(document) = release.manifest.as_mut() {
+            document.signature = http.get_text(&format!("{}.sig", self.url)).ok();
+        }
         Ok((channel == UpdateChannel::Prerelease || !release.prerelease).then_some(release))
     }
 }

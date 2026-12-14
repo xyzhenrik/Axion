@@ -2315,6 +2315,13 @@ pub struct Updates {
     /// loopback address such as `127.0.0.1` is exempt, for local test servers). Off only for a
     /// trusted internal mirror over plain http.
     pub require_https: bool,
+    /// Refuse an update unless its checksum file (`SHA256SUMS`, or the manifest) carries a valid
+    /// ed25519 signature (`SHA256SUMS.sig`, `<manifest>.sig`) from the key pinned in the binary.
+    /// Off only for development builds and private mirrors that sign nothing.
+    pub require_signature: bool,
+    /// Refuse an update that publishes no SHA-256 for the file it downloads. Off only for
+    /// development builds and private mirrors that publish none.
+    pub require_checksum: bool,
     /// While an update runs, its progress lines and bar refresh this often (ms).
     pub progress_interval_ms: u32,
     /// When the last check ran (Unix seconds; 0: never). Written by Axion.
@@ -2341,6 +2348,8 @@ impl Default for Updates {
             max_download_mb: 1024,
             max_extracted_mb: 4096,
             require_https: true,
+            require_signature: true,
+            require_checksum: true,
             progress_interval_ms: 250,
             last_checked: 0,
             skipped_version: String::new(),

@@ -114,13 +114,23 @@ fn fixture(archive: Vec<u8>, sum_of: Option<&[u8]>) -> Fixture {
         page_url: String::new(),
         prerelease: false,
         assets: vec![asset(NAME), asset("SHA256SUMS")],
+        manifest: None,
     };
     Fixture { dir, install, server, release }
 }
 
 fn stage(f: &Fixture, max: u64) -> Result<Staged, UpdateError> {
     let http = Http::new(&Updates::default(), "Axion/test");
-    stage_tarball(&f.release, &f.install, "x86_64", &http, max, &AtomicBool::new(false), &mut |_| {})
+    stage_tarball(
+        &f.release,
+        &f.install,
+        "x86_64",
+        &http,
+        &Verification::unchecked(),
+        max,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
 }
 
 fn names(f: &Fixture) -> Vec<String> {
@@ -159,11 +169,17 @@ fn a_good_archive_is_staged_then_swapped_in_keeping_the_old_copy() {
     std::fs::create_dir_all(f.dir.path().join("opt/axion.new-9.9.9")).expect("mkdir");
     let events = std::cell::RefCell::new(Vec::new());
     let http = Http::new(&Updates::default(), "Axion/test");
-    let staged =
-        stage_tarball(&f.release, &f.install, "x86_64", &http, BIG, &AtomicBool::new(false), &mut |p| {
-            events.borrow_mut().push(p)
-        })
-        .expect("stages");
+    let staged = stage_tarball(
+        &f.release,
+        &f.install,
+        "x86_64",
+        &http,
+        &Verification::unchecked(),
+        BIG,
+        &AtomicBool::new(false),
+        &mut |p| events.borrow_mut().push(p),
+    )
+    .expect("stages");
     let steps: Vec<Step> = events
         .borrow()
         .iter()
@@ -264,9 +280,17 @@ fn a_bomb_and_a_wrong_tree_are_refused() {
 fn cancelling_stops_and_cleans_up() {
     let f = fixture(good(), None);
     let http = Http::new(&Updates::default(), "Axion/test");
-    let err =
-        stage_tarball(&f.release, &f.install, "x86_64", &http, BIG, &AtomicBool::new(true), &mut |_| {})
-            .expect_err("cancelled");
+    let err = stage_tarball(
+        &f.release,
+        &f.install,
+        "x86_64",
+        &http,
+        &Verification::unchecked(),
+        BIG,
+        &AtomicBool::new(true),
+        &mut |_| {},
+    )
+    .expect_err("cancelled");
     assert!(matches!(err, UpdateError::Cancelled), "{err}");
     assert_eq!(names(&f), ["axion"]);
 }

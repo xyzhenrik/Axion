@@ -15,7 +15,9 @@ mod http;
 pub mod install;
 mod provider;
 mod release;
+mod rollback;
 mod schedule;
+pub mod signature;
 mod source;
 pub mod tarball;
 #[cfg(test)]
@@ -32,11 +34,13 @@ pub use install::{
     update_checkout,
 };
 pub use provider::{GitHub, Manifest, Provider, newer_than};
-pub use release::{Asset, Release, plain_notes};
+pub use release::{Asset, Release, SignedDocument, plain_notes};
+pub use rollback::{rollback, rollback_available};
 pub use schedule::{
     Clock, SystemClock, auto_check_due, is_skipped, may_notify, record_check, remind_later, skip,
 };
 pub use semver::Version;
+pub use signature::Verification;
 pub use source::{Repository, Source, parse_repository};
 pub use tarball::Staged;
 pub use version::{is_newer, parse_version, running_version};

@@ -82,6 +82,7 @@ mod tests {
             page_url: String::new(),
             prerelease: false,
             assets: Vec::new(),
+            manifest: None,
         }
     }
 

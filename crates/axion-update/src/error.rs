@@ -23,6 +23,14 @@ pub enum UpdateError {
     TooLarge { limit_mb: u32 },
     #[error("the download does not match its checksum (expected {expected}, got {actual})")]
     ChecksumMismatch { expected: String, actual: String },
+    #[error("the release publishes no checksum for the download (Settings: updates.require_checksum)")]
+    ChecksumMissing,
+    #[error("the release is not signed, so Axion will not install it (Settings: updates.require_signature)")]
+    SignatureMissing,
+    #[error("the release's signature is not valid: {0}")]
+    SignatureInvalid(String),
+    #[error("there is no previous version to go back to")]
+    NoBackup,
     #[error("{context}: {source}")]
     Io { context: String, source: std::io::Error },
     #[error("the update was cancelled")]

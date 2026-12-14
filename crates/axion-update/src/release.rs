@@ -12,6 +12,13 @@ pub struct Asset {
     pub sha256: Option<String>,
 }
 
+/// A manifest as fetched, with the detached signature published next to it (`<url>.sig`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedDocument {
+    pub text: String,
+    pub signature: Option<String>,
+}
+
 /// A published version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -25,6 +32,8 @@ pub struct Release {
     pub page_url: String,
     pub prerelease: bool,
     pub assets: Vec<Asset>,
+    /// The manifest this release was read from (manifest sources only), for its signature.
+    pub manifest: Option<Box<SignedDocument>>,
 }
 
 impl Release {
@@ -197,6 +206,7 @@ mod tests {
             page_url: String::new(),
             prerelease: false,
             assets: assets.iter().map(|n| asset(n)).collect(),
+            manifest: None,
         }
     }
 

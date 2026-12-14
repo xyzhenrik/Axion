@@ -19,6 +19,7 @@ use crate::UpdateError;
 use crate::checksum::{expected_hash, verify_file};
 use crate::http::Http;
 use crate::release::Release;
+use crate::signature::Verification;
 use crate::source::Repository;
 
 /// How this Axion was installed.
@@ -113,21 +114,44 @@ pub struct AppImageInstalled {
 }
 
 /// The checksum a release publishes for `asset_name`: from its `SHA256SUMS` file, else from the
-/// manifest. `Ok(None)` when it publishes none; a `SHA256SUMS` without an entry for the file
-/// is an error (a wrong or tampered release).
+/// manifest. `Ok(None)` when it publishes none and `verify.require_checksum` is off; a
+/// `SHA256SUMS` without an entry for the file is an error (a wrong or tampered release).
+///
+/// With `verify.require_signature` the file the checksum comes from must be signed: for
+/// `SHA256SUMS` the release must carry `SHA256SUMS.sig`, for a manifest `<manifest url>.sig`
+/// must have been published. The signature is checked before the checksum is trusted.
 pub fn published_checksum(
     release: &Release,
     asset_name: &str,
     http: &Http,
+    verify: &Verification,
 ) -> Result<Option<String>, UpdateError> {
     if let Some(sums) = release.checksums_asset() {
         let text = http.get_text(&sums.url)?;
+        if verify.require_signature {
+            let wanted = format!("{}.sig", sums.name.to_ascii_lowercase());
+            let signature = release
+                .assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase() == wanted)
+                .ok_or(UpdateError::SignatureMissing)?;
+            verify.verify(text.as_bytes(), &http.get_text(&signature.url)?)?;
+        }
         return match expected_hash(&text, asset_name) {
             Some(hash) => Ok(Some(hash)),
             None => Err(UpdateError::Parse(format!("{} has no entry for {asset_name}", sums.name))),
         };
     }
-    Ok(release.assets.iter().find(|a| a.name == asset_name).and_then(|a| a.sha256.clone()))
+    if verify.require_signature {
+        let document = release.manifest.as_ref().ok_or(UpdateError::SignatureMissing)?;
+        let signature = document.signature.as_deref().ok_or(UpdateError::SignatureMissing)?;
+        verify.verify(document.text.as_bytes(), signature)?;
+    }
+    let inline = release.assets.iter().find(|a| a.name == asset_name).and_then(|a| a.sha256.clone());
+    if inline.is_none() && verify.require_checksum {
+        return Err(UpdateError::ChecksumMissing);
+    }
+    Ok(inline)
 }
 
 /// Downloads the release's AppImage for `arch`, verifies it and replaces `target` with it.
@@ -136,11 +160,12 @@ pub fn install_appimage(
     target: &Path,
     arch: &str,
     http: &Http,
+    verify: &Verification,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<AppImageInstalled, UpdateError> {
     let asset = release.appimage_asset(arch).ok_or(UpdateError::NoAsset)?;
-    let expected = published_checksum(release, &asset.name, http)?;
+    let expected = published_checksum(release, &asset.name, http, verify)?;
 
     // Next to the old image, so the final rename stays on one file system.
     let dir = target.parent().ok_or(UpdateError::NotSelfUpdating)?;
@@ -170,7 +195,7 @@ pub fn install_appimage(
 }
 
 /// An error page saved under the AppImage's name must never replace a working binary.
-fn ensure_elf(path: &Path) -> Result<(), UpdateError> {
+pub(crate) fn ensure_elf(path: &Path) -> Result<(), UpdateError> {
     let mut magic = [0u8; 4];
     let mut file = std::fs::File::open(path).map_err(|e| UpdateError::io_path("opening", path, e))?;
     file.read_exact(&mut magic).map_err(|e| UpdateError::io_path("reading", path, e))?;

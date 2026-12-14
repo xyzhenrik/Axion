@@ -257,6 +257,17 @@ fi
   if [ ${#files[@]} -gt 0 ]; then
     sha256sum "${files[@]}" >SHA256SUMS
     say "SHA256SUMS:"; sed 's/^/    /' SHA256SUMS
+    # Signing: only when AXION_SIGNING_KEY names the private key file (docs/update-signing.md).
+    # Without it the release has no SHA256SUMS.sig and Axion's default settings refuse to
+    # install it. The key is never read from the repository.
+    if [ -n "${AXION_SIGNING_KEY:-}" ]; then
+      [ -f "$AXION_SIGNING_KEY" ] || { echo "AXION_SIGNING_KEY: $AXION_SIGNING_KEY is not a file" >&2; exit 1; }
+      ( cd "$root" && cargo run -q --release -p axion-update --bin axion-sign -- \
+          sign --key "$AXION_SIGNING_KEY" "$out/SHA256SUMS" )
+      say "signed: SHA256SUMS.sig"
+    else
+      say "not signed (set AXION_SIGNING_KEY to the private key file to write SHA256SUMS.sig)"
+    fi
   fi
 )
 say "done: $out"

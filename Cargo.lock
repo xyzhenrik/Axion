@@ -1043,6 +1043,7 @@ name = "axion-update"
 version = "0.4.1"
 dependencies = [
  "axion-config",
+ "ed25519-dalek",
  "flate2",
  "semver",
  "serde",

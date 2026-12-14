@@ -26,6 +26,7 @@ use crate::UpdateError;
 use crate::http::Http;
 use crate::install::{Progress, Step, published_checksum};
 use crate::release::Release;
+use crate::signature::Verification;
 
 /// The marker file in the root of a tarball installation.
 pub const MARKER: &str = "axion-install.json";
@@ -85,7 +86,7 @@ pub fn check_writable(dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-fn sibling(dir: &Path, suffix: &str) -> Result<PathBuf, UpdateError> {
+pub(crate) fn sibling(dir: &Path, suffix: &str) -> Result<PathBuf, UpdateError> {
     let name = dir.file_name().ok_or(UpdateError::NotSelfUpdating)?;
     let mut name = name.to_owned();
     name.push(suffix);
@@ -93,7 +94,7 @@ fn sibling(dir: &Path, suffix: &str) -> Result<PathBuf, UpdateError> {
 }
 
 /// A version as part of a folder name.
-fn file_safe(version: &str) -> String {
+pub(crate) fn file_safe(version: &str) -> String {
     version
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+') { c } else { '_' })
@@ -112,18 +113,20 @@ pub struct Staged {
 
 /// Downloads, verifies and unpacks the release's tarball for `arch` next to `dir`.
 /// `max_extracted` bounds the unpacked size (bytes). Leaves nothing behind on failure.
+#[allow(clippy::too_many_arguments)] // one call site; a parameter struct would only move the list
 pub fn stage_tarball(
     release: &Release,
     dir: &Path,
     arch: &str,
     http: &Http,
+    verify: &Verification,
     max_extracted: u64,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Staged, UpdateError> {
     check_writable(dir)?;
     let asset = release.tarball_asset(arch).ok_or(UpdateError::NoAsset)?;
-    let expected = published_checksum(release, &asset.name, http)?;
+    let expected = published_checksum(release, &asset.name, http, verify)?;
     let version = release.version.to_string();
     let staging = sibling(dir, &format!(".new-{}", file_safe(&version)))?;
     let archive = sibling(dir, ".download.tar.gz")?;

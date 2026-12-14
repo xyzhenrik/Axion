@@ -77,6 +77,7 @@ fn release_with(server: &TestServer, assets: &[(&str, Option<String>)]) -> Relea
                 sha256: sha.clone(),
             })
             .collect(),
+        manifest: None,
     }
 }
 
@@ -97,7 +98,15 @@ fn fixture() -> Fixture {
 }
 
 fn install(f: &Fixture, release: &Release, updates: &Updates) -> Result<AppImageInstalled, UpdateError> {
-    install_appimage(release, &f.target, "x86_64", &http(updates), &AtomicBool::new(false), &mut |_| {})
+    install_appimage(
+        release,
+        &f.target,
+        "x86_64",
+        &http(updates),
+        &Verification::unchecked(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
 }
 
 fn leftovers(f: &Fixture) -> Vec<String> {
@@ -121,6 +130,7 @@ fn appimage_is_replaced_atomically_and_the_old_one_kept() {
         &f.target,
         "x86_64",
         &http(&Updates::default()),
+        &Verification::unchecked(),
         &AtomicBool::new(false),
         &mut |p| events.borrow_mut().push(p),
     )
@@ -195,13 +205,155 @@ fn size_limit_cancel_and_missing_asset() {
     assert_eq!(leftovers(&f), ["Axion-x86_64.AppImage"]);
 
     let cancelled = AtomicBool::new(true);
-    let result =
-        install_appimage(&release, &f.target, "x86_64", &http(&Updates::default()), &cancelled, &mut |_| {});
+    let result = install_appimage(
+        &release,
+        &f.target,
+        "x86_64",
+        &http(&Updates::default()),
+        &Verification::unchecked(),
+        &cancelled,
+        &mut |_| {},
+    );
     assert!(matches!(result, Err(UpdateError::Cancelled)));
     assert_eq!(leftovers(&f), ["Axion-x86_64.AppImage"]);
 
     let none = release_with(&f.server, &[("notes.txt", None)]);
     assert!(matches!(install(&f, &none, &Updates::default()), Err(UpdateError::NoAsset)));
+}
+
+// ---- signatures ----
+
+use crate::release::SignedDocument;
+use crate::signature::tests::test_key;
+use crate::signature::{public_key_hex, sign};
+
+const IMAGE: &str = "Axion-2.0-x86_64.AppImage";
+
+fn policy(signer: u8) -> Verification {
+    Verification::with_keys(true, true, &[&public_key_hex(&test_key(signer))]).expect("keys")
+}
+
+/// A fixture whose `SHA256SUMS` is signed by the test key `signer`.
+fn signed_fixture(signer: u8) -> (Fixture, Release) {
+    let f = fixture();
+    let sums = format!("{}  {IMAGE}\n", sha256_bytes(&f.new_image));
+    f.server.add(Route::text("/dl/SHA256SUMS", &sums));
+    f.server.add(Route::text("/dl/SHA256SUMS.sig", &sign(&test_key(signer), sums.as_bytes())));
+    let release = release_with(&f.server, &[(IMAGE, None), ("SHA256SUMS", None), ("SHA256SUMS.sig", None)]);
+    (f, release)
+}
+
+fn install_with(
+    f: &Fixture,
+    release: &Release,
+    verify: &Verification,
+) -> Result<AppImageInstalled, UpdateError> {
+    let http = http(&Updates::default());
+    install_appimage(release, &f.target, "x86_64", &http, verify, &AtomicBool::new(false), &mut |_| {})
+}
+
+#[test]
+fn a_valid_signature_is_accepted() {
+    let (f, release) = signed_fixture(1);
+    assert!(install_with(&f, &release, &policy(1)).expect("installs").verified);
+    assert_eq!(std::fs::read(&f.target).expect("read"), f.new_image);
+}
+
+#[test]
+fn a_tampered_checksum_file_is_rejected() {
+    let (f, release) = signed_fixture(1);
+    // The attacker serves sums that match their own image, but cannot re-sign them.
+    let evil = format!("{}  {IMAGE}\n", sha256_bytes(&f.new_image));
+    f.server.add(Route::text("/dl/SHA256SUMS", &format!("{evil}# changed\n")));
+    let err = install_with(&f, &release, &policy(1)).expect_err("must refuse");
+    assert!(matches!(err, UpdateError::SignatureInvalid(_)), "{err}");
+    assert_eq!(std::fs::read(&f.target).expect("read"), b"old image");
+}
+
+#[test]
+fn a_tampered_download_is_rejected_by_the_signed_checksum() {
+    let (f, release) = signed_fixture(1);
+    f.server.add(Route::bytes("/dl/Axion-2.0-x86_64.AppImage", elf("something else")));
+    let err = install_with(&f, &release, &policy(1)).expect_err("must refuse");
+    assert!(matches!(err, UpdateError::ChecksumMismatch { .. }), "{err}");
+    assert_eq!(std::fs::read(&f.target).expect("read"), b"old image");
+    assert_eq!(leftovers(&f), ["Axion-x86_64.AppImage"]);
+}
+
+#[test]
+fn a_signature_by_the_wrong_key_is_rejected() {
+    let (f, release) = signed_fixture(2);
+    let err = install_with(&f, &release, &policy(1)).expect_err("must refuse");
+    assert!(matches!(err, UpdateError::SignatureInvalid(_)), "{err}");
+    assert_eq!(std::fs::read(&f.target).expect("read"), b"old image");
+}
+
+#[test]
+fn a_missing_signature_is_rejected_unless_it_is_not_required() {
+    let (f, _) = signed_fixture(1);
+    let unsigned = release_with(&f.server, &[(IMAGE, None), ("SHA256SUMS", None)]);
+    let err = install_with(&f, &unsigned, &policy(1)).expect_err("must refuse");
+    assert!(matches!(err, UpdateError::SignatureMissing), "{err}");
+    assert_eq!(std::fs::read(&f.target).expect("read"), b"old image");
+    // The documented switch for development: `updates.require_signature = false`.
+    let relaxed = Verification::with_keys(false, true, &[]).expect("keys");
+    assert!(install_with(&f, &unsigned, &relaxed).expect("installs").verified);
+}
+
+#[test]
+fn the_pinned_placeholder_key_refuses_everything_signed_by_anyone_else() {
+    let (f, release) = signed_fixture(1);
+    let pinned = Verification::from_updates(&Updates::default());
+    assert!(matches!(install_with(&f, &release, &pinned), Err(UpdateError::SignatureInvalid(_))));
+}
+
+#[test]
+fn manifest_checksums_need_the_manifests_signature() {
+    let f = fixture();
+    let sha = sha256_bytes(&f.new_image);
+    let text = format!(r#"{{"version":"2.0.0","assets":[{{"name":"{IMAGE}","url":"x","sha256":"{sha}"}}]}}"#);
+    let mut release = release_with(&f.server, &[(IMAGE, Some(sha))]);
+    // Unsigned manifest.
+    release.manifest = Some(Box::new(SignedDocument { text: text.clone(), signature: None }));
+    assert!(matches!(install_with(&f, &release, &policy(1)), Err(UpdateError::SignatureMissing)));
+    // No manifest at all (hand-made release).
+    release.manifest = None;
+    assert!(matches!(install_with(&f, &release, &policy(1)), Err(UpdateError::SignatureMissing)));
+    // Signed, but the text was changed afterwards.
+    let signature = Some(sign(&test_key(1), text.as_bytes()));
+    release.manifest =
+        Some(Box::new(SignedDocument { text: format!("{text} "), signature: signature.clone() }));
+    assert!(matches!(install_with(&f, &release, &policy(1)), Err(UpdateError::SignatureInvalid(_))));
+    release.manifest = Some(Box::new(SignedDocument { text, signature }));
+    assert!(install_with(&f, &release, &policy(1)).expect("installs").verified);
+}
+
+#[test]
+fn a_missing_checksum_is_refused_when_required() {
+    let f = fixture();
+    let release = release_with(&f.server, &[(IMAGE, None)]);
+    let strict = Verification::with_keys(false, true, &[]).expect("keys");
+    assert!(matches!(install_with(&f, &release, &strict), Err(UpdateError::ChecksumMissing)));
+    assert_eq!(std::fs::read(&f.target).expect("read"), b"old image");
+    let relaxed = Verification::unchecked();
+    assert!(!install_with(&f, &release, &relaxed).expect("installs").verified);
+}
+
+#[test]
+fn signature_files_are_fetched_over_https_only() {
+    let f = fixture();
+    let mut release =
+        release_with(&f.server, &[(IMAGE, None), ("SHA256SUMS", None), ("SHA256SUMS.sig", None)]);
+    // The sums come from this computer, the signature from a plain http address elsewhere.
+    for asset in &mut release.assets {
+        if asset.name == "SHA256SUMS.sig" {
+            asset.url = "http://example.org/SHA256SUMS.sig".into();
+        }
+    }
+    f.server.add(Route::text("/dl/SHA256SUMS", &format!("{}  {IMAGE}\n", sha256_bytes(&f.new_image))));
+    let err = install_with(&f, &release, &policy(1)).expect_err("must refuse");
+    assert!(matches!(err, UpdateError::InsecureUrl(_)), "{err}");
+    assert_eq!(std::fs::read(&f.target).expect("read"), b"old image");
 }
 
 // ---- source checkout, in throwaway repositories ----
