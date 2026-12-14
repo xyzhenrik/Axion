@@ -6,6 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+# The browser is the library (`axion_app::run`): the `axion` binary calls it, and on Windows so
+# does `axion.dll` (crate `axion-winmain`), which CEF's sandbox bootstrap loads.
+[lib]
+path = "src/lib.rs"
+# Code blocks in the docs are examples and shell commands, not tests.
+doctest = false
+
 [[bin]]
 name = "axion"
 path = "src/main.rs"
