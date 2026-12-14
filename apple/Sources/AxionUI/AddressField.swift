@@ -41,26 +41,16 @@ public struct AddressField: View {
                 .foregroundStyle(.secondary)
                 .imageScale(.small)
                 .frame(width: 16)
-            TextField(t("Search or enter website name"), text: $model.addressText)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                #if os(iOS)
-                    .keyboardType(.webSearch)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.go)
-                #endif
-                .onSubmit {
-                    model.submitAddress()
-                    focused = false
+            ZStack(alignment: .leading) {
+                editor
+                    // While not editing, the address is drawn by `elidedAddress`.
+                    .opacity(showsElidedAddress ? 0 : 1)
+                if showsElidedAddress {
+                    elidedAddress
                 }
-                .onChange(of: model.addressText) {
-                    // Only typing searches; page loads also change the text.
-                    guard focused else { return }
-                    model.isEditingAddress = true
-                    model.addressEdited()
-                }
-                .accessibilityLabel(t("Search or enter website name"))
+            }
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .layoutPriority(-1)
             if showsReload && model.canReload && !focused {
                 Button {
                     model.reloadOrStop()
@@ -72,6 +62,7 @@ public struct AddressField: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .fixedSize()
                 .help(model.isLoading ? t("Stop") : t("Reload"))
                 .accessibilityLabel(model.isLoading ? t("Stop") : t("Reload"))
             }
@@ -108,6 +99,45 @@ public struct AddressField: View {
                 model.endEditing()
             }
         #endif
+    }
+
+    /// The Mac toolbar's field elides a long address in the middle while it is not being edited
+    /// (a text field would only clip it), so Reload keeps its place at the end.
+    private var showsElidedAddress: Bool {
+        showsReload && !focused && !model.addressText.isEmpty
+    }
+
+    private var elidedAddress: some View {
+        Text(model.addressText)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture { focused = true }
+            .accessibilityHidden(true)
+    }
+
+    private var editor: some View {
+        TextField(t("Search or enter website name"), text: $model.addressText)
+            .textFieldStyle(.plain)
+            .focused($focused)
+            #if os(iOS)
+                .keyboardType(.webSearch)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+            #endif
+            .onSubmit {
+                model.submitAddress()
+                focused = false
+            }
+            .onChange(of: model.addressText) {
+                // Only typing searches; page loads also change the text.
+                guard focused else { return }
+                model.isEditingAddress = true
+                model.addressEdited()
+            }
+            .accessibilityLabel(t("Search or enter website name"))
     }
 
     private var leadingSymbol: String {

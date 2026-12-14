@@ -56,21 +56,34 @@ never to content:
 - **Window**: `Window` scene with `.windowToolbarStyle(.unified(showsTitle: false))` and
   `.toolbar(removing: .title)` (the window keeps its title for the Window menu and VoiceOver);
   the system draws the rounded corners.
-- **Sidebar**: `NavigationSplitView` with the system's floating glass sidebar (`LibrarySidebar`);
-  `.scrollEdgeEffectStyle(.soft, for: .all)` lets rows fade under the panel's edges, a bottom
-  content margin keeps the last row clear of the rounded corners. `--hide-sidebar` starts with
-  the sidebar hidden (`columnVisibility`).
+- **Sidebar**: `NavigationSplitView` with the system's floating glass sidebar (`LibrarySidebar`),
+  with the desktop sidebar's content and order (`crates/axion-app/src/browser/screens/sidebar.rs`):
+  New Tab Group in the sidebar's toolbar; "N Tabs" (the tabs outside every group), "Private"
+  (purple hand) while that set or the private one is shown, "Tab Groups" (each in its own
+  colour); every set row has a fold chevron (Hide Tabs / Show Tabs), the shown set's row is in the
+  accent (a group's colour) on a faint wash, its tabs are indented under it with close on hover.
+  "Quick Access": Bookmarks (blue), Reading List (purple), History (pink), Playlist (red),
+  Downloads (orange), Passwords (yellow), Settings (green); all but Settings open a sheet
+  (`QuickAccessView`). Bookmarks and History list the core's data; Reading List, Playlist,
+  Downloads and Passwords show their empty state until the core hands them out. Tabs, groups and
+  private tabs are local to the app (no tab FFI yet); private tabs record no history. An empty
+  `safeAreaBar` at the bottom gives the list its inset and the soft edge effect under the panel's
+  rounded corners. `--hide-sidebar` starts with the sidebar hidden (`columnVisibility`).
 - **Toolbar**: real toolbar items in system glass groups: Back/Forward (`.navigation`), the Smart
   Search field (`.principal`, its own glass capsule with `.sharedBackgroundVisibility(.hidden)` so
-  it is not glass on glass, Reload/Stop at its end as in Safari), Bookmark + New Tab, then a
+  it is not glass on glass, Reload/Stop at its end as in Safari; while not editing the address is
+  elided in the middle, the field is at least 200 pt wide), Bookmark + New Tab, then a
   `ToolbarSpacer(.fixed)` and Settings. The field's width follows the detail column (so the
   toolbar never folds items into its overflow menu). Hover and press come from the system.
 - **Tab bar**: `TabStrip` is a `safeAreaBar` at the top of the detail column (the start page
-  scrolls under it with the soft edge effect). One `GlassEffectContainer`; every tab a
-  `glassEffect(.regular/.clear .interactive(), in: .capsule)` with a `glassEffectID` (opening,
-  closing and selecting morph; no animation with Reduce Motion); the selected tab is regular
-  glass with medium-weight text, the others clear glass; close and New Tab are
-  `.buttonStyle(.glass)` circles.
+  scrolls under it with the soft edge effect) with the shown set's tabs. One
+  `GlassEffectContainer` whose blend spacing (2) is below the capsules' gap (6), so they never
+  melt into one shape; every tab a capsule of equal width with a `glassEffectID` (opening,
+  closing and selecting morph; no animation with Reduce Motion): the selected one regular glass
+  with a faint accent tint and medium-weight text, the others clear glass. Site icon (globe, star
+  for the start page, a spinner while loading), title cut with "…", close on hover and on the
+  selected tab; below 96 pt a capsule shows only its icon. New Tab is a glass circle right after
+  the last tab.
 - **Content**: the start page has no glass (tiles and lists are content); only its background has
   `backgroundExtensionEffect()` so it continues under the floating sidebar and toolbar. Floating
   messages (suggestions under the field, the error banner) are `glassEffect(.regular)`.
