@@ -1,0 +1,666 @@
+//! Human names for the settings keys: the categories (Settings panes), a label per key, the
+//! group (box) it sits in, the choices of enumerated keys and the range of sliders. Frontends
+//! that are not written in Rust (the SwiftUI apps, through `axion-ffi`) show these instead of
+//! the key names; all texts are English sources of the translation catalog (`tr_mark`), so a
+//! frontend translates them with the catalog.
+//!
+//! The rows mirror the desktop's Settings panes (`axion-app/src/settings/*.rs`) and its
+//! "keys only in config.toml" list; a key without a row here gets the category `advanced`, its
+//! section's title as group and a label made from its name (`labeled == false`). Keys of the
+//! rendering-token sections ([`HIDDEN_SECTIONS`]) get no category: they are not settings a user
+//! changes in a form.
+
+use std::sync::OnceLock;
+
+use axion_i18n::tr_mark;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::{
+    AssistiveTech, BackgroundRotation, ClockFormat, ContentChoice, ControlsSide, DnsMode, EnergySaver,
+    ExternalInNewWindow, GlassStyle, GpuChoice, HttpsMode, PdfViewer, PermissionDefault, RemoveDownloads,
+    ShieldLevel, TabBarStyle, ThemeMode, UiLanguage, UpdateChannel, WeatherPosition, WeatherUnits,
+    WindowDecorations,
+};
+
+/// A Settings pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Category {
+    /// Stable id (`start-page`), the same as the desktop's pane keys.
+    pub id: &'static str,
+    /// English title, a catalog key.
+    pub title: &'static str,
+}
+
+/// The panes in the order a sidebar lists them.
+pub const CATEGORIES: &[Category] = &[
+    Category { id: "general", title: tr_mark("General") },
+    Category { id: "appearance", title: tr_mark("Appearance") },
+    Category { id: "tabs", title: tr_mark("Tabs") },
+    Category { id: "start-page", title: tr_mark("Start Page") },
+    Category { id: "privacy", title: tr_mark("Privacy & Shields") },
+    Category { id: "passwords", title: tr_mark("Passwords") },
+    Category { id: "websites", title: tr_mark("Websites") },
+    Category { id: "media", title: tr_mark("Media") },
+    Category { id: "search", title: tr_mark("Search") },
+    Category { id: "keyboard", title: tr_mark("Keyboard") },
+    Category { id: "account", title: tr_mark("Account") },
+    Category { id: "about", title: tr_mark("About Axion") },
+    Category { id: "advanced", title: tr_mark("Advanced") },
+];
+
+/// Sections that hold rendering tokens or internals of the desktop (wgpu) interface: their keys
+/// get no category unless a row below names them.
+pub const HIDDEN_SECTIONS: &[&str] =
+    &["colors", "controls", "glass", "internal", "keymap", "layout", "motion", "radii", "theme", "toolbar"];
+
+/// The title of each `config.toml` section, used as the group of keys without a row.
+const SECTION_TITLES: &[(&str, &str)] = &[
+    ("accounts", tr_mark("Accounts")),
+    ("address", tr_mark("Address Field")),
+    ("appearance", tr_mark("Appearance")),
+    ("autofill", tr_mark("AutoFill")),
+    ("clipboard", tr_mark("Clipboard")),
+    ("command_palette", tr_mark("Command palette")),
+    ("data", tr_mark("Website Data")),
+    ("devtools", tr_mark("Developer tools")),
+    ("downloads", tr_mark("Downloads")),
+    ("extensions", tr_mark("Extensions")),
+    ("find", tr_mark("Find")),
+    ("general", tr_mark("General")),
+    ("hardware", tr_mark("Hardware")),
+    ("history", tr_mark("History")),
+    ("home", tr_mark("Start Page")),
+    ("import", tr_mark("Import")),
+    ("input", tr_mark("Trackpad")),
+    ("link_preview", tr_mark("Link Previews")),
+    ("links", tr_mark("Links")),
+    ("lists", tr_mark("Lists")),
+    ("media", tr_mark("Media")),
+    ("network", tr_mark("Network")),
+    ("passkeys", tr_mark("Passkeys")),
+    ("passwords", tr_mark("Passwords")),
+    ("pdf", tr_mark("PDF")),
+    ("permissions", tr_mark("Permissions")),
+    ("playlist", tr_mark("Playlist")),
+    ("preferences", tr_mark("Preferences")),
+    ("print", tr_mark("Print")),
+    ("privacy", tr_mark("Privacy")),
+    ("reader", tr_mark("Reader")),
+    ("safe_browsing", tr_mark("Safe Browsing")),
+    ("screenshot", tr_mark("Screenshot")),
+    ("search_everything", tr_mark("Search everything")),
+    ("security", tr_mark("Security")),
+    ("shields", tr_mark("Shields")),
+    ("sidebar", tr_mark("Sidebar")),
+    ("spellcheck", tr_mark("Spelling")),
+    ("sync", tr_mark("Sync")),
+    ("tabs", tr_mark("Tabs")),
+    ("translation", tr_mark("Translation")),
+    ("ui", tr_mark("Interface")),
+    ("updates", tr_mark("Updates")),
+    ("window", tr_mark("Windows")),
+    ("zoom", tr_mark("Zoom")),
+];
+
+/// The English title of a `config.toml` section (`None` for a section without one).
+pub fn section_title(section: &str) -> Option<&'static str> {
+    SECTION_TITLES.iter().find(|(s, _)| *s == section).map(|(_, t)| *t)
+}
+
+/// One value of an enumerated key and its English name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Choice {
+    /// The value as written to `config.toml` (as JSON).
+    pub value: Value,
+    pub label: &'static str,
+}
+
+/// A slider's range.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct SliderRange {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
+/// The human side of one settings key.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeyLabel {
+    pub key: &'static str,
+    /// A [`Category::id`].
+    pub category: &'static str,
+    /// The English title of the box the row sits in (empty: the pane's first box).
+    pub group: &'static str,
+    /// English label.
+    pub label: &'static str,
+    /// The values a picker offers (empty: the key's kind decides the control).
+    pub choices: Vec<Choice>,
+    pub range: Option<SliderRange>,
+    /// The key describes the desktop (wgpu) interface or the Chromium engine and does nothing
+    /// in the native Apple apps.
+    pub desktop_only: bool,
+}
+
+fn row(key: &'static str, category: &'static str, group: &'static str, label: &'static str) -> KeyLabel {
+    KeyLabel { key, category, group, label, choices: Vec::new(), range: None, desktop_only: false }
+}
+
+/// A row of the desktop's "keys only in config.toml" list: shown under Advanced.
+fn config_only(key: &'static str, label: &'static str) -> KeyLabel {
+    let section = key.split('.').next().unwrap_or(key);
+    row(key, "advanced", section_title(section).unwrap_or(tr_mark("Advanced")), label)
+}
+
+fn choice<T: Serialize>(value: T, label: &'static str) -> Choice {
+    // The enums and numbers given here always serialize; a failure would show as `null`.
+    Choice { value: serde_json::to_value(value).unwrap_or(Value::Null), label }
+}
+
+impl KeyLabel {
+    fn choices(mut self, choices: Vec<Choice>) -> Self {
+        self.choices = choices;
+        self
+    }
+
+    fn range(mut self, min: f64, max: f64, step: f64) -> Self {
+        self.range = Some(SliderRange { min, max, step });
+        self
+    }
+
+    fn desktop_only(mut self) -> Self {
+        self.desktop_only = true;
+        self
+    }
+}
+
+/// `general.language`: "System" and every language by its own name (names are not translated).
+fn language_choices() -> Vec<Choice> {
+    UiLanguage::ALL
+        .into_iter()
+        .map(|language| {
+            let value = serde_json::to_value(language).unwrap_or(Value::Null);
+            let label = match value.as_str().and_then(axion_i18n::Language::from_code) {
+                Some(l) if language != UiLanguage::System => l.info().native_name,
+                _ => tr_mark("System"),
+            };
+            Choice { value, label }
+        })
+        .collect()
+}
+
+fn build() -> Vec<KeyLabel> {
+    let ask = || {
+        vec![
+            choice(PermissionDefault::Ask, tr_mark("Ask")),
+            choice(PermissionDefault::Block, tr_mark("Block")),
+        ]
+    };
+    let allow = || {
+        vec![choice(ContentChoice::Allow, tr_mark("Allow")), choice(ContentChoice::Block, tr_mark("Block"))]
+    };
+    let downloads = tr_mark("Downloads");
+    let accessibility = tr_mark("Accessibility");
+    let fonts = tr_mark("Fonts of Web Pages");
+    let trackpad = tr_mark("Trackpad");
+    let playlist = tr_mark("Playlist");
+    let codecs = tr_mark("Protected Video and Codecs");
+    let net_privacy = tr_mark("Privacy");
+    let advanced = tr_mark("Advanced");
+    let autofill = tr_mark("AutoFill");
+    let passkeys = tr_mark("Passkeys");
+    let tracking = tr_mark("Tracking");
+    let safe = tr_mark("Safe Browsing");
+    let cookies = tr_mark("Cookies and Website Data");
+    let private = tr_mark("Private Browsing");
+    let extensions = tr_mark("Extensions");
+    let suggestions = tr_mark("Address Suggestions");
+    let asks = tr_mark("When a Website Asks");
+    let content = tr_mark("Website Content");
+    let show = tr_mark("Show on Start Page");
+    let background = tr_mark("Background");
+    let sync = tr_mark("Sync");
+    let websites = tr_mark("Websites");
+    vec![
+        // General
+        row("general.homepage", "general", "", tr_mark("Homepage")),
+        row("window.restore_windows", "general", "", tr_mark("Reopen every window")),
+        row("general.language", "general", "", tr_mark("Language")).choices(language_choices()),
+        row("links.external_in_new_window", "general", "", tr_mark("Links from other apps")).choices(vec![
+            choice(ExternalInNewWindow::FullscreenOnly, tr_mark("In a Tab, a Window in Fullscreen")),
+            choice(ExternalInNewWindow::Never, tr_mark("Always in a Tab")),
+            choice(ExternalInNewWindow::Always, tr_mark("Always in a Window")),
+        ]),
+        row("preferences.languages.spellcheck", "general", "", tr_mark("Check spelling")),
+        row("downloads.ask_where_to_save", "general", downloads, tr_mark("Ask where to save each file")),
+        row(
+            "downloads.save_without_dialog",
+            "general",
+            downloads,
+            tr_mark("Save to the download folder when there is no file dialog"),
+        )
+        .desktop_only(),
+        row("downloads.remove_list_items", "general", downloads, tr_mark("Remove download list items"))
+            .choices(vec![
+                choice(RemoveDownloads::Manually, tr_mark("Manually")),
+                choice(RemoveDownloads::AfterOneDay, tr_mark("After One Day")),
+                choice(RemoveDownloads::OnQuit, tr_mark("When Axion Quits")),
+            ]),
+        row("pdf.viewer", "general", downloads, tr_mark("Open PDF files")).choices(vec![
+            choice(PdfViewer::Inline, tr_mark("In a Tab")),
+            choice(PdfViewer::Download, tr_mark("Download Them")),
+        ]),
+        // Appearance
+        row("appearance.theme", "appearance", "", tr_mark("Appearance")).choices(vec![
+            choice(ThemeMode::Light, tr_mark("Light")),
+            choice(ThemeMode::Dark, tr_mark("Dark")),
+            choice(ThemeMode::Auto, tr_mark("Auto")),
+        ]),
+        row("glass.style", "appearance", "", tr_mark("Effects"))
+            .choices(vec![
+                choice(GlassStyle::Liquid, tr_mark("Liquid Glass")),
+                choice(GlassStyle::Flat, tr_mark("Flat")),
+            ])
+            .desktop_only(),
+        row("window.decorations", "appearance", "", tr_mark("Window frame"))
+            .choices(vec![
+                choice(WindowDecorations::Custom, tr_mark("Axion")),
+                choice(WindowDecorations::System, tr_mark("System")),
+            ])
+            .desktop_only(),
+        row("window.controls_side", "appearance", "", tr_mark("Window buttons"))
+            .choices(vec![
+                choice(ControlsSide::Left, tr_mark("Left")),
+                choice(ControlsSide::Right, tr_mark("Right")),
+            ])
+            .desktop_only(),
+        row("appearance.text_scale", "appearance", "", tr_mark("Text size"))
+            .range(0.8, 1.5, 0.05)
+            .desktop_only(),
+        row(
+            "preferences.accessibility.force_dark",
+            "appearance",
+            websites,
+            tr_mark("Dark mode for websites"),
+        ),
+        row(
+            "preferences.accessibility.increase_contrast",
+            "appearance",
+            accessibility,
+            tr_mark("Increase contrast"),
+        ),
+        row("preferences.accessibility.reduce_motion", "appearance", accessibility, tr_mark("Reduce motion")),
+        row(
+            "preferences.accessibility.enabled",
+            "appearance",
+            accessibility,
+            tr_mark("Screen reader support"),
+        )
+        .choices(vec![
+            choice(AssistiveTech::Auto, tr_mark("Automatic")),
+            choice(AssistiveTech::On, tr_mark("On")),
+            choice(AssistiveTech::Off, tr_mark("Off")),
+        ])
+        .desktop_only(),
+        row("preferences.accessibility.page_content", "appearance", accessibility, tr_mark("Read web pages"))
+            .desktop_only(),
+        row(
+            "preferences.accessibility.announce_downloads",
+            "appearance",
+            accessibility,
+            tr_mark("Announce downloads"),
+        ),
+        row("preferences.fonts.standard", "appearance", fonts, tr_mark("Standard font")),
+        row("preferences.fonts.serif", "appearance", fonts, tr_mark("Serif font")),
+        row("preferences.fonts.sans_serif", "appearance", fonts, tr_mark("Sans-serif font")),
+        row("preferences.fonts.fixed", "appearance", fonts, tr_mark("Fixed-width font")),
+        // Tabs
+        row("layout.tab_bar", "tabs", "", tr_mark("Tab layout")).choices(vec![
+            choice(TabBarStyle::Separate, tr_mark("Separate")),
+            choice(TabBarStyle::Compact, tr_mark("Compact")),
+        ]),
+        row("tabs.open_links_in_background", "tabs", "", tr_mark("Open links in the background")),
+        row("tabs.close_after_days", "tabs", "", tr_mark("Close tabs")).choices(vec![
+            choice(0u32, tr_mark("Manually")),
+            choice(1u32, tr_mark("After One Day")),
+            choice(7u32, tr_mark("After One Week")),
+            choice(30u32, tr_mark("After One Month")),
+        ]),
+        row("tabs.freeze_after_minutes", "tabs", "", tr_mark("Pause tabs after")).range(0.0, 120.0, 1.0),
+        row("tabs.discard_after_minutes", "tabs", "", tr_mark("Unload tabs after")).range(0.0, 480.0, 5.0),
+        row("tabs.limit_memory", "tabs", "", tr_mark("Limit memory")),
+        // Start page
+        row("home.show_search", "start-page", show, tr_mark("Search field")),
+        row("home.show_top_sites", "start-page", show, tr_mark("Favourites")),
+        row("home.show_bookmarks", "start-page", show, tr_mark("Show bookmarks")),
+        row("home.show_stats", "start-page", show, tr_mark("Shields statistics")),
+        row("home.show_clock", "start-page", show, tr_mark("Clock")),
+        row("home.clock_format", "start-page", show, tr_mark("Clock format")).choices(vec![
+            choice(ClockFormat::Auto, tr_mark("Automatic")),
+            choice(ClockFormat::H12, tr_mark("12-Hour")),
+            choice(ClockFormat::H24, tr_mark("24-Hour")),
+        ]),
+        row("home.show_notes", "start-page", show, tr_mark("Notes")),
+        row("home.show_weather", "start-page", show, tr_mark("Weather")),
+        row("home.weather_position", "start-page", show, tr_mark("Weather position")).choices(vec![
+            choice(WeatherPosition::TopRight, tr_mark("Top Right")),
+            choice(WeatherPosition::TopLeft, tr_mark("Top Left")),
+            choice(WeatherPosition::BottomLeft, tr_mark("Bottom Left")),
+            choice(WeatherPosition::BottomRight, tr_mark("Bottom Right")),
+        ]),
+        row("home.weather_units", "start-page", show, tr_mark("Temperature unit")).choices(vec![
+            choice(WeatherUnits::Celsius, tr_mark("Celsius")),
+            choice(WeatherUnits::Fahrenheit, tr_mark("Fahrenheit")),
+        ]),
+        row("home.show_greeting", "start-page", show, tr_mark("Greeting")),
+        row("home.greeting_variety", "start-page", show, tr_mark("Varied greetings")),
+        row("home.background_rotation", "start-page", background, tr_mark("Rotate backgrounds")).choices(
+            vec![
+                choice(BackgroundRotation::Off, tr_mark("Off")),
+                choice(BackgroundRotation::Landscapes, tr_mark("Axion Landscapes")),
+                choice(BackgroundRotation::Tab, tr_mark("Every New Tab")),
+                choice(BackgroundRotation::Hour, tr_mark("Every Hour")),
+                choice(BackgroundRotation::Day, tr_mark("Every Day")),
+            ],
+        ),
+        row("home.background_dim", "start-page", background, tr_mark("Dim")).range(0.0, 1.0, 0.05),
+        row("home.background_blur", "start-page", background, tr_mark("Blur")).range(0.0, 40.0, 1.0),
+        // Privacy & Shields
+        row("shields.default_level", "privacy", "", tr_mark("Shields")).choices(vec![
+            choice(ShieldLevel::Off, tr_mark("Off")),
+            choice(ShieldLevel::Standard, tr_mark("Standard")),
+            choice(ShieldLevel::Aggressive, tr_mark("Aggressive")),
+        ]),
+        row("shields.block_popups", "privacy", tracking, tr_mark("Block pop-ups")),
+        row("shields.strip_tracking_parameters", "privacy", tracking, tr_mark("Remove tracking from links")),
+        row("shields.block_third_party_cookies", "privacy", tracking, tr_mark("Block third-party cookies")),
+        row("security.send_gpc", "privacy", tracking, tr_mark("Ask sites not to sell or share my data")),
+        row("security.https_mode", "privacy", tracking, tr_mark("HTTPS")).choices(vec![
+            choice(HttpsMode::Off, tr_mark("Off")),
+            choice(HttpsMode::First, tr_mark("Upgrade")),
+            choice(HttpsMode::Only, tr_mark("Upgrade and Warn")),
+        ]),
+        row("safe_browsing.enabled", "privacy", safe, tr_mark("Warn about dangerous sites")),
+        row("safe_browsing.check_subframes", "privacy", safe, tr_mark("Also check frames and downloads")),
+        row("safe_browsing.heuristics", "privacy", safe, tr_mark("Warn about deceptive addresses")),
+        row(
+            "data.clear_cookies_on_quit",
+            "privacy",
+            cookies,
+            tr_mark("Remove cookies and website data when Axion quits"),
+        ),
+        row("privacy.lock_private_tabs", "privacy", private, tr_mark("Lock private tabs")),
+        row("extensions.enabled", "privacy", extensions, tr_mark("Allow extensions")).desktop_only(),
+        row("extensions.web_store", "privacy", extensions, tr_mark("Install from the Chrome Web Store"))
+            .desktop_only(),
+        // Passwords
+        row("passwords.offer_to_save", "passwords", "", tr_mark("Offer to save passwords")),
+        row("passwords.autofill", "passwords", "", tr_mark("Fill in passwords")),
+        row("autofill.addresses", "passwords", autofill, tr_mark("Suggest saved addresses")),
+        row("autofill.cards", "passwords", autofill, tr_mark("Suggest saved cards")),
+        row(
+            "autofill.card_requires_unlock_each_time",
+            "passwords",
+            autofill,
+            tr_mark("Ask for the password before filling a card"),
+        ),
+        row("autofill.allow_insecure", "passwords", autofill, tr_mark("Fill on pages that are not secure")),
+        row("autofill.highlight_filled", "passwords", autofill, tr_mark("Highlight filled fields")),
+        row("autofill.offer_to_save", "passwords", autofill, tr_mark("Offer to save addresses and cards")),
+        row("passkeys.enabled", "passwords", passkeys, tr_mark("Use passkeys")),
+        row(
+            "passkeys.require_unlock",
+            "passwords",
+            passkeys,
+            tr_mark("Ask for the account password every time"),
+        ),
+        row("passkeys.offer_in_fields", "passwords", passkeys, tr_mark("Offer passkeys in sign-in fields")),
+        row("passkeys.save_in_private", "passwords", passkeys, tr_mark("Save passkeys from private windows")),
+        // Websites
+        row("permissions.camera", "websites", asks, tr_mark("Camera")).choices(ask()),
+        row("permissions.microphone", "websites", asks, tr_mark("Microphone")).choices(ask()),
+        row("permissions.screen_sharing", "websites", asks, tr_mark("Screen sharing")).choices(ask()),
+        row("permissions.notifications", "websites", asks, tr_mark("Notifications")).choices(ask()),
+        row("permissions.location", "websites", asks, tr_mark("Location")).choices(ask()),
+        row("permissions.clipboard", "websites", asks, tr_mark("Clipboard")).choices(ask()),
+        row("permissions.other", "websites", asks, tr_mark("Other permissions")).choices(ask()),
+        row("preferences.site.javascript", "websites", content, tr_mark("JavaScript")).choices(allow()),
+        row("preferences.site.images", "websites", content, tr_mark("Images")).choices(allow()),
+        row("preferences.site.popups", "websites", content, tr_mark("Pop-ups and redirects"))
+            .choices(allow()),
+        row("preferences.site.autoplay", "websites", content, tr_mark("Autoplay")).choices(allow()),
+        row("preferences.site.insecure_content", "websites", content, tr_mark("Insecure content"))
+            .choices(allow()),
+        row("preferences.site.cookies", "websites", content, tr_mark("Cookies")).choices(allow()),
+        // Media
+        row("media.skip_seconds", "media", "", tr_mark("Skip interval")).choices(vec![
+            choice(10.0f32, tr_mark("10 Seconds")),
+            choice(15.0f32, tr_mark("15 Seconds")),
+            choice(30.0f32, tr_mark("30 Seconds")),
+        ]),
+        row("media.default_playback_speed", "media", "", tr_mark("Default speed")).choices(vec![
+            choice(0.75f32, tr_mark("0.75×")),
+            choice(1.0f32, tr_mark("Normal")),
+            choice(1.25f32, tr_mark("1.25×")),
+            choice(1.5f32, tr_mark("1.5×")),
+            choice(2.0f32, tr_mark("2×")),
+        ]),
+        row("playlist.resume_playback", "media", "", tr_mark("Resume where you left off")),
+        row("playlist.autoadvance", "media", "", tr_mark("Play next video automatically")),
+        row("playlist.remember_volume", "media", "", tr_mark("Remember volume")),
+        row("media.auto_pip_on_tab_switch", "media", "", tr_mark("Picture in Picture on tab switch")),
+        row("media.caption_language", "media", "", tr_mark("Caption language")),
+        row("media.hardware_decoding", "media", "", tr_mark("Hardware video decoding")).desktop_only(),
+        row("tabs.keep_media_awake", "media", "", tr_mark("Keep playing in background tabs")),
+        row("media.now_playing_card", "media", "", tr_mark("Show Now Playing in the sidebar")),
+        row("media.now_playing_video", "media", "", tr_mark("Show videos in Now Playing")),
+        row("playlist.auto_download", "media", playlist, tr_mark("Download playlist items")),
+        row("playlist.keep_downloads_days", "media", playlist, tr_mark("Remove downloads")).choices(vec![
+            choice(0u32, tr_mark("Never")),
+            choice(7u32, tr_mark("After One Week")),
+            choice(30u32, tr_mark("After One Month")),
+        ]),
+        row("playlist.remove_watched_downloads", "media", playlist, tr_mark("Remove watched downloads")),
+        row("media.download_max_height", "media", playlist, tr_mark("Download quality")).choices(vec![
+            choice(0u32, tr_mark("Best Available")),
+            choice(1080u32, tr_mark("Up to 1080p")),
+            choice(720u32, tr_mark("Up to 720p")),
+            choice(480u32, tr_mark("Up to 480p")),
+        ]),
+        row(
+            "media.download_failure_notification",
+            "media",
+            playlist,
+            tr_mark("Notify when a download fails"),
+        ),
+        row("media.widevine_auto_register", "media", codecs, tr_mark("Use Widevine from other browsers"))
+            .desktop_only(),
+        row("media.widevine_path", "media", codecs, tr_mark("Widevine folder")).desktop_only(),
+        // Search
+        row("preferences.search_engines.keywords", "search", "", tr_mark("Search with keywords")),
+        row("general.search_url", "search", "", tr_mark("Search engine")),
+        row("address.suggest_history", "search", suggestions, tr_mark("Suggest from history")),
+        row("address.suggest_bookmarks", "search", suggestions, tr_mark("Suggest from bookmarks")),
+        row("address.suggest_tabs", "search", suggestions, tr_mark("Suggest open tabs")),
+        row("address.suggest_downloads", "search", suggestions, tr_mark("Suggest downloads")),
+        // Keyboard and trackpad
+        row("input.swipe_navigation", "keyboard", trackpad, tr_mark("Swipe to go back and forward")),
+        row("input.swipe_fingers", "keyboard", trackpad, tr_mark("Swipe with"))
+            .choices(vec![choice(2u32, tr_mark("Two Fingers")), choice(3u32, tr_mark("Three Fingers"))])
+            .desktop_only(),
+        row("input.swipe_threshold", "keyboard", trackpad, tr_mark("Swipe distance"))
+            .range(0.1, 0.8, 0.05)
+            .desktop_only(),
+        row("input.swipe_velocity", "keyboard", trackpad, tr_mark("Swipe speed"))
+            .range(300.0, 3000.0, 100.0)
+            .desktop_only(),
+        row("input.pinch_zoom", "keyboard", trackpad, tr_mark("Pinch to zoom")),
+        row("input.pinch_sensitivity", "keyboard", trackpad, tr_mark("Pinch speed"))
+            .range(0.5, 2.0, 0.1)
+            .desktop_only(),
+        row("input.ctrl_scroll_zoom", "keyboard", trackpad, tr_mark("Zoom with Ctrl and the scroll wheel")),
+        row("input.ctrl_wheel_page_first", "keyboard", trackpad, tr_mark("Let pages use Ctrl+scroll first")),
+        // Account
+        row("sync.bookmarks", "account", sync, tr_mark("Bookmarks")),
+        row("sync.history", "account", sync, tr_mark("History")),
+        row("sync.settings", "account", sync, tr_mark("Settings")),
+        // About
+        row("updates.auto_check_on_start", "about", "", tr_mark("Check for updates automatically")),
+        row("updates.channel", "about", "", tr_mark("Update channel")).choices(vec![
+            choice(UpdateChannel::Stable, tr_mark("Releases")),
+            choice(UpdateChannel::Prerelease, tr_mark("Releases and Pre-releases")),
+        ]),
+        row("updates.require_signature", "about", "", tr_mark("Require signed updates")),
+        row("updates.require_checksum", "about", "", tr_mark("Require checksums for updates")),
+        // Advanced
+        row("hardware.gpu", "advanced", "", tr_mark("Graphics card"))
+            .choices(vec![
+                choice(GpuChoice::Auto, tr_mark("Automatic")),
+                choice(GpuChoice::Low, tr_mark("Integrated")),
+                choice(GpuChoice::High, tr_mark("Dedicated")),
+            ])
+            .desktop_only(),
+        row("hardware.enabled", "advanced", "", tr_mark("Use hardware acceleration")).desktop_only(),
+        row("devtools.enabled", "advanced", "", tr_mark("Developer tools")),
+        row("preferences.performance.energy_saver", "advanced", "", tr_mark("Energy Saver")).choices(vec![
+            choice(EnergySaver::Off, tr_mark("Off")),
+            choice(EnergySaver::OnBattery, tr_mark("On Battery")),
+            choice(EnergySaver::Always, tr_mark("Always")),
+        ]),
+        row("preferences.secure_dns.mode", "advanced", net_privacy, tr_mark("Secure DNS")).choices(vec![
+            choice(DnsMode::Automatic, tr_mark("Automatic")),
+            choice(DnsMode::Off, tr_mark("Off")),
+            choice(DnsMode::Custom, tr_mark("A Provider")),
+        ]),
+        row("network.kill_switch", "advanced", net_privacy, tr_mark("Kill switch")),
+        row("network.leak_protection", "advanced", net_privacy, tr_mark("Leak protection")),
+        row("network.connect_at_start", "advanced", net_privacy, tr_mark("Connect when Axion starts")),
+        row("network.show_chip", "advanced", advanced, tr_mark("Show the route in the address field")),
+        row(
+            "network.session_route_persist",
+            "advanced",
+            advanced,
+            tr_mark("Keep a tab's chosen route after a restart"),
+        ),
+        row("network.strict_dns", "advanced", advanced, tr_mark("Resolve names only through the connection")),
+        row("network.disable_quic_when_routed", "advanced", advanced, tr_mark("Turn off QUIC while routed")),
+        row("network.check_ip_url", "advanced", advanced, tr_mark("Address that shows your IP")),
+        // The desktop's "keys only in config.toml".
+        config_only("layout.page_corner_radius", tr_mark("Page corner radius")).desktop_only(),
+        config_only("appearance.icon_weight_light", tr_mark("Icon weight in light mode")).desktop_only(),
+        config_only("appearance.icon_weight_dark", tr_mark("Icon weight in dark mode")).desktop_only(),
+        config_only("appearance.tint_mode", tr_mark("Page colour mode")).desktop_only(),
+        config_only("tabs.keep_width_while_closing", tr_mark("Keep tab widths while closing")),
+        config_only("tabs.middle_click_closes_tab", tr_mark("Middle click closes tabs")),
+        config_only("tabs.new_tab_joins_group", tr_mark("New tabs join the group")),
+        config_only("tabs.group_chips_in_bar", tr_mark("Group names in the tab bar")),
+        config_only("layout.hide_single_tab_bar", tr_mark("Hide the tab bar with a single tab")),
+        config_only("tabs.show_audio_indicator", tr_mark("Speaker on audible tabs")),
+        config_only("tabs.remember_site_mute", tr_mark("Remember muted sites")),
+        config_only("home.live_wallpapers", tr_mark("Live wallpapers")),
+        config_only("home.neutral_ground", tr_mark("Chrome colour as background")),
+        config_only("media.fullscreen_title", tr_mark("Title in fullscreen")),
+        config_only("media.detect_previews", tr_mark("Ignore video previews")),
+        config_only("media.hide_controls_after_seconds", tr_mark("Hide the player's controls after")),
+        config_only("playlist.load_timeout_seconds", tr_mark("Give up on a video that does not load after")),
+        config_only(
+            "media.download_failure_group_seconds",
+            tr_mark("Group download failure notifications within"),
+        ),
+        config_only("hardware.gpu_rasterization", tr_mark("GPU rasterization")).desktop_only(),
+        config_only("hardware.page_frames", tr_mark("Page frames")).desktop_only(),
+        config_only("updates.repository", tr_mark("Update repository")),
+        config_only("translation.translate_changes", tr_mark("Translate text that appears later")),
+        config_only("reader.button", tr_mark("Reader in the page menu")),
+        config_only("reader.remember_per_site", tr_mark("Remember the Reader look per site")),
+        config_only("playlist.quick_action", tr_mark("Playlist button in the address field")),
+        config_only("playlist.delete_files_on_remove", tr_mark("Delete files of removed playlist items")),
+        config_only(
+            "passwords.clear_clipboard_seconds",
+            tr_mark("Clear the clipboard after copying a password"),
+        ),
+        config_only("general.desktop_integration", tr_mark("Add Axion to the application menu"))
+            .desktop_only(),
+        config_only("general.single_instance", tr_mark("Open links in the running window")).desktop_only(),
+        config_only("shields.hide_ad_elements", tr_mark("Hide ad placeholders")),
+        config_only("shields.block_redirects", tr_mark("Block redirects to blocked sites")),
+        config_only("shields.sign_in_hosts", tr_mark("Sign-in services that keep their cookies")),
+        config_only("shields.update_interval_hours", tr_mark("Refresh filter lists every (hours)")),
+        config_only("privacy.prompt_unlock_on_open", tr_mark("Ask for the password when private tabs open")),
+        config_only("extensions.auto_update", tr_mark("Update extensions in the background")).desktop_only(),
+    ]
+}
+
+/// Every key that has a row, in the order the panes list them.
+pub fn key_labels() -> &'static [KeyLabel] {
+    static LABELS: OnceLock<Vec<KeyLabel>> = OnceLock::new();
+    LABELS.get_or_init(build)
+}
+
+/// The row of `key`, if it has one.
+pub fn key_label(key: &str) -> Option<&'static KeyLabel> {
+    key_labels().iter().find(|l| l.key == key)
+}
+
+/// The category of a key without a row: none for the token sections, else `advanced`.
+pub fn fallback_category(section: &str) -> &'static str {
+    if HIDDEN_SECTIONS.contains(&section) { "" } else { "advanced" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ValueKind, schema_entries};
+
+    #[test]
+    fn every_row_names_a_key_and_a_category() {
+        let entries = schema_entries();
+        let mut seen = std::collections::HashSet::new();
+        for label in key_labels() {
+            assert!(seen.insert(label.key), "{} has two rows", label.key);
+            assert!(entries.iter().any(|e| e.key == label.key), "{} is no settings key", label.key);
+            assert!(CATEGORIES.iter().any(|c| c.id == label.category), "{}: unknown category", label.key);
+        }
+    }
+
+    #[test]
+    fn choices_are_values_the_key_accepts() {
+        let entries = schema_entries();
+        for label in key_labels().iter().filter(|l| !l.choices.is_empty()) {
+            let entry = entries.iter().find(|e| e.key == label.key).expect("key");
+            for choice in &label.choices {
+                let config = crate::Config::default();
+                assert!(
+                    crate::with_value(&config, label.key, choice.value.clone()).is_ok(),
+                    "{}: {} is refused",
+                    label.key,
+                    choice.value
+                );
+            }
+            let default_listed = label.choices.iter().any(|c| match (&c.value, &entry.default) {
+                (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+                (a, b) => a == b,
+            });
+            assert!(default_listed, "{}: the default {} is not a choice", label.key, entry.default);
+        }
+    }
+
+    #[test]
+    fn ranges_belong_to_numbers() {
+        let entries = schema_entries();
+        for label in key_labels().iter().filter(|l| l.range.is_some()) {
+            let entry = entries.iter().find(|e| e.key == label.key).expect("key");
+            assert!(matches!(entry.kind, ValueKind::Int | ValueKind::Float), "{}", label.key);
+        }
+    }
+
+    #[test]
+    fn every_visible_section_has_a_title() {
+        for entry in schema_entries() {
+            if fallback_category(&entry.section).is_empty() {
+                continue;
+            }
+            assert!(section_title(&entry.section).is_some(), "section {} has no title", entry.section);
+        }
+    }
+}

@@ -30,6 +30,51 @@ fn read_optional(path: &Path) -> Result<String, ConfigError> {
 /// Loads `config.toml` over the defaults; a missing file yields the defaults. Partial
 /// sections keep every other default.
 pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
+    load(paths, &mut LoadReport::default(), false)
+}
+
+/// What loading `config.toml` left out (see [`load_config_report`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoadReport {
+    /// Settings that no longer exist (removed or replaced in a newer version): dropped, and no
+    /// longer written by the next save. Dotted paths.
+    pub removed: Vec<String>,
+    /// Unknown keys in the rendering-token sections, which are dropped instead of refusing the
+    /// file. Dotted paths.
+    pub ignored: Vec<String>,
+}
+
+/// [`load_config`], also saying which keys were dropped. Keys the schema does not know outside
+/// the token sections make the file invalid, as with [`load_config`], but the error lists all of
+/// them ([`ConfigError::UnknownKeys`]) instead of only the first.
+pub fn load_config_report(paths: &ConfigPaths) -> Result<(Config, LoadReport), ConfigError> {
+    let mut report = LoadReport::default();
+    let config = load(paths, &mut report, true)?;
+    Ok((config, report))
+}
+
+/// The dotted paths of `user` that name no settings key (and lie inside none that holds a table
+/// of its own, such as `[keymap]`).
+fn unknown_keys(user: &toml::Table) -> Vec<String> {
+    fn walk(table: &toml::Table, path: &str, keys: &[String], out: &mut Vec<String>) {
+        for (name, value) in table {
+            let at = if path.is_empty() { name.clone() } else { format!("{path}.{name}") };
+            let prefix = format!("{at}.");
+            let has_children = keys.iter().any(|k| k.starts_with(&prefix));
+            match value {
+                toml::Value::Table(t) if has_children => walk(t, &at, keys, out),
+                _ if has_children || crate::export::is_known_key(&at) => {}
+                _ => out.push(at),
+            }
+        }
+    }
+    let keys: Vec<String> = crate::schema_entries().into_iter().map(|e| e.key).collect();
+    let mut out = Vec::new();
+    walk(user, "", &keys, &mut out);
+    out
+}
+
+fn load(paths: &ConfigPaths, report: &mut LoadReport, list_unknown: bool) -> Result<Config, ConfigError> {
     let text = read_optional(&paths.config)?;
     let parse_err = |source| ConfigError::Parse { path: paths.config.clone(), source };
     let user: toml::Table = toml::from_str(&text).map_err(parse_err)?;
@@ -38,11 +83,24 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config, ConfigError> {
         .and_then(toml::Value::as_table)
         .is_some_and(|a| a.contains_key("icon_weight_light") || a.contains_key("icon_weight_dark"));
     let mut user = user;
-    drop_removed_keys(&mut user)?;
+    drop_removed_keys(&mut user, report)?;
+    // Older keys a section still accepts (and never writes) are not in the schema: they count as
+    // removed when the file loads, and only a file that fails names its unknown keys.
+    let candidates = if list_unknown { unknown_keys(&user) } else { Vec::new() };
     let mut merged = toml::Table::try_from(Config::default())?;
     merge(&mut merged, user);
     // Round-trip through text so errors (wrong types, unknown keys) carry the file's name.
-    let mut config: Config = toml::from_str(&toml::to_string(&merged)?).map_err(parse_err)?;
+    let parsed: Result<Config, _> = toml::from_str(&toml::to_string(&merged)?);
+    let mut config = match parsed {
+        Ok(config) => {
+            report.removed.extend(candidates);
+            config
+        }
+        Err(source) if !candidates.is_empty() && source.to_string().contains("unknown field") => {
+            return Err(ConfigError::UnknownKeys { path: paths.config.clone(), keys: candidates });
+        }
+        Err(source) => return Err(parse_err(source)),
+    };
     config.general.upgrade_homepage();
     config.reader.clamp();
     config.appearance.migrate_legacy(has_weight_keys);
@@ -185,7 +243,7 @@ const REMOVED_TABLES: &[&str] = &["notifications", "toast", "controls.toast"];
 const RENAMED_KEYS: &[(&str, &str, &str)] = &[("home", "glass_ground", "neutral_ground")];
 
 /// Drops removed keys, moves moved ones and renames renamed ones.
-fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
+fn drop_removed_keys(user: &mut toml::Table, report: &mut LoadReport) -> Result<(), ConfigError> {
     move_accessibility_switches(user);
     migrate_toolbar(user)?;
     let defaults = toml::Table::try_from(Config::default())?;
@@ -193,7 +251,7 @@ fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
         if let Some(table) = user.get_mut(*section).and_then(toml::Value::as_table_mut)
             && let Some(known) = defaults.get(*section).and_then(toml::Value::as_table)
         {
-            drop_unknown_keys(table, known, section);
+            drop_unknown_keys(table, known, section, &mut report.ignored);
         }
     }
     for (section, key) in REMOVED_KEYS {
@@ -206,6 +264,7 @@ fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
             && table.remove(*key).is_some()
         {
             tracing::warn!("ignoring the removed setting {section}.{key}");
+            report.removed.push(format!("{section}.{key}"));
         }
     }
     for path in REMOVED_TABLES {
@@ -219,6 +278,7 @@ fn drop_removed_keys(user: &mut toml::Table) -> Result<(), ConfigError> {
             && table.remove(last).is_some()
         {
             tracing::warn!("ignoring the removed settings table {path}");
+            report.removed.push((*path).to_owned());
         }
     }
     for (section, old, new) in RENAMED_KEYS {
@@ -253,14 +313,15 @@ fn migrate_toolbar(user: &mut toml::Table) -> Result<(), ConfigError> {
 }
 
 /// Removes (and reports) every key of `user` that the defaults don't have.
-fn drop_unknown_keys(user: &mut toml::Table, known: &toml::Table, path: &str) {
+fn drop_unknown_keys(user: &mut toml::Table, known: &toml::Table, path: &str, dropped: &mut Vec<String>) {
     user.retain(|key, value| {
         let Some(default) = known.get(key) else {
             tracing::warn!("ignoring the unknown setting {path}.{key}");
+            dropped.push(format!("{path}.{key}"));
             return false;
         };
         if let (toml::Value::Table(value), toml::Value::Table(default)) = (value, default) {
-            drop_unknown_keys(value, default, &format!("{path}.{key}"));
+            drop_unknown_keys(value, default, &format!("{path}.{key}"), dropped);
         }
         true
     });
@@ -355,6 +416,74 @@ pub fn save_config(paths: &ConfigPaths, config: &Config) -> Result<(), ConfigErr
     std::fs::rename(&tmp, &paths.config).map_err(write_err)
 }
 
+/// `ours` with only the keys it changed against `base` applied onto `theirs` (a three-way
+/// merge by key; lists and other values are taken whole). If the result is not valid
+/// settings, `ours`. Two writers of one `config.toml` (windows, the native apps) use it so that
+/// neither undoes the other's changes: `base` is what the writer last loaded or saved, `theirs`
+/// what the file holds now.
+pub fn merge_edits(base: &Config, ours: &Config, theirs: &Config) -> Config {
+    fn table(config: &Config) -> Option<toml::Table> {
+        toml::Table::try_from(config).inspect_err(|e| tracing::warn!("settings as TOML failed: {e}")).ok()
+    }
+    /// The changes from `base` to `ours`: `Some` sets a key, `None` removes it.
+    fn diff(
+        base: &toml::Table,
+        ours: &toml::Table,
+        path: &mut Vec<String>,
+        out: &mut Vec<(Vec<String>, Option<toml::Value>)>,
+    ) {
+        for (key, value) in ours {
+            path.push(key.clone());
+            match (base.get(key), value) {
+                (Some(toml::Value::Table(b)), toml::Value::Table(o)) => diff(b, o, path, out),
+                (Some(b), o) if b == o => {}
+                (_, o) => out.push((path.clone(), Some(o.clone()))),
+            }
+            path.pop();
+        }
+        for key in base.keys().filter(|k| !ours.contains_key(*k)) {
+            path.push(key.clone());
+            out.push((path.clone(), None));
+            path.pop();
+        }
+    }
+    fn apply(target: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
+        let Some((last, parents)) = path.split_last() else { return };
+        let mut at = target;
+        for key in parents {
+            let entry = at.entry(key.clone()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if !entry.is_table() {
+                *entry = toml::Value::Table(toml::Table::new());
+            }
+            let Some(next) = entry.as_table_mut() else { return };
+            at = next;
+        }
+        match value {
+            Some(value) => {
+                at.insert(last.clone(), value);
+            }
+            None => {
+                at.remove(last);
+            }
+        }
+    }
+    let (Some(base), Some(ours_table), Some(mut merged)) = (table(base), table(ours), table(theirs)) else {
+        return ours.clone();
+    };
+    let mut changes = Vec::new();
+    diff(&base, &ours_table, &mut Vec::new(), &mut changes);
+    for (path, value) in changes {
+        apply(&mut merged, &path, value);
+    }
+    match toml::Value::Table(merged).try_into::<Config>() {
+        Ok(config) => config,
+        Err(e) => {
+            tracing::warn!("merging two writers' settings failed ({e}); the later one wins");
+            ours.clone()
+        }
+    }
+}
+
 /// `config` as a TOML table without the values that equal the defaults.
 fn changed_settings(config: &Config) -> Result<toml::Table, ConfigError> {
     fn diff(value: &mut toml::Table, default: &toml::Table) {
@@ -383,6 +512,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("axion-config-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn the_load_report_names_dropped_and_unknown_keys() {
+        let paths = ConfigPaths::in_dir(temp_dir("load-report"));
+        std::fs::create_dir_all(&paths.dir).expect("dir");
+        std::fs::write(
+            &paths.config,
+            "[ui]\ntooltip_delay_ms = 3\n[home]\ntop_sites_pages = 2\nshow_clock = false\n[glass]\nnope = 1\n",
+        )
+        .expect("write");
+        let (config, report) = load_config_report(&paths).expect("loads");
+        assert!(!config.home.show_clock);
+        assert_eq!(report.removed, ["ui.tooltip_delay_ms", "home.top_sites_pages"]);
+        assert_eq!(report.ignored, ["glass.nope"]);
+        assert_eq!(load_config(&paths).expect("loads"), config);
+
+        std::fs::write(&paths.config, "[tabs]\nnope = 1\n[keymap]\nnew_tab = \"Ctrl+T\"\n[foo]\nbar = 2\n")
+            .expect("write");
+        match load_config_report(&paths) {
+            Err(ConfigError::UnknownKeys { keys, .. }) => assert_eq!(keys, ["foo", "tabs.nope"]),
+            other => panic!("expected unknown keys, got {other:?}"),
+        }
+        assert!(matches!(load_config(&paths), Err(ConfigError::Parse { .. })));
+        let _ = std::fs::remove_dir_all(&paths.dir);
     }
 
     #[test]

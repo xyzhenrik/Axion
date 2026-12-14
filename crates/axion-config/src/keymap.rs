@@ -681,7 +681,15 @@ impl Keymap {
     /// Merges user overrides (`action name → chord`, `""` for none) over the defaults. Unknown
     /// and removed action names and chords that don't parse are skipped with a warning.
     pub fn with_overrides(overrides: &BTreeMap<String, String>) -> Self {
-        let mut bindings = default_bindings();
+        Self::merged(default_bindings(), overrides)
+    }
+
+    /// [`Keymap::with_overrides`] over other defaults (the macOS ones, see `shortcuts.rs`).
+    pub(crate) fn merged(
+        defaults: BTreeMap<Action, Vec<Chord>>,
+        overrides: &BTreeMap<String, String>,
+    ) -> Self {
+        let mut bindings = defaults;
         let mut explicit: Vec<Action> = Vec::new();
         for (name, chord) in overrides {
             let action: Action = match name.parse() {
@@ -787,7 +795,7 @@ pub fn default_chord(action: Action) -> Option<Chord> {
 /// The defaults: Safari's shortcuts on Linux (see the module docs and
 /// `docs/keyboard-shortcuts.md`). Actions Safari has no shortcut for start without one; the
 /// video player's keys are Axion's own.
-fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
+pub(crate) fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     let mut map = BTreeMap::new();
     for action in Action::every() {
         map.insert(action, Vec::new());
