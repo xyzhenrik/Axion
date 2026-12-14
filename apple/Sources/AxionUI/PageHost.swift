@@ -57,16 +57,23 @@ public struct PageState: Hashable, Sendable {
     public var isLoading: Bool
     public var canGoBack: Bool
     public var canGoForward: Bool
+    /// A media element of the page (or one of its frames) is playing with sound, muted by the
+    /// tab or not (the tab's speaker shows while this or `isMuted` is true, as on the desktop).
+    public var isPlayingAudio: Bool
+    /// The tab is muted (`BrowserModel.toggleMute`): its media play without sound.
+    public var isMuted: Bool
 
     public init(
         url: URL? = nil, title: String = "", isLoading: Bool = false, canGoBack: Bool = false,
-        canGoForward: Bool = false
+        canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false
     ) {
         self.url = url
         self.title = title
         self.isLoading = isLoading
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
+        self.isPlayingAudio = isPlayingAudio
+        self.isMuted = isMuted
     }
 }
 
@@ -89,6 +96,8 @@ public protocol PageHost: AnyObject {
     func goForward()
     func reload()
     func stopLoading()
+    /// Mutes or unmutes the page's media (every frame, and the documents it loads later).
+    func setMuted(_ muted: Bool)
     /// Scrolls the page down by most of a screen (the `--scroll-demo` launch option).
     func scrollDown()
     /// The colour the page draws behind its content (a tab card shows it until the page's

@@ -4,10 +4,27 @@ import WebKit
 
 /// STAND-IN: a `PageHost` on WKWebView so the skeleton app can browse. It is NOT the decision
 /// for the macOS engine (CEF or WKWebView is open, docs/roadmap.md section 4) and has none of
-/// Axion's Shields, request policy or media handling. iOS/iPadOS will use WKWebView for real.
+/// Axion's Shields or request policy. iOS/iPadOS will use WKWebView for real.
+///
+/// Audio (the tab's speaker and Mute Tab): WebKit's public API has no "audible" flag and no
+/// per-view mute, so a script in an isolated content world (`axion-media`, invisible to the
+/// page's own scripts) runs in every frame: it reports whether one of the frame's `<audio>` /
+/// `<video>` elements plays with sound (not paused or ended, volume above 0, not muted by the
+/// page) and, while the tab is muted, sets `muted` on every media element (new ones too, through
+/// a MutationObserver that only runs while muted; the page unmuting one is undone). Not covered:
+/// Web Audio and media elements that are never put into the document.
 @MainActor
 public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     private let webView: WKWebView
+    private let contentController: WKUserContentController
+    /// The isolated world of the media script and its message handler.
+    private let mediaWorld = WKContentWorld.world(name: "axion-media")
+    /// The tab is muted (the media script's flag in every frame and in new documents).
+    private var muted = false
+    /// The frames running the media script, by the token each one made for itself.
+    private var mediaFrames: [String: WKFrameInfo] = [:]
+    /// The frames (tokens) whose media play with sound.
+    private var audibleFrames: Set<String> = []
     public private(set) var state = PageState()
     public var onChange: ((PageState, _ finished: Bool) -> Void)?
     public var onScroll: ((CGFloat) -> Void)?
@@ -21,8 +38,13 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     public init(persistent: Bool = false) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = persistent ? .default() : .nonPersistent()
+        contentController = WKUserContentController()
+        configuration.userContentController = contentController
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        // The proxy holds the host weakly (the controller keeps its handlers strongly).
+        contentController.add(MediaMessageProxy(host: self), contentWorld: mediaWorld, name: Self.mediaHandler)
+        installMediaScript()
         webView.navigationDelegate = self
         #if os(macOS)
             webView.allowsMagnification = true
@@ -54,6 +76,19 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     public func goForward() { webView.goForward() }
     public func reload() { webView.reload() }
     public func stopLoading() { webView.stopLoading() }
+
+    public func setMuted(_ muted: Bool) {
+        guard muted != self.muted else { return }
+        self.muted = muted
+        // Documents loaded from now on start with the new flag...
+        installMediaScript()
+        // ...and the frames that are there now get it at once.
+        let call = "window.__axionMedia && window.__axionMedia.setMuted(\(muted)); 0"
+        for frame in mediaFrames.values {
+            webView.evaluateJavaScript(call, in: frame, in: mediaWorld, completionHandler: nil)
+        }
+        publish(finished: false)
+    }
 
     public func scrollDown() {
         webView.evaluateJavaScript(
@@ -114,7 +149,9 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
             title: webView.title ?? "",
             isLoading: webView.isLoading,
             canGoBack: webView.canGoBack,
-            canGoForward: webView.canGoForward)
+            canGoForward: webView.canGoForward,
+            isPlayingAudio: !audibleFrames.isEmpty,
+            isMuted: muted)
         guard next != state || finished else { return }
         state = next
         onChange?(next, finished)
@@ -127,6 +164,10 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // A new document in the main frame: the old page's frames are gone (the new ones say
+        // hello from their script).
+        mediaFrames = [:]
+        audibleFrames = []
         publish(finished: false)
     }
 
@@ -145,5 +186,127 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         withError error: Error
     ) {
         publish(finished: false)
+    }
+
+    // MARK: Media (the tab's speaker and Mute Tab)
+
+    /// The name of the media script's message handler.
+    private static let mediaHandler = "axionMedia"
+
+    /// (Re)installs the media script for documents loaded from now on, with the current flag.
+    private func installMediaScript() {
+        contentController.removeAllUserScripts()
+        contentController.addUserScript(
+            WKUserScript(
+                source: Self.mediaScript(muted: muted), injectionTime: .atDocumentStart,
+                forMainFrameOnly: false, in: mediaWorld))
+    }
+
+    /// A message of the media script: `hello` (a new document), `audible` (changed), `gone`
+    /// (the document was left).
+    fileprivate func mediaMessage(_ message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let token = body["token"] as? String else { return }
+        if body["gone"] as? Bool == true {
+            mediaFrames[token] = nil
+            audibleFrames.remove(token)
+        } else {
+            mediaFrames[token] = message.frameInfo
+            if body["hello"] as? Bool == true, muted {
+                webView.evaluateJavaScript(
+                    "window.__axionMedia && window.__axionMedia.setMuted(true); 0", in: message.frameInfo,
+                    in: mediaWorld, completionHandler: nil)
+            }
+            if let audible = body["audible"] as? Bool {
+                if audible { audibleFrames.insert(token) } else { audibleFrames.remove(token) }
+            }
+        }
+        publish(finished: false)
+    }
+
+    /// The media script (one run per document and frame, in the `axion-media` world).
+    private static func mediaScript(muted: Bool) -> String {
+        """
+        (() => {
+          if (window.__axionMedia) { return; }
+          const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+          const forced = new WeakSet();
+          let muted = \(muted);
+          let audible = false;
+          let observer = null;
+          let pending = false;
+          const post = (body) => {
+            try { window.webkit.messageHandlers.\(mediaHandler).postMessage(body); } catch (e) {}
+          };
+          const mediaElements = () => Array.from(document.querySelectorAll('audio, video'));
+          const isAudible = (m) => !m.paused && !m.ended && m.volume > 0 && (!m.muted || forced.has(m));
+          const report = () => {
+            pending = false;
+            const now = mediaElements().some(isAudible);
+            if (now !== audible) { audible = now; post({token: token, audible: now}); }
+          };
+          const schedule = () => { if (!pending) { pending = true; setTimeout(report, 0); } };
+          const silence = (m) => { if (!m.muted) { forced.add(m); m.muted = true; } };
+          const silenceIn = (node) => {
+            if (node instanceof HTMLMediaElement) { silence(node); }
+            else if (node.querySelectorAll) { node.querySelectorAll('audio, video').forEach(silence); }
+          };
+          const setMuted = (flag) => {
+            muted = flag;
+            if (flag) {
+              mediaElements().forEach(silence);
+              if (!observer && window.MutationObserver) {
+                observer = new MutationObserver((records) => {
+                  for (const record of records) { record.addedNodes.forEach(silenceIn); }
+                });
+                observer.observe(document, {childList: true, subtree: true});
+              }
+            } else {
+              if (observer) { observer.disconnect(); observer = null; }
+              mediaElements().forEach((m) => {
+                if (forced.has(m)) { forced.delete(m); m.muted = false; }
+              });
+            }
+            schedule();
+          };
+          const onMediaEvent = (event) => {
+            const m = event.target;
+            if (muted && m instanceof HTMLMediaElement) { silence(m); }
+            schedule();
+          };
+          for (const type of ['loadstart', 'play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
+            document.addEventListener(type, onMediaEvent, true);
+          }
+          window.addEventListener('pagehide', () => {
+            audible = false;
+            post({token: token, gone: true});
+          });
+          window.addEventListener('pageshow', (event) => {
+            if (event.persisted) { post({token: token, hello: true}); schedule(); }
+          });
+          window.__axionMedia = {setMuted: setMuted};
+          post({token: token, hello: true});
+          if (muted) { setMuted(true); }
+        })();
+        """
+    }
+}
+
+/// Forwards the media script's messages to its host without keeping it alive (a
+/// `WKUserContentController` holds its handlers strongly, and the host holds the web view).
+private final class MediaMessageProxy: NSObject, WKScriptMessageHandler {
+    private weak var host: WebKitPageHost?
+
+    init(host: WebKitPageHost) {
+        self.host = host
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) {
+        // WebKit delivers script messages on the main thread.
+        MainActor.assumeIsolated {
+            guard let host = self.host else { return }
+            host.mediaMessage(message)
+        }
     }
 }
