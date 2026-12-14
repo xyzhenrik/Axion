@@ -9,6 +9,11 @@ Pages (every button sits at a fixed place, so the click probe can press it):
   /submit    POST: 303 to /done
   /done?n=N  tells its opener (if any) and closes itself after 1.5 s, like sign-in popups do
   /log?msg=M a page's report
+  /chain?n=N a chain of pages for the back/forward check (history.sh): a link to page N+1
+             (20,20), a link to /other in a new tab (20,100, fixed), a text field; page 3 is
+             tall, and its first load scrolls down and fills the field (what a user did), later
+             loads report where they stand
+  /other     another page
 
 Every request and report is one line on stdout: `<seconds> <what>`.
 """
@@ -70,6 +75,30 @@ if (window.opener) {{
 </script>"""
 
 
+CHAIN = """<!doctype html><title>Chain {n}</title><body style="margin:0;height:{height}px">
+<a href="/chain?n={next}" style="{b1}">next page</a>
+<a href="/other" target="_blank" style="{b2};position:fixed">other page in a new tab</a>
+<input id=f style="position:fixed;left:20px;top:180px;width:300px;height:40px">
+<script>
+fetch('/log?msg=chain-loaded-{n}');
+const first = !localStorage.getItem('chain-{n}');
+localStorage.setItem('chain-{n}', '1');
+if ({n} === 3 && first) {{
+  // What the user did the first time: scrolled down and typed into the field.
+  window.scrollTo(0, 1500);
+  document.getElementById('f').value = 'typed-by-user';
+}}
+if ({n} === 3) setTimeout(() => {{
+  fetch('/log?msg=chain-3-scroll-' + Math.round(window.scrollY));
+  fetch('/log?msg=chain-3-field-' + encodeURIComponent(document.getElementById('f').value || 'empty'));
+}}, 2000);
+</script>"""
+
+OTHER = """<!doctype html><title>Other</title><body>another tab<script>
+fetch('/log?msg=other-loaded');
+</script>"""
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -100,6 +129,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(FORM.format(n=n))
         if url.path == "/done":
             return self.send(DONE.format(n=n))
+        if url.path == "/chain":
+            k = int(n or "1")
+            height = 6000 if k == 3 else 800
+            b1, b2 = BUTTON.format(x=20, y=20), BUTTON.format(x=20, y=100)
+            return self.send(CHAIN.format(n=k, next=k + 1, height=height, b1=b1, b2=b2))
+        if url.path == "/other":
+            return self.send(OTHER)
         return self.send("not found", 404)
 
     def do_POST(self):
