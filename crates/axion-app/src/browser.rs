@@ -9435,10 +9435,9 @@ impl Browser {
             self.idle_redraw_at = Some(next);
             return Ok(());
         }
-        let by_timer = self
-            .timer_idle
-            .take()
-            .is_some_and(|(frames, at)| frames == self.engine.counters().page_frames && now + Duration::from_millis(2) >= at);
+        let by_timer = self.timer_idle.take().is_some_and(|(frames, at)| {
+            frames == self.engine.counters().page_frames && now + Duration::from_millis(2) >= at
+        });
         if !by_timer {
             self.idle_skips = 0;
         }
