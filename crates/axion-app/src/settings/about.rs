@@ -11,7 +11,7 @@ use super::schema::{
     Ctx, Pane, PaneId, bind, button, custom, icon_tile, page, popup, section, switch, value_label,
 };
 use super::{Msg, Outcome};
-use crate::update::{AboutInfo, AboutState, InstallMode, Phase, RunInfo};
+use crate::update::{AboutInfo, AboutState, InstallMode, Phase, Rollback, RunInfo};
 
 /// The Licences sub-page's key.
 pub const LICENCES: &str = "licences";
@@ -47,6 +47,10 @@ pub fn pane() -> Pane {
                         ],
                     )
                     .words("beta prerelease"),
+                    switch(tr_mark("Require signed updates"), bind!(updates.require_signature))
+                        .words("signature signed verify ed25519 security"),
+                    switch(tr_mark("Require checksums for updates"), bind!(updates.require_checksum))
+                        .words("checksum sha256 verify security"),
                 ],
             )
             .note(tr_mark("Checking sends only a request for the newest release.")),
@@ -167,6 +171,9 @@ fn software_update(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
             path = path.as_str()
         ));
     }
+    if !matches!(about.state, AboutState::Installed { .. }) {
+        rollback_rows(ui, about);
+    }
     if !matches!(about.state, AboutState::Available { .. }) {
         return;
     }
@@ -191,6 +198,29 @@ fn software_update(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
     if !about.skipped {
         ui.form_action_row("later", tr("Remind Me Later")).on_click(Msg::Run(Outcome::RemindLater));
         ui.form_action_row("skip", tr("Skip This Version")).on_click(Msg::Run(Outcome::SkipUpdate));
+    }
+}
+
+/// "Restore Previous Version": the version the last update replaced is still on disk.
+fn rollback_rows(ui: &mut Ui<Msg>, about: &AboutInfo) {
+    match &about.rollback {
+        Rollback::Unavailable => {}
+        Rollback::Restored => {
+            ui.form_row("rollback", tr("Previous version restored. Restart Axion to use it."), |_| {});
+            ui.form_action_row("rollback-restart", tr("Restart Axion"))
+                .on_click(Msg::Run(Outcome::RelaunchNow));
+        }
+        Rollback::Available | Rollback::Failed(_) if about.busy => {}
+        Rollback::Available => {
+            ui.form_action_row("rollback", tr("Restore Previous Version"))
+                .on_click(Msg::Run(Outcome::RollbackUpdate));
+        }
+        Rollback::Failed(message) => {
+            ui.form_row("rollback-failed", "", |_| {})
+                .subtitle(&tr_fmt!("Going back failed: {error}", error = message.as_str()));
+            ui.form_action_row("rollback", tr("Restore Previous Version"))
+                .on_click(Msg::Run(Outcome::RollbackUpdate));
+        }
     }
 }
 

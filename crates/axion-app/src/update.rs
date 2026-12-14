@@ -164,6 +164,18 @@ pub enum AboutState {
     Error(String),
 }
 
+/// Going back to the version the last update replaced (Settings › About).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Rollback {
+    /// No previous version is kept (or this installation cannot swap).
+    #[default]
+    Unavailable,
+    Available,
+    /// Done: the restored version starts with the next launch.
+    Restored,
+    Failed(String),
+}
+
 /// Everything Settings › About shows.
 #[derive(Clone)]
 pub struct AboutInfo {
@@ -188,6 +200,7 @@ pub struct AboutInfo {
     pub pending_restart: Option<String>,
     /// A tarball installation Axion cannot write to (its folder): updates are done by hand.
     pub read_only: Option<String>,
+    pub rollback: Rollback,
 }
 
 impl Default for AboutInfo {
@@ -205,6 +218,7 @@ impl Default for AboutInfo {
             run: None,
             pending_restart: None,
             read_only: None,
+            rollback: Rollback::Unavailable,
         }
     }
 }
@@ -230,6 +244,8 @@ pub struct Updater {
     /// Whether a tarball installation's folder can be replaced (decided when the updater
     /// starts; `None` for the other kinds).
     tarball_writable: Option<bool>,
+    /// The outcome of the last "Restore Previous Version".
+    rollback: Option<Result<(), String>>,
 }
 
 impl Updater {
@@ -254,6 +270,7 @@ impl Updater {
             tools: Tools::default(),
             later: false,
             run_version: String::new(),
+            rollback: None,
             tarball_writable: match &kind_for_probe {
                 InstallKind::Tarball { dir } => Some(axion_update::tarball::check_writable(dir).is_ok()),
                 _ => None,
@@ -408,6 +425,7 @@ impl Updater {
         );
         let spawned = std::thread::Builder::new().name("update-install".into()).spawn(move || {
             let progress_sender = sender.clone();
+            let verification = axion_update::Verification::from_updates(&updates);
             let mut progress = move |p: Progress| {
                 let _ = progress_sender.send(Event::Progress(p));
             };
@@ -419,6 +437,7 @@ impl Updater {
                         &path,
                         std::env::consts::ARCH,
                         &http,
+                        &verification,
                         &cancel,
                         &mut progress,
                     )
@@ -432,6 +451,7 @@ impl Updater {
                         &dir,
                         std::env::consts::ARCH,
                         &http,
+                        &verification,
                         max_extracted,
                         &cancel,
                         &mut progress,
@@ -473,6 +493,24 @@ impl Updater {
         }
     }
 
+    /// Restores the version the last update replaced (`<name>.old`, `<dir>.old-<version>`).
+    /// Quick renames only, so it runs here; the restored version starts at the next launch.
+    pub fn rollback(&mut self) {
+        if self.is_busy() || matches!(self.op, Op::Done(_)) {
+            return;
+        }
+        self.rollback = Some(match axion_update::rollback(&self.kind) {
+            Ok(path) => {
+                tracing::info!(path = %path.display(), "restored the previous version");
+                Ok(())
+            }
+            Err(e) => {
+                tracing::error!("restoring the previous version failed: {e}");
+                Err(e.to_string())
+            }
+        });
+    }
+
     /// "Try again" after a failure: runs the confirmed update once more.
     pub fn retry(&mut self, config: &Config) {
         if matches!(self.op, Op::Failed { .. }) {
@@ -498,6 +536,12 @@ impl Updater {
 
     /// The program to start after the update: the new AppImage, or the rebuilt binary.
     pub fn relaunch_exe(&self) -> Option<PathBuf> {
+        if matches!(self.rollback, Some(Ok(()))) {
+            return match &self.kind {
+                InstallKind::AppImage { path } => Some(path.clone()),
+                _ => self.exe.clone(),
+            };
+        }
         match &self.op {
             Op::Done(Installed::AppImage { path, .. }) => Some(path.clone()),
             Op::Done(Installed::Source | Installed::Tarball { .. }) => self.exe.clone(),
@@ -777,6 +821,12 @@ impl Updater {
                 (InstallKind::Tarball { dir }, Some(false)) => Some(dir.display().to_string()),
                 _ => None,
             },
+            rollback: match &self.rollback {
+                Some(Ok(())) => Rollback::Restored,
+                Some(Err(message)) => Rollback::Failed(message.clone()),
+                None if axion_update::rollback_available(&self.kind) => Rollback::Available,
+                None => Rollback::Unavailable,
+            },
         }
     }
 
@@ -882,6 +932,32 @@ fn format_time(unix: u64) -> String {
     jiff::Timestamp::from_second(seconds)
         .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
+}
+
+/// `axion --update-rollback`: restores the version the last update replaced (`<name>.old`,
+/// `<dir>.old-<version>`) and prints what happened. Exit code 0 when it worked, 1 when it
+/// failed, 2 when there is no previous version.
+pub fn rollback_cli() -> i32 {
+    let mut out = std::io::stdout().lock();
+    let kind = axion_update::detect_current();
+    if !axion_update::rollback_available(&kind) {
+        let _ = writeln!(out, "There is no previous version to go back to.");
+        return 2;
+    }
+    match axion_update::rollback(&kind) {
+        Ok(path) => {
+            let _ = writeln!(
+                out,
+                "Restored the previous version in {}. Restart Axion to use it.",
+                path.display()
+            );
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(out, "Going back failed: {e}");
+            1
+        }
+    }
 }
 
 /// `axion --check-update`: asks the configured source once and prints the answer. Exit code 0
@@ -1061,6 +1137,7 @@ mod tests {
             page_url: "https://example.org/release".into(),
             prerelease: false,
             assets: Vec::new(),
+            manifest: None,
         }
     }
 

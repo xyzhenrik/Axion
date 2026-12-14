@@ -2,6 +2,7 @@
 //!
 //! ```bash
 //! axion --check-update   # asks the configured update source once, prints the answer and exits
+//! axion --update-rollback   # goes back to the version the last update replaced, then exits
 //! axion [url…] [--account=ID] [--capture=out.png] [--size=1440x900] [--position=X,Y] [--maximized] [--overview] [--address=TEXT] [--open=menu|history|bookmarks|settings|private|private-locked|account-menu|…] [--lead=MS] [--quit-after=SECS] [--onboarding]
 //! ```
 //!
@@ -178,6 +179,9 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--check-update") {
         std::process::exit(check_update_cli(&args));
+    }
+    if args.iter().any(|a| a == "--update-rollback") {
+        std::process::exit(update::rollback_cli());
     }
     let mut options = Options {
         urls: instance::urls_from_args(&args, &std::env::current_dir().unwrap_or_default()),

@@ -250,6 +250,8 @@ pub enum Outcome {
     RemindLater,
     OpenReleasePage,
     RelaunchNow,
+    /// About: go back to the version the last update replaced.
+    RollbackUpdate,
     CancelUpdate,
     DismissUpdate,
     RetryUpdate,

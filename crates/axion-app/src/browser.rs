@@ -5497,6 +5497,10 @@ impl Browser {
             Outcome::InstallUpdate => self.request_update_install(),
             Outcome::OpenReleasePage => self.open_release_page(),
             Outcome::RelaunchNow => self.relaunch_for_update(),
+            Outcome::RollbackUpdate => {
+                self.updater.borrow_mut().rollback();
+                self.refresh_about();
+            }
             Outcome::CancelUpdate => {
                 self.updater.borrow_mut().cancel();
             }
