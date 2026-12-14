@@ -295,6 +295,19 @@ impl<M> Widget<M> for AddressField<'_, M> {
         style.min_size.width = LengthPercentageAuto::length(0.0);
         let look = interaction(ui, node);
         glass_feedback(ui, node, look);
+        // Screen readers: named by the placeholder, the page's address (or the search) as the
+        // value; while editing, the field's text replaces it (`editor::field`).
+        {
+            let (placeholder, shown) = (self.placeholder, self.idle_text.or(self.url));
+            let a = ui.a11y_mut(node);
+            if let Some(range) = placeholder {
+                a.placeholder = Some(range);
+                a.name = a.name.or(Some(range));
+            }
+            if let Some(range) = shown {
+                a.value = Some(range);
+            }
+        }
 
         let key = response.key;
         let url = self.url.map(|(a, b)| ui.arena.text(a, b).to_owned()).unwrap_or_default();

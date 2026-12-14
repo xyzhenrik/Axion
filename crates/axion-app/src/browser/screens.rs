@@ -354,6 +354,7 @@ pub(crate) fn sidebar_chrome_fade(ui: &mut Ui<Msg>, key: &'static str, target: f
 pub(crate) fn window_buttons(ui: &mut Ui<Msg>, window: &WindowView, pinned: bool) {
     let buttons = ui
         .window_buttons("lights")
+        .a11y_labels(tr("Close"), tr("Minimize"), tr("Zoom"))
         .colors(window.button_colors)
         .fullscreen(window.fullscreen)
         .on_close(Msg::Run(Action::CloseWindow))

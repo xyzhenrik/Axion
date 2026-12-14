@@ -88,6 +88,8 @@ pub struct WindowButtons<M> {
     pinned: bool,
     look: WindowButtonStyle,
     colors: WindowButtonColors,
+    /// Screen reader names (close, minimize, zoom).
+    names: Option<[(u32, u32); 3]>,
 }
 
 impl<M> Ui<M> {
@@ -105,6 +107,7 @@ impl<M> Ui<M> {
             pinned: false,
             look: WindowButtonStyle::default(),
             colors: WindowButtonColors::default(),
+            names: None,
         };
         Builder::new(self, node, widget)
     }
@@ -147,6 +150,13 @@ impl<M> Builder<'_, M, WindowButtons<M>> {
 
     pub fn colors(mut self, colors: WindowButtonColors) -> Self {
         self.widget_mut().colors = colors;
+        self
+    }
+
+    /// The buttons' names for screen readers (close, minimize, zoom), in the app's language.
+    pub fn a11y_labels(mut self, close: &str, minimize: &str, zoom: &str) -> Self {
+        let names = [close, minimize, zoom].map(|text| self.ui().push_text(text));
+        self.widget_mut().names = Some(names);
         self
     }
 }
@@ -199,12 +209,13 @@ impl<M> Widget<M> for WindowButtons<M> {
         let option = ui.modifiers().alt;
         let glyph_size = glyph_share * diameter;
 
-        for (name, which) in NAMES {
+        for (i, (name, which)) in NAMES.into_iter().enumerate() {
             let disc = ui.with_parent(node, |ui| ui.add_node(&name));
             let key = ui.node_key(disc);
             let n = ui.node_mut(disc);
             n.sense |= Sense::CLICK;
             n.role = Role::Button;
+            n.a11y.name = self.names.map(|names| names[i]);
             n.corner = Corner::Circle;
             let style = ui.style_mut(disc);
             style.size =

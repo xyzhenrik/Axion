@@ -22,7 +22,8 @@
 //!
 //! `AXION_A11Y_DUMP=FILE` writes the window's tree as indented text (role, name, value, states)
 //! to `FILE` after every kit build that changed it, whether or not an assistive technology
-//! listens: the tree a reader would walk, checked by eye or by a script.
+//! listens: the tree a reader would walk, checked by eye or by a script, followed by the order
+//! Tab moves the focus ring in (keyboard-only use).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -200,7 +201,14 @@ impl WindowAccess {
             && write
         {
             self.dumped = Some(build);
-            let text = dump(&ui.accessibility_tree(&window));
+            let mut text = dump(&ui.accessibility_tree(&window));
+            // Keyboard-only use: the order Tab moves the focus ring in.
+            text.push_str("\nTab order:\n");
+            for key in ui.focus_chain() {
+                text.push_str("  ");
+                text.push_str(&ui.key_path(key).unwrap_or_else(|| format!("{key:?}")));
+                text.push('\n');
+            }
             if let Err(e) = std::fs::write(path, text) {
                 tracing::warn!("AXION_A11Y_DUMP: writing {} failed: {e}", path.display());
             }

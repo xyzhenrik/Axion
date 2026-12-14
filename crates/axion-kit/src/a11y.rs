@@ -215,8 +215,8 @@ pub mod accesskit_tree {
     use std::collections::HashSet;
 
     use accesskit::{
-        Action, ActionData, ActionRequest, Affine, Node, NodeId as AkId, Rect, Toggled, TreeId, TreeInfo,
-        TreeUpdate,
+        Action, ActionData, ActionRequest, Affine, Node, NodeId as AkId, Rect, TextPosition, TextSelection,
+        Toggled, TreeId, TreeInfo, TreeUpdate,
     };
 
     use super::Live;
@@ -356,8 +356,12 @@ pub mod accesskit_tree {
             .find_map(|c| first_text(arena, c))
     }
 
+    /// A text field's caret and selection end (bytes), if it is being edited.
+    type Selection<'a> = &'a dyn Fn(KeyId) -> Option<(usize, Option<usize>)>;
+
     struct Builder<'a> {
         arena: &'a Arena,
+        selection: Selection<'a>,
         seen: HashSet<u64>,
         nodes: Vec<(AkId, Node)>,
         /// The last active item built (see `A11y::active`).
@@ -423,6 +427,21 @@ pub mod accesskit_tree {
             {
                 node.set_value(self.arena.text(s, e));
             }
+            // Static text: AccessKit reads a label's text from its value.
+            if node.role() == accesskit::Role::Label
+                && let Some(text) = node.label().map(str::to_owned)
+            {
+                node.clear_label();
+                node.set_value(text);
+            }
+            // A text field's text as a run with the caret: what gives it AT-SPI's Text interface
+            // (screen readers read and follow the text with it).
+            let run = match n.a11y.value {
+                Some((s, e)) if n.role == Role::TextInput && !n.a11y.secure => {
+                    Some(self.text_run(n.key, r, self.arena.text(s, e), &mut node))
+                }
+                _ => None,
+            };
             if let Some((s, e)) = n.a11y.placeholder {
                 node.set_placeholder(self.arena.text(s, e));
             }
@@ -464,6 +483,7 @@ pub mod accesskit_tree {
                 }
             }
             let mut children = Vec::new();
+            children.extend(run);
             for child in self.arena.children(id) {
                 if control && !interactive(self.arena, child) {
                     continue;
@@ -474,6 +494,44 @@ pub mod accesskit_tree {
             self.nodes.push((ak, node));
             out.push(ak);
         }
+
+        /// Adds the text run of the field `key` showing `text` and sets the field's selection.
+        fn text_run(&mut self, key: KeyId, r: axion_glass::Rect, text: &str, field: &mut Node) -> AkId {
+            let id = AkId(key.child(&"#a11y-text").0);
+            let mut run = Node::new(accesskit::Role::TextRun);
+            run.set_value(text);
+            // One character per Unicode scalar (lengths in bytes; each fits a u8).
+            run.set_character_lengths(text.chars().map(|c| c.len_utf8() as u8).collect::<Vec<u8>>());
+            let mut starts = Vec::new();
+            let mut after_space = true;
+            for (i, c) in text.chars().enumerate().take(usize::from(u8::MAX)) {
+                if !c.is_whitespace() && after_space {
+                    starts.push(i as u8);
+                }
+                after_space = c.is_whitespace() || matches!(c, '/' | '.' | '-' | '?' | '&' | '=');
+            }
+            run.set_word_starts(starts);
+            run.set_bounds(Rect::new(
+                f64::from(r.x),
+                f64::from(r.y),
+                f64::from(r.x + r.w),
+                f64::from(r.y + r.h),
+            ));
+            let chars = |byte: usize| text.char_indices().take_while(|(i, _)| *i < byte).count();
+            let (focus, anchor) = match (self.selection)(key) {
+                Some((cursor, anchor)) => (chars(cursor), anchor.map_or(chars(cursor), chars)),
+                None => {
+                    let end = text.chars().count();
+                    (end, end)
+                }
+            };
+            field.set_text_selection(TextSelection {
+                anchor: TextPosition { node: id, character_index: anchor },
+                focus: TextPosition { node: id, character_index: focus },
+            });
+            self.nodes.push((id, run));
+            id
+        }
     }
 
     impl<M> Ui<M> {
@@ -483,7 +541,14 @@ pub mod accesskit_tree {
         pub fn accessibility_tree(&self, window: &WindowA11y<'_>) -> TreeUpdate {
             let arena = &self.arena;
             let root_id = AkId(KeyId::ROOT.0);
-            let mut b = Builder { arena, seen: HashSet::new(), nodes: Vec::new(), active: None };
+            let selection = |key: KeyId| crate::controls::editor::selection_of(self, key);
+            let mut b = Builder {
+                arena,
+                selection: &selection,
+                seen: HashSet::new(),
+                nodes: Vec::new(),
+                active: None,
+            };
             b.seen.insert(KeyId::ROOT.0);
             let mut children = Vec::new();
             if !arena.nodes.is_empty() {
@@ -716,6 +781,13 @@ mod tests {
         assert_eq!(address.role(), accesskit::Role::TextInput);
         assert_eq!(address.value(), Some("example.com"));
         assert_eq!(address.placeholder(), Some("Search or enter website name"));
+        // Its text as a run with the caret at the end: screen readers read it as text.
+        let run = node_of(&t, address.children()[0]);
+        assert_eq!(run.role(), accesskit::Role::TextRun);
+        assert_eq!(run.value(), Some("example.com"));
+        assert_eq!(run.character_lengths().len(), "example.com".len());
+        let selection = address.text_selection().expect("a caret");
+        assert_eq!((selection.anchor.character_index, selection.focus.character_index), (11, 11));
         assert!(address.supports_action(Action::SetValue));
 
         assert_eq!(node(&t, "tabs").role(), accesskit::Role::TabList);
@@ -739,7 +811,7 @@ mod tests {
 
         // Layout boxes are left out; the label inside one moves up to the form.
         assert!(!has(&t, "form/spacer-row"));
-        assert!(text.contains("Label \"Status: ready\""), "{text}");
+        assert!(text.contains("Label value=\"Status: ready\""), "{text}");
         let status = node(&t, "downloads-status");
         assert_eq!(status.role(), accesskit::Role::Status);
         assert_eq!(status.live(), Some(accesskit::Live::Polite));
