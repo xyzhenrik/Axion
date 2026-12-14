@@ -250,3 +250,87 @@ final class AddressInputTests: XCTestCase {
         XCTAssertEqual(url?.absoluteString, "https://duckduckgo.com/?q=a%26b%20c")
     }
 }
+
+final class SystemSettingsSyncTests: XCTestCase {
+    private var suiteName = ""
+    private var defaults: UserDefaults!
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        suiteName = "axion-system-settings-tests-\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("axion-system-settings-tests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        defaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeSync() throws -> SystemSettingsSync {
+        let sync = SystemSettingsSync(defaults: defaults, schema: try SettingsSchema.load())
+        sync.registerDefaults()
+        return sync
+    }
+
+    func testTheCoreListsTheBundleKeys() {
+        let keys = AxionCore.systemSettingKeys()
+        let control = { (key: String) in keys.first { $0.key == key }?.control }
+        XCTAssertEqual(control("home.show_clock"), .toggle)
+        XCTAssertEqual(control("shields.default_level"), .multiValue)
+        XCTAssertEqual(control("general.search_url"), .textField)
+        XCTAssertNil(control("window.decorations"), "desktop-only keys are not in the Settings app")
+    }
+
+    func testRegisteredDefaultsAreTheCoresDefaults() throws {
+        _ = try makeSync()
+        XCTAssertEqual(defaults.object(forKey: "home.show_clock") as? Bool, true)
+        XCTAssertEqual(defaults.string(forKey: "shields.default_level"), "standard")
+        XCTAssertEqual(defaults.string(forKey: "passwords.clear_clipboard_seconds"), "60", "text fields hold text")
+    }
+
+    func testUntouchedValuesLeaveTheConfigAlone() throws {
+        let settings = try AxionSettings(configDirectory: directory)
+        // As if the desktop browser had written it.
+        try settings.set("shields.default_level", .string("aggressive"))
+        try settings.save()
+        let sync = try makeSync()
+        XCTAssertEqual(sync.apply(to: settings), SystemSettingsSync.Outcome())
+        XCTAssertEqual(try settings.value("shields.default_level"), .string("aggressive"))
+        XCTAssertFalse(settings.hasChanges)
+    }
+
+    func testChangedValuesReachConfigToml() throws {
+        let settings = try AxionSettings(configDirectory: directory)
+        let sync = try makeSync()
+        sync.apply(to: settings)
+        // What the Settings app writes.
+        defaults.set(false, forKey: "home.show_clock")
+        defaults.set("aggressive", forKey: "shields.default_level")
+        defaults.set("30", forKey: "passwords.clear_clipboard_seconds")
+        let outcome = sync.apply(to: settings)
+        XCTAssertEqual(
+            outcome.applied, ["home.show_clock", "passwords.clear_clipboard_seconds", "shields.default_level"])
+        XCTAssertEqual(outcome.refused, [:])
+        let reread = try AxionSettings(configDirectory: directory)
+        XCTAssertEqual(try reread.value("home.show_clock"), .bool(false))
+        XCTAssertEqual(try reread.value("shields.default_level"), .string("aggressive"))
+        XCTAssertEqual(try reread.value("passwords.clear_clipboard_seconds").doubleValue ?? 0, 30, accuracy: 0.001)
+        // Nothing changed since: nothing to do.
+        XCTAssertEqual(sync.apply(to: settings).applied, [])
+    }
+
+    func testRefusedValuesAreReported() throws {
+        let settings = try AxionSettings(configDirectory: directory)
+        let sync = try makeSync()
+        defaults.set("purple", forKey: "shields.default_level")
+        defaults.set("abc", forKey: "passwords.clear_clipboard_seconds")
+        defaults.set(false, forKey: "home.show_clock")
+        let outcome = sync.apply(to: settings)
+        XCTAssertEqual(outcome.applied, ["home.show_clock"])
+        XCTAssertEqual(Set(outcome.refused.keys), ["shields.default_level", "passwords.clear_clipboard_seconds"])
+        XCTAssertEqual(try AxionSettings(configDirectory: directory).value("home.show_clock"), .bool(false))
+        XCTAssertEqual(try settings.value("shields.default_level"), .string("standard"))
+    }
+}
