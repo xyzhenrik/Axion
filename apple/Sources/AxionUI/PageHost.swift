@@ -55,12 +55,17 @@ public protocol PageHost: AnyObject {
     var state: PageState { get }
     /// Called on every change of `state`; `finished` is true when a navigation completed.
     var onChange: ((PageState, _ finished: Bool) -> Void)? { get set }
+    /// Called while the page scrolls, with its vertical offset in points from the top (the
+    /// iPhone's bottom bar minimizes while scrolling down).
+    var onScroll: ((CGFloat) -> Void)? { get set }
 
     func load(_ url: URL)
     func goBack()
     func goForward()
     func reload()
     func stopLoading()
+    /// Scrolls the page down by most of a screen (the `--scroll-demo` launch option).
+    func scrollDown()
 }
 
 /// Shows a `PageHost`'s view. Switching tabs swaps the hosted view in place.

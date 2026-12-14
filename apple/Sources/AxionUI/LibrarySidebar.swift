@@ -198,6 +198,12 @@ private struct SetRow: View {
     let show: () -> Void
     let toggleFold: () -> Void
     @State private var hovered = false
+    #if os(iOS)
+        /// Touch screens have no hover: the chevron always shows.
+        private let alwaysShowsFold = true
+    #else
+        private let alwaysShowsFold = false
+    #endif
 
     var body: some View {
         HStack(spacing: 6) {
@@ -210,7 +216,7 @@ private struct SetRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
-            if hovered || isFolded {
+            if hovered || isFolded || alwaysShowsFold {
                 Button(action: toggleFold) {
                     Image(systemName: isFolded ? "chevron.right" : "chevron.down")
                         .font(.caption.weight(.semibold))

@@ -9,6 +9,11 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     private let webView: WKWebView
     public private(set) var state = PageState()
     public var onChange: ((PageState, _ finished: Bool) -> Void)?
+    public var onScroll: ((CGFloat) -> Void)?
+    #if os(iOS)
+        /// Watches the scroll view's offset (WebKit keeps its own scroll view delegate).
+        private var scrollObservation: NSKeyValueObservation?
+    #endif
 
     /// `persistent: false` (the default) keeps no website data: the stand-in must not leave
     /// cookies or caches behind.
@@ -22,6 +27,15 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
             webView.allowsMagnification = true
         #endif
         webView.allowsBackForwardNavigationGestures = true
+        #if os(iOS)
+            scrollObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) {
+                [weak self] scrollView, _ in
+                // UIKit changes the offset on the main thread.
+                MainActor.assumeIsolated {
+                    self?.onScroll?(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+                }
+            }
+        #endif
     }
 
     public var view: PlatformView { webView }
@@ -39,6 +53,12 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     public func goForward() { webView.goForward() }
     public func reload() { webView.reload() }
     public func stopLoading() { webView.stopLoading() }
+
+    public func scrollDown() {
+        webView.evaluateJavaScript(
+            "window.scrollBy({top: Math.round(window.innerHeight * 0.8), behavior: 'smooth'})",
+            completionHandler: nil)
+    }
 
     private func publish(finished: Bool) {
         let next = PageState(

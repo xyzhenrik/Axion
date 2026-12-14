@@ -2,24 +2,36 @@
     import AxionKit
     import AxionUI
     import Foundation
+    import Observation
     import SwiftUI
+    import UIKit
 
-    /// The app process's shared state: the opened profile, the Settings model and the interface
+    /// The app process's shared state: the opened profile, the settings and the interface
     /// language. Every window (iPad: several scenes) gets its own `BrowserModel` (its own tabs)
     /// over the same profile and settings.
+    ///
+    /// Browser settings live in the system Settings app (the generated `Settings.bundle`): at
+    /// launch and each time a window comes back to the foreground, `SystemSettingsSync` copies
+    /// what the user changed there into `config.toml` (system → user defaults → core, one way).
     @MainActor
+    @Observable
     public final class MobileSession {
         public let localizer: Localizer
         public let settings: SettingsModel
         let profile: AxionProfile?
         let openError: String?
         let options: MobileLaunchOptions
-        /// The launch URLs and the launch sheet go to the first window only.
-        private var launchURLsConsumed = false
-        private var launchSheetConsumed = false
-        private var browsers: [WeakBrowser] = []
+        /// The keys the Settings app shows (the rest is listed in the app's own Settings screen).
+        let systemSettingKeys: Set<String>
+        /// Values from the Settings app the core refused at the last sync, by key.
+        private(set) var systemSettingsRefused: [String: String] = [:]
+        private let systemSettings: SystemSettingsSync?
+        /// The launch URLs and the launch actions go to the first window only.
+        @ObservationIgnored private var launchURLsConsumed = false
+        @ObservationIgnored private var launchActionsConsumed = false
+        @ObservationIgnored private var browsers: [WeakBrowser] = []
 
-        /// Reads the launch arguments and opens the profile.
+        /// Reads the launch arguments, takes over the Settings app's changes and opens the profile.
         public static func launch() -> MobileSession {
             MobileSession(
                 options: MobileLaunchOptions(
@@ -29,6 +41,25 @@
         init(options: MobileLaunchOptions) {
             self.options = options
             localizer = options.language.map(Localizer.init(language:)) ?? Localizer.preferred()
+
+            // The Settings app's values reach config.toml before anything reads it.
+            var sync: SystemSettingsSync?
+            var refused: [String: String] = [:]
+            if let schema = try? SettingsSchema.load() {
+                let made = SystemSettingsSync(schema: schema)
+                made.registerDefaults()
+                sync = made
+                do {
+                    let outcome = made.apply(to: try AxionSettings(configDirectory: options.configDirectory))
+                    refused = outcome.refused
+                    mobileLog("system settings: \(outcome.applied.count) applied, \(outcome.refused.count) refused")
+                } catch {
+                    mobileLog("system settings: config.toml unreadable: \(error)")
+                }
+            }
+            systemSettings = sync
+            systemSettingKeys = Set(sync?.keys.map(\.key) ?? [])
+
             var opened: AxionProfile?
             var failure: String?
             do {
@@ -44,9 +75,9 @@
             mobileLog("profile " + (opened == nil ? "failed: " + (failure ?? "unknown error") : "open"))
 
             let settingsModel = SettingsModel(configDirectory: options.configDirectory)
-            if let pane = options.settingsPane { settingsModel.selectedSectionID = pane }
-            settingsModel.showAllKeys = options.showAllKeys
             settings = settingsModel
+            // Every stored property is set: an observed property may be assigned now.
+            systemSettingsRefused = refused
             // A saved change reaches every window at once.
             settingsModel.onChange = { [weak self] in
                 self?.settingsChanged()
@@ -78,6 +109,8 @@
                 for (index, url) in options.urls.enumerated() {
                     if index == 0 { model.open(url) } else { model.newTab(url: url) }
                 }
+                if let number = options.selectTab { model.selectTab(number: number) }
+                mobileLog("multiple windows supported: \(UIApplication.shared.supportsMultipleScenes)")
                 mobileLog(
                     "window ready: \(model.tabs.count) tabs, \(model.bookmarks.count) bookmarks, "
                         + "\(model.history.count) history entries")
@@ -85,14 +118,30 @@
             return model
         }
 
-        /// The sheet the first window opens after launch (nil afterwards).
-        func takeLaunchSheet() -> MobileSheet? {
-            defer { launchSheetConsumed = true }
-            guard !launchSheetConsumed else { return nil }
-            return options.launchSheet
+        /// What the first window does after launch (nil afterwards).
+        func takeLaunchActions() -> MobileLaunchActions? {
+            defer { launchActionsConsumed = true }
+            guard !launchActionsConsumed else { return nil }
+            return MobileLaunchActions(
+                sheet: options.launchSheet, showTabs: options.showTabs, scrollDemo: options.scrollDemo,
+                delay: options.sheetAfter)
         }
 
-        var launchLibraryShowsHistory: Bool { options.showHistory }
+        /// Back in the foreground: the user may have changed settings in the Settings app.
+        func syncSystemSettings() {
+            guard let systemSettings else { return }
+            do {
+                let outcome = systemSettings.apply(to: try AxionSettings(configDirectory: options.configDirectory))
+                systemSettingsRefused = outcome.refused
+                if !outcome.applied.isEmpty {
+                    mobileLog("system settings applied: \(outcome.applied.joined(separator: ", "))")
+                    // Shows the new values and tells every window (onChange).
+                    settings.reloadFromDisk()
+                }
+            } catch {
+                mobileLog("system settings: config.toml unreadable: \(error)")
+            }
+        }
 
         private func settingsChanged() {
             do {
@@ -110,12 +159,27 @@
         weak var model: BrowserModel?
     }
 
+    /// What the first window does after launch (CI screenshots).
+    struct MobileLaunchActions {
+        var sheet: MobileSheet?
+        var showTabs: Bool
+        var scrollDemo: Bool
+        /// Seconds after the window appeared.
+        var delay: Double
+    }
+
     /// The sheets of a browser window.
-    enum MobileSheet: String, Identifiable {
-        case tabs
-        case library
+    enum MobileSheet: Identifiable, Hashable {
+        /// A Quick Access panel (the desktop sidebar's Quick Access rows).
+        case quickAccess(QuickAccessPanel)
+        /// Axion's own Settings screen (the rest is in the system Settings app).
         case settings
 
-        var id: String { rawValue }
+        var id: String {
+            switch self {
+            case .quickAccess(let panel): "quick-access-" + panel.rawValue
+            case .settings: "settings"
+            }
+        }
     }
 #endif

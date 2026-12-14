@@ -14,8 +14,6 @@ struct AxionIOSApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            MobileBrowserWindow(session: session)
-        }
+        AxionMobileScene(session: session)
     }
 }

@@ -5,6 +5,7 @@ import SwiftUI
 public struct StartPage: View {
     let model: BrowserModel
     @Environment(\.localizer) private var t
+    @State private var position = ScrollPosition(edge: .top)
 
     public init(model: BrowserModel) {
         self.model = model
@@ -57,6 +58,15 @@ public struct StartPage: View {
             .padding(40)
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top
+        } action: { _, offset in
+            model.pageScrolled(to: offset)
+        }
+        .onChange(of: model.scrollDemoRequest) {
+            withAnimation { position.scrollTo(edge: .bottom) }
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
         // Content, not navigation: no glass here (HIG). Only the page background continues

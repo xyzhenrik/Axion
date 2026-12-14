@@ -3,41 +3,63 @@
     import AxionUI
     import SwiftUI
 
-    /// The iPad layout, like the Mac window: the sidebar with tabs and the library, the toolbar
-    /// with back/forward, the Smart Search field and tab actions, the tab bar under it.
+    /// The iPad layout: the Mac window (`AxionMac/BrowserWindow.swift`) with the system's own
+    /// iPadOS components. The floating glass sidebar with the desktop sidebar's content
+    /// (`LibrarySidebar`: tab sets, Private, Tab Groups, Quick Access, Settings); toolbar items in
+    /// system glass groups (Back/Forward, the Smart Search field in its own glass capsule with
+    /// Reload at its end, Bookmark and New Tab, Settings); the glass tab bar as a safe-area bar
+    /// at the top of the detail column. A web page lays out below the tab bar; the start page
+    /// scrolls under it with the soft scroll edge effect.
     struct PadBrowserView: View {
         let browser: BrowserModel
         @Binding var sheet: MobileSheet?
         @Environment(\.localizer) private var t
-        @State private var columns: NavigationSplitViewVisibility = .automatic
+        @State private var columns: NavigationSplitViewVisibility
+        /// The detail column's width; the address field is sized from it so the toolbar never
+        /// moves items into its overflow menu.
+        @State private var detailWidth: CGFloat = 800
+
+        init(browser: BrowserModel, sheet: Binding<MobileSheet?>, showsSidebar: Bool) {
+            self.browser = browser
+            _sheet = sheet
+            _columns = State(initialValue: showsSidebar ? .all : .detailOnly)
+        }
 
         var body: some View {
             NavigationSplitView(columnVisibility: $columns) {
                 LibrarySidebar(model: browser, openSettings: { sheet = .settings })
-                    .navigationTitle("Axion")
                     .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
             } detail: {
-                VStack(spacing: 0) {
-                    TabStrip(model: browser)
-                    Divider()
-                    BrowserPageView(model: browser)
-                }
-                .overlay(alignment: .top) {
-                    if browser.isEditingAddress && !browser.suggestions.isEmpty {
-                        SuggestionsPanel(model: browser)
-                            .padding(.top, 4)
-                            .padding(.horizontal, 24)
+                BrowserPageView(model: browser)
+                    .safeAreaBar(edge: .top, spacing: 0) {
+                        TabStrip(model: browser)
                     }
-                }
-                .overlay(alignment: .bottom) {
-                    if let message = browser.errorMessage {
-                        ErrorBanner(message: message) { browser.errorMessage = nil }
-                            .padding(12)
+                    .overlay(alignment: .top) {
+                        if browser.isEditingAddress && !browser.suggestions.isEmpty {
+                            SuggestionsPanel(model: browser)
+                                .padding(.top, 4)
+                                .padding(.horizontal, 24)
+                        }
                     }
-                }
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { padToolbar }
+                    .overlay(alignment: .bottom) {
+                        if let message = browser.errorMessage {
+                            ErrorBanner(message: message) { browser.errorMessage = nil }
+                                .padding(12)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.width
+                    } action: { width in
+                        detailWidth = width
+                    }
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { padToolbar }
             }
+        }
+
+        /// What is left for the field once the other toolbar groups have their room.
+        private var addressWidth: CGFloat {
+            min(max(detailWidth - 320, 200), 640)
         }
 
         @ToolbarContentBuilder
@@ -55,20 +77,13 @@
                     Label(t("Forward"), systemImage: "chevron.forward")
                 }
                 .disabled(!browser.canGoForward)
-                Button {
-                    browser.reloadOrStop()
-                } label: {
-                    if browser.isLoading {
-                        Label(t("Stop"), systemImage: "xmark")
-                    } else {
-                        Label(t("Reload"), systemImage: "arrow.clockwise")
-                    }
-                }
-                .disabled(!browser.canReload)
             }
+            // The field is its own glass capsule; the item's shared glass background would put
+            // glass on glass.
             ToolbarItem(placement: .principal) {
-                AddressField(model: browser, height: 36)
+                AddressField(model: browser, height: 36, width: addressWidth, style: .glass, showsReload: true)
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     browser.toggleBookmark()
@@ -83,6 +98,9 @@
                 } label: {
                     Label(t("New Tab"), systemImage: "plus")
                 }
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     sheet = .settings
                 } label: {

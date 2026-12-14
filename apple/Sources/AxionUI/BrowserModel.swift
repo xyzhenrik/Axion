@@ -80,6 +80,13 @@ public final class BrowserModel {
     public private(set) var addressFocusRequest = 0
     /// Addresses of closed tabs, the last closed last ("reopen closed tab").
     public private(set) var closedTabs: [URL] = []
+    /// The iPhone's bottom bar is minimized: the page was scrolled down (Safari's behaviour);
+    /// scrolling back up, reaching the top or switching tabs brings it back.
+    public var barsMinimized = false
+    /// Goes up each time something asks the shown page to scroll down (`--scroll-demo`).
+    public private(set) var scrollDemoRequest = 0
+    /// Where the scroll direction last turned (the bars change after `ScrollMetrics.distance`).
+    @ObservationIgnored private var scrollAnchor: CGFloat = 0
 
     public let profile: AxionProfile?
     /// The search URL (`general.search_url`; `{}` is the query).
@@ -141,6 +148,10 @@ public final class BrowserModel {
     }
 
     private func setSelection(_ id: UUID) {
+        if selectedTabID != id {
+            barsMinimized = false
+            scrollAnchor = 0
+        }
         selectedTabID = id
         if let tab = tabs.first(where: { $0.id == id }) {
             selectedInSet[tab.tabSet] = id
@@ -261,6 +272,10 @@ public final class BrowserModel {
         created.onChange = { [weak self] state, finished in
             self?.pageChanged(id, state: state, finished: finished)
         }
+        created.onScroll = { [weak self] offset in
+            guard let self, self.selectedTabID == id else { return }
+            self.pageScrolled(to: offset)
+        }
         hosts[id] = created
         return created
     }
@@ -277,6 +292,46 @@ public final class BrowserModel {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    // MARK: Scrolling
+
+    private enum ScrollMetrics {
+        /// Near the top of a page the bars always show.
+        static let topZone: CGFloat = 44
+        /// How far a page must scroll in one direction before the bars change.
+        static let distance: CGFloat = 24
+    }
+
+    /// The shown page (or the start page) scrolled to `offset` points from its top: scrolling
+    /// down minimizes the bars, scrolling up or reaching the top shows them again.
+    public func pageScrolled(to offset: CGFloat) {
+        if offset <= ScrollMetrics.topZone {
+            if barsMinimized { barsMinimized = false }
+            scrollAnchor = offset
+            return
+        }
+        if barsMinimized {
+            if offset < scrollAnchor - ScrollMetrics.distance {
+                barsMinimized = false
+                scrollAnchor = offset
+            } else if offset > scrollAnchor {
+                scrollAnchor = offset
+            }
+        } else {
+            if offset > scrollAnchor + ScrollMetrics.distance {
+                barsMinimized = true
+                scrollAnchor = offset
+            } else if offset < scrollAnchor {
+                scrollAnchor = offset
+            }
+        }
+    }
+
+    /// Scrolls the shown page down by most of a screen (`--scroll-demo`).
+    public func requestScrollDemo() {
+        scrollDemoRequest += 1
+        if selectedTab?.isStartPage == false { selectedHost?.scrollDown() }
     }
 
     // MARK: Navigation

@@ -3,16 +3,20 @@
     import AxionUI
     import SwiftUI
 
-    /// One browser window (scene) of the iOS/iPadOS app. A regular width (iPad, also in a wide
-    /// Split View) gets the Mac-like layout with sidebar and tab bar; a compact width (iPhone,
-    /// narrow iPad multitasking) gets Safari's iPhone layout with the address bar at the bottom.
+    /// One browser window (scene) of the iOS/iPadOS app. A regular width (iPad, also a wide
+    /// window) gets the Mac layout (sidebar, toolbar, tab bar); a compact width (iPhone, a narrow
+    /// iPad window) gets Safari's iPhone layout: the page with a bottom bar, the tab overview and
+    /// the sidebar's content in sheets. Both show the same content and the same sheets.
     public struct MobileBrowserWindow: View {
         let session: MobileSession
         /// Made on first appearance, not in `init`: SwiftUI may build this view more than once,
         /// and every extra `BrowserModel` would open a tab of its own.
         @State private var browser: BrowserModel?
         @State private var sheet: MobileSheet?
+        @State private var showsOverview = false
+        @Namespace private var zoom
         @Environment(\.horizontalSizeClass) private var sizeClass
+        @Environment(\.scenePhase) private var scenePhase
 
         public init(session: MobileSession) {
             self.session = session
@@ -37,38 +41,65 @@
         private func content(_ browser: BrowserModel) -> some View {
             Group {
                 if sizeClass == .regular {
-                    PadBrowserView(browser: browser, sheet: $sheet)
+                    PadBrowserView(browser: browser, sheet: $sheet, showsSidebar: !session.options.hideSidebar)
                 } else {
-                    PhoneBrowserView(browser: browser, sheet: $sheet)
+                    PhoneBrowserView(browser: browser, sheet: $sheet, showsOverview: $showsOverview, zoom: zoom)
                 }
             }
+            .focusedSceneValue(\.browserModel, browser)
             .sheet(item: $sheet) { which in
                 sheetContent(which, browser: browser)
                     .environment(\.localizer, session.localizer)
                     .preferredColorScheme(session.colorScheme)
             }
+            .fullScreenCover(isPresented: $showsOverview) {
+                TabOverview(browser: browser) { showsOverview = false }
+                    // Zooms out of the page and back into the chosen tab.
+                    .navigationTransition(.zoom(sourceID: TabOverview.zoomSource, in: zoom))
+                    .environment(\.localizer, session.localizer)
+                    .preferredColorScheme(session.colorScheme)
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active { session.syncSystemSettings() }
+            }
             .task {
-                guard let launch = session.takeLaunchSheet() else { return }
-                try? await Task.sleep(nanoseconds: UInt64(max(0, session.options.sheetAfter) * 1_000_000_000))
-                sheet = launch
-                mobileLog("launch sheet: \(launch.rawValue)")
+                guard let launch = session.takeLaunchActions() else { return }
+                try? await Task.sleep(nanoseconds: UInt64(max(0, launch.delay) * 1_000_000_000))
+                if launch.showTabs && sizeClass != .regular {
+                    showsOverview = true
+                    mobileLog("launch: tab overview")
+                }
+                if let which = launch.sheet {
+                    sheet = which
+                    mobileLog("launch sheet: \(which.id)")
+                }
+                if launch.scrollDemo {
+                    browser.requestScrollDemo()
+                    mobileLog("launch: scrolled the page")
+                }
             }
         }
 
         @ViewBuilder
         private func sheetContent(_ which: MobileSheet, browser: BrowserModel) -> some View {
             switch which {
-            case .tabs:
-                TabSwitcher(browser: browser) { sheet = nil }
-            case .library:
-                LibrarySheet(
-                    browser: browser, initialSection: session.launchLibraryShowsHistory ? .history : .bookmarks
-                ) { sheet = nil }
+            case .quickAccess(let panel):
+                QuickAccessView(kind: panel, model: browser) { sheet = nil }
             case .settings:
-                MobileSettingsView(model: session.settings, initialPane: session.options.settingsPane) {
-                    sheet = nil
-                }
+                MobileSettingsView(session: session) { sheet = nil }
             }
+        }
+    }
+
+    /// The focused window's browser, for the menu bar's commands (iPad with a keyboard).
+    struct BrowserModelFocusKey: FocusedValueKey {
+        typealias Value = BrowserModel
+    }
+
+    extension FocusedValues {
+        var browserModel: BrowserModel? {
+            get { self[BrowserModelFocusKey.self] }
+            set { self[BrowserModelFocusKey.self] = newValue }
         }
     }
 #endif

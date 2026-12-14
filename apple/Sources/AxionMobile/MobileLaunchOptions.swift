@@ -1,33 +1,37 @@
 #if os(iOS)
+    import AxionUI
     import Foundation
 
     /// Launch arguments and environment of the iOS/iPadOS app, mostly for CI screenshots
-    /// (`xcrun simctl launch DEVICE org.axionbrowser.ios --lang de ...`; environment variables
+    /// (`xcrun simctl launch DEVICE org.axionbrowser.Axion --lang de ...`; environment variables
     /// reach the app as `SIMCTL_CHILD_NAME=value` in the environment of `simctl launch`).
     ///
     ///   --lang CODE            interface language (default: the system's preferred language)
     ///   --appearance light|dark
     ///   --seed-demo            add demo bookmarks and history to an empty profile
     ///   --url URL              open URL; repeat it for more tabs (the last one is selected)
-    ///   --show-tabs            open the tab switcher (iPhone) after launch
-    ///   --show-library         open Bookmarks and History after launch
-    ///   --show-history         the same, on History
-    ///   --open-settings        open Settings after launch
-    ///   --settings-pane ID     the pane Settings opens on (`general`, `tabs`, ...)
-    ///   --show-all-keys        Advanced also lists the keys without a written label
-    ///   --sheet-after SEC      when the launch sheet opens (default 0.8)
+    ///   --demo-tabs            open four demo sites as tabs (after any --url)
+    ///   --select-tab N         select the n-th tab after launch (1-based)
+    ///   --show-tabs            open the tab overview (iPhone) after launch
+    ///   --quick-access NAME    open a Quick Access sheet: bookmarks, reading-list, history,
+    ///                          playlist, downloads, passwords
+    ///   --open-settings        open Axion's own Settings screen after launch
+    ///   --scroll-demo          scroll the shown page down after launch (the iPhone's bar minimizes)
+    ///   --hide-sidebar         start without the sidebar (iPad)
+    ///   --sheet-after SEC      when the launch sheet, overview or scroll happens (default 0.8)
     ///   AXION_PROFILE_DIR, AXION_CONFIG_DIR   profile and settings directories
     struct MobileLaunchOptions: Sendable {
         var language: String?
         var appearance: String?
         var seedDemo = false
         var urls: [URL] = []
+        var demoTabs = false
+        var selectTab: Int?
         var showTabs = false
-        var showLibrary = false
-        var showHistory = false
+        var quickAccess: QuickAccessPanel?
         var openSettings = false
-        var settingsPane: String?
-        var showAllKeys = false
+        var scrollDemo = false
+        var hideSidebar = false
         var sheetAfter: Double = 0.8
         var profileDirectory: URL
         var configDirectory: URL
@@ -53,28 +57,33 @@
                 case "--seed-demo": seedDemo = true
                 case "--url":
                     if let url = next().flatMap(URL.init(string:)) { urls.append(url) }
+                case "--demo-tabs": demoTabs = true
+                case "--select-tab": selectTab = next().flatMap { Int($0) }
                 case "--show-tabs": showTabs = true
-                case "--show-library": showLibrary = true
-                case "--show-history":
-                    showLibrary = true
-                    showHistory = true
+                case "--quick-access": quickAccess = next().flatMap(Self.panel)
                 case "--open-settings": openSettings = true
-                case "--settings-pane":
-                    settingsPane = next()
-                    openSettings = true
-                case "--show-all-keys": showAllKeys = true
+                case "--scroll-demo": scrollDemo = true
+                case "--hide-sidebar": hideSidebar = true
                 case "--sheet-after": sheetAfter = next().flatMap(Double.init) ?? sheetAfter
                 default: break  // UIKit's and the system's own arguments
                 }
                 index += 1
             }
+            if demoTabs {
+                urls += DemoData.tabs.compactMap(URL.init(string:))
+            }
+        }
+
+        /// `reading-list` and `readingList` both name the Reading List.
+        static func panel(_ name: String) -> QuickAccessPanel? {
+            let key = name.replacingOccurrences(of: "-", with: "").lowercased()
+            return QuickAccessPanel.allCases.first { $0.rawValue.lowercased() == key }
         }
 
         /// The sheet the first window opens after launch.
         var launchSheet: MobileSheet? {
             if openSettings { return .settings }
-            if showTabs { return .tabs }
-            if showLibrary { return .library }
+            if let quickAccess { return .quickAccess(quickAccess) }
             return nil
         }
     }
