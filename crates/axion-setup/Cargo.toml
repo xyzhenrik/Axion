@@ -27,6 +27,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
 ] }
 
+[build-dependencies]
+# The icon and version resource of the Windows executables (build.rs, Windows targets only).
+embed-resource = "3"
+
 [lints]
 workspace = true
 

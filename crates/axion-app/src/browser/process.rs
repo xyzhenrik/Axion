@@ -284,9 +284,6 @@ impl Process {
         tracing::info!(?size, restored = ?placement.as_ref().map(|p| p.position), maximized = saved_window.maximized, "opening the window");
         let mut attributes = Window::default_attributes()
             .with_title("Axion")
-            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::startup(
-                config.appearance.app_icon,
-            )))
             .with_inner_size(winit::dpi::LogicalSize::<f64>::from(size))
             .with_min_inner_size(winit::dpi::LogicalSize::new(min_size.0, min_size.1))
             // Custom decorations: no title bar from the desktop (Axion draws the window buttons)
@@ -316,6 +313,10 @@ impl Process {
             config.window.decorations == axion_config::WindowDecorations::Custom,
         );
         let attributes = crate::a11y::attributes(attributes, &config);
+        let attributes = crate::app_icon::with_icon(
+            attributes,
+            crate::app_icon::Variant::startup(config.appearance.app_icon),
+        );
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("new.window_created");
         #[cfg(windows)]
@@ -730,9 +731,6 @@ impl Process {
         let custom = config.window.decorations == axion_config::WindowDecorations::Custom;
         let mut attributes = Window::default_attributes()
             .with_title("Axion")
-            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::startup(
-                config.appearance.app_icon,
-            )))
             .with_inner_size(winit::dpi::LogicalSize::<f64>::from(size))
             .with_min_inner_size(winit::dpi::LogicalSize::new(min_size.0, min_size.1))
             .with_decorations(!custom)
@@ -759,6 +757,10 @@ impl Process {
         #[cfg(windows)]
         let attributes = crate::platform::windows::frame_attributes(attributes, custom);
         let attributes = crate::a11y::attributes(attributes, config);
+        let attributes = crate::app_icon::with_icon(
+            attributes,
+            crate::app_icon::Variant::startup(config.appearance.app_icon),
+        );
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("inproc.window_created");
         #[cfg(windows)]

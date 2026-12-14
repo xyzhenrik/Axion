@@ -572,7 +572,6 @@ impl Output {
     ) -> Result<Self> {
         let attributes = Window::default_attributes()
             .with_title(TITLE)
-            .with_window_icon(crate::app_icon::window_icon(crate::app_icon::Variant::Light))
             // No title bar: the window manager's own window, with only the video in it.
             .with_decorations(false)
             .with_resizable(true)
@@ -584,6 +583,7 @@ impl Output {
             use winit::platform::wayland::WindowAttributesExtWayland as _;
             attributes.with_name("axion", "axion-pip")
         };
+        let attributes = crate::app_icon::with_icon(attributes, crate::app_icon::Variant::Light);
         let window = Arc::new(event_loop.create_window(attributes).context("opening the PiP window")?);
         let surface = instance.create_surface(window.clone()).context("PiP window surface")?;
         let caps = surface.get_capabilities(adapter);

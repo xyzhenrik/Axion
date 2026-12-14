@@ -17,6 +17,7 @@ fn main() {
         println!("cargo::rerun-if-changed={}", manifest.display());
         println!("cargo::rustc-link-arg-bins=/MANIFEST:EMBED");
         println!("cargo::rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
+        embed_icon_and_version("axion.exe", "Axion Browser");
     }
     embed_git_describe();
 }
@@ -56,3 +57,6 @@ fn embed_git_describe() {
     }
     println!("cargo::rerun-if-changed=build.rs");
 }
+
+// The icon and version resource (Windows MSVC targets only; see the shared file).
+include!("../../packaging/windows/embed_rc.rs");

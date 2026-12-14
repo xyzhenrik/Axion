@@ -106,10 +106,19 @@ pub fn shared_loop_due(
 }
 
 /// How long after a skipped frame the next one is due: one display `refresh`, or `slow` once
-/// `skipped` frames in a row (more than `after`) were unchanged. A `slow` shorter than a
-/// refresh (0 included) never speeds anything up.
-pub fn idle_wait(refresh: Duration, skipped: u32, after: u32, slow: Duration) -> Duration {
-    if skipped > after { refresh.max(slow) } else { refresh }
+/// `skipped` frames in a row (more than `after`) were unchanged, or `deep` once more than
+/// `deep_after` further ones were. A `slow` or `deep` shorter than the step before it (0
+/// included) never speeds anything up.
+pub fn idle_wait(
+    refresh: Duration,
+    skipped: u32,
+    after: u32,
+    slow: Duration,
+    deep_after: u32,
+    deep: Duration,
+) -> Duration {
+    let wait = if skipped > after { refresh.max(slow) } else { refresh };
+    if skipped > after.saturating_add(deep_after) { wait.max(deep) } else { wait }
 }
 
 #[cfg(test)]
@@ -120,10 +129,21 @@ mod tests {
     fn an_idle_window_checks_less_often() {
         let refresh = Duration::from_millis(4);
         let slow = Duration::from_millis(50);
-        assert_eq!(idle_wait(refresh, 1, 30, slow), refresh);
-        assert_eq!(idle_wait(refresh, 30, 30, slow), refresh);
-        assert_eq!(idle_wait(refresh, 31, 30, slow), slow);
-        assert_eq!(idle_wait(refresh, 31, 30, Duration::ZERO), refresh, "0: off");
+        let off = Duration::ZERO;
+        assert_eq!(idle_wait(refresh, 1, 30, slow, 40, off), refresh);
+        assert_eq!(idle_wait(refresh, 30, 30, slow, 40, off), refresh);
+        assert_eq!(idle_wait(refresh, 31, 30, slow, 40, off), slow);
+        assert_eq!(idle_wait(refresh, 31, 30, off, 40, off), refresh, "0: off");
+    }
+
+    #[test]
+    fn a_long_idle_window_checks_least_often() {
+        let refresh = Duration::from_millis(4);
+        let slow = Duration::from_millis(50);
+        let deep = Duration::from_millis(250);
+        assert_eq!(idle_wait(refresh, 70, 30, slow, 40, deep), slow);
+        assert_eq!(idle_wait(refresh, 71, 30, slow, 40, deep), deep);
+        assert_eq!(idle_wait(refresh, 500, 30, slow, 40, Duration::ZERO), slow, "0: off");
     }
 
     #[test]

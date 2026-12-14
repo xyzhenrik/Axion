@@ -54,6 +54,8 @@ pub struct PerfLog {
     pump_ms: f32,
     last_redraw: Option<Instant>,
     worst_gap_ms: f32,
+    /// What set the wake time of each skipped frame this second (see `Browser::render`).
+    idle_sources: Vec<(&'static str, u32)>,
     engine: Option<Counters>,
     cpu: Option<(f64, f64)>,
     gpu: Option<GpuTimer>,
@@ -76,6 +78,7 @@ impl PerfLog {
             pump_ms: 0.0,
             last_redraw: None,
             worst_gap_ms: 0.0,
+            idle_sources: Vec::new(),
             engine: None,
             cpu: cpu_seconds(),
             gpu: None,
@@ -95,6 +98,14 @@ impl PerfLog {
     pub fn wakeup(&mut self, pump: Duration) {
         self.wakeups += 1;
         self.pump_ms += pump.as_secs_f32() * 1000.0;
+    }
+
+    /// A frame was skipped as unchanged; `source` set when the next one is due.
+    pub fn skipped_because(&mut self, source: &'static str) {
+        match self.idle_sources.iter_mut().find(|(name, _)| *name == source) {
+            Some((_, n)) => *n += 1,
+            None => self.idle_sources.push((source, 1)),
+        }
     }
 
     pub fn redraw_requested(&mut self) {
@@ -170,6 +181,12 @@ impl PerfLog {
             skipped_per_s = format!("{:.0}", self.skipped as f32 / secs),
             no_image = self.surface_errors,
             worst_redraw_gap_ms = format!("{:.1}", self.worst_gap_ms),
+            idle_sources = self
+                .idle_sources
+                .iter()
+                .map(|(name, n)| format!("{name}={n}"))
+                .collect::<Vec<_>>()
+                .join(","),
             frame_avg_ms = format!("{:.2}", sum.total / n),
             frame_max_ms = format!("{:.2}", worst.total),
             layout_ms = format!("{:.2}", (sum.layout + sum.ui_layout) / n),
@@ -216,6 +233,7 @@ impl PerfLog {
         self.frames.clear();
         (self.presented, self.skipped, self.surface_errors) = (0, 0, 0);
         (self.redraw_requests, self.wakeups, self.pump_ms, self.worst_gap_ms) = (0, 0, 0.0, 0.0);
+        self.idle_sources.clear();
         self.engine = Some(snap.engine);
         self.cpu = cpu;
     }
