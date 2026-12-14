@@ -110,5 +110,9 @@ wgpu = { workspace = true, features = ["noop"] }
 tempfile = "3"
 rusqlite = { version = "0.40", features = ["bundled"] }
 
+[build-dependencies]
+# The icon and version resource of the Windows executables (build.rs, Windows targets only).
+embed-resource = "3"
+
 [lints]
 workspace = true
