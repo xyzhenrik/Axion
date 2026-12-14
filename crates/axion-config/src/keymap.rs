@@ -32,6 +32,9 @@ use crate::ConfigError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Action {
     FocusAddressBar,
+    /// Moves the keyboard between the page and the browser's controls (toolbar, tabs, sidebar):
+    /// in the controls, Tab and Shift+Tab go from one to the next.
+    CycleFocus,
     NewTab,
     /// A new tab in the window's private tab set (selected; the set is created if needed).
     NewPrivateTab,
@@ -189,6 +192,7 @@ impl crate::GestureAction {
 
 const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
+    (Action::CycleFocus, "cycle_focus"),
     (Action::NewTab, "new_tab"),
     (Action::NewPrivateTab, "new_private_tab"),
     (Action::NewWindow, "new_window"),
@@ -807,6 +811,7 @@ fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::TabOverview, "Ctrl+Shift+\\"); // ⇧⌘\
     // Navigation
     bind(Action::FocusAddressBar, "Ctrl+L"); // ⌘L
+    bind(Action::CycleFocus, "F6"); // Safari has none (macOS: Ctrl+F6 / Tab); F6 as in Linux browsers
     bind(Action::Back, "Alt+Left"); // ⌘[ (Linux form: works on every layout)
     bind(Action::Forward, "Alt+Right"); // ⌘]
     bind(Action::Reload, "Ctrl+R"); // ⌘R

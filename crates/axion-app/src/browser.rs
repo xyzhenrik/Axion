@@ -354,6 +354,8 @@ pub struct Options {
 
 pub struct Browser {
     window: Arc<Window>,
+    /// Screen reader support for the window's interface (`crate::a11y`), when on.
+    access: Option<crate::a11y::WindowAccess>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -875,8 +877,12 @@ impl Browser {
                     perf_log,
                     saved_window,
                     restore,
+                    access,
                 },
         } = startup;
+        if let Some(access) = &access {
+            access.set_waker(options.waker.clone());
+        }
         let server_paced = crate::platform::is_wayland_window(&window);
         // The window's copies of (and handles to) the process's state.
         let config = process.config_hub.config();
@@ -964,6 +970,7 @@ impl Browser {
         crate::nwtrace::mark("new.kit_host");
         let mut browser = Self {
             window,
+            access,
             surface,
             device,
             queue,
@@ -1710,6 +1717,7 @@ impl Browser {
             Action::ToggleNetwork => self.toggle_network_for_site(),
             Action::MediaMenu => self.open_media_menu(),
             Action::FocusAddressBar => self.edit_address(),
+            Action::CycleFocus => self.cycle_focus(),
             Action::NewTab => {
                 let home = self.config.general.effective_homepage().to_owned();
                 if let Err(e) = self.open_tab(&home, true) {
@@ -6980,6 +6988,10 @@ impl Browser {
         if !matches!(event, WindowEvent::RedrawRequested) {
             // Input: the next frame runs at once.
             self.idle_redraw_at = None;
+        }
+        // Screen readers follow the window's focus and bounds.
+        if let Some(access) = &mut self.access {
+            access.process_event(&self.window, &event);
         }
         match event {
             WindowEvent::CloseRequested => return Ok(false),

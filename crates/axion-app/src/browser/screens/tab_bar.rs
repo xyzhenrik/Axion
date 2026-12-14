@@ -29,7 +29,7 @@ use axion_config::{Config, TabBarStyle};
 use axion_engine::ViewId;
 use axion_i18n::tr;
 use axion_kit::controls::common::interaction;
-use axion_kit::{ColorRole, Corner, Icon, Ink, Level, PaintOp, Response, Sense, Ui};
+use axion_kit::{ColorRole, Corner, Icon, Ink, Level, PaintOp, Response, Role, Sense, Ui};
 use axion_ui::taffy;
 
 use super::toolbar::{self, Address};
@@ -326,6 +326,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, _window: &WindowView) {
         let track = ui.element("track").height(cell_h).grow(1.0).sense(Sense::SCROLL);
         let track = track.clip().children(|ui| {
             ui.row("tabs", |ui| tab_row(ui, s, w, cell_h, offset, slot))
+                .role(Role::TabList)
+                .a11y_label(tr("Tabs"))
                 .height(cell_h)
                 .scroll_offset([offset, slide])
                 .opacity(content)
@@ -693,9 +695,16 @@ fn tab_widget(
         .shrink(0.0)
         .height(height)
         .sense(Sense::DRAG)
+        // Screen readers and keyboard users: a tab of the tab list (Space or Return selects it).
+        .focusable()
+        .role(Role::Tab)
+        .a11y_selected(tab.active)
         .horizontal()
         .align(axion_kit::Align::Center)
         .justify(axion_kit::Justify::Center);
+    if !tab.title.is_empty() {
+        b = b.a11y_label(&tab.title);
+    }
     if let Some(at) = at {
         // Lifted: it follows the pointer at once; let go, it slides into its slot.
         b = b.at(at).snap_layout();

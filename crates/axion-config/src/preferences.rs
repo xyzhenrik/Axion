@@ -338,10 +338,29 @@ impl Accessibility {
     }
 }
 
+/// When Axion's own interface (toolbar, tabs, sidebar, sheets, Settings) is exposed to screen
+/// readers and other assistive technologies (AT-SPI on Linux, UI Automation on Windows).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistiveTech {
+    /// Only while an assistive technology listens: the interface's tree is built when one asks
+    /// for it, so there is no cost otherwise.
+    #[default]
+    Auto,
+    /// Always kept up to date (testing with accessibility inspectors).
+    On,
+    /// Never exposed (no accessibility bus connection at all).
+    Off,
+}
+
 /// Accessibility of web content and of the interface.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Accessibility {
+    /// Screen reader support for Axion's interface. Applies to windows opened afterwards.
+    pub enabled: AssistiveTech,
+    /// Screen readers announce finished and failed downloads.
+    pub announce_downloads: bool,
     /// Darken pages that have no dark theme of their own (Chromium's force dark mode) while
     /// the scheme is dark. Applies at once, to open pages too.
     pub force_dark: bool,
@@ -357,6 +376,22 @@ pub struct Accessibility {
     pub reduce_motion: bool,
     /// Borders around controls and panels.
     pub show_borders: bool,
+}
+
+impl Default for Accessibility {
+    fn default() -> Self {
+        Self {
+            enabled: AssistiveTech::Auto,
+            announce_downloads: true,
+            force_dark: false,
+            force_dark_sites_off: Vec::new(),
+            caret_browsing: false,
+            reduce_transparency: false,
+            increase_contrast: false,
+            reduce_motion: false,
+            show_borders: false,
+        }
+    }
 }
 
 /// `[preferences]`: see the module docs.
@@ -386,6 +421,19 @@ mod tests {
         assert_eq!(p.performance.energy_saver, EnergySaver::Off);
         assert!(!p.accessibility.force_dark && !p.startup.open_pages);
         assert!(p.accessibility.force_dark_sites_off.is_empty());
+        // The interface's accessibility tree costs nothing until a screen reader asks for it.
+        assert_eq!(p.accessibility.enabled, AssistiveTech::Auto);
+        assert!(p.accessibility.announce_downloads);
+    }
+
+    #[test]
+    fn assistive_tech_reads_from_toml() {
+        let a: Accessibility =
+            toml::from_str("enabled = \"off\"\nannounce_downloads = false").expect("parses");
+        assert_eq!(a.enabled, AssistiveTech::Off);
+        assert!(!a.announce_downloads);
+        let a: Accessibility = toml::from_str("enabled = \"on\"").expect("parses");
+        assert_eq!(a.enabled, AssistiveTech::On);
     }
 
     #[test]

@@ -2461,3 +2461,14 @@
 "A crash report was saved on this computer. It holds the error, where it happened and the Axion version. It is never sent anywhere." = "Auf diesem Computer wurde ein Absturzbericht gespeichert. Er enthält den Fehler, die Stelle im Code und die Axion-Version. Er wird nirgendwohin gesendet."
 "Show Report" = "Bericht anzeigen"
 "Dismiss" = "Schließen"
+
+# Screen reader support (crates/axion-app/src/a11y.rs and its callers)
+"Toolbar" = "Symbolleiste"
+"Screen reader support" = "Bildschirmleser-Unterstützung"
+"Lets screen readers such as Orca read and operate Axion's own controls. Automatic costs nothing until one is running. Applies to new windows." = "Lässt Bildschirmleser wie Orca die Bedienelemente von Axion vorlesen und bedienen. Automatisch kostet nichts, solange keiner läuft. Gilt für neue Fenster."
+"Announce downloads" = "Downloads ansagen"
+"Screen readers say when a download finishes or fails." = "Bildschirmleser sagen an, wenn ein Download fertig ist oder fehlschlägt."
+"Download finished: {file}" = "Download abgeschlossen: {file}"
+"Download failed: {file}" = "Download fehlgeschlagen: {file}"
+"{title} - Axion" = "{title} - Axion"
+"Move focus between page and controls" = "Fokus zwischen Seite und Bedienelementen wechseln"

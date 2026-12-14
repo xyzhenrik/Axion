@@ -136,6 +136,8 @@ pub struct KitHost<M> {
     polls: u32,
     /// See [`KitHost::version`].
     version: u64,
+    /// See [`KitHost::builds`].
+    builds: u64,
 }
 
 /// How often [`KitHost::poll`] looks for glass probe results after a composed frame.
@@ -162,6 +164,7 @@ impl<M> KitHost<M> {
             visible: false,
             polls: 0,
             version: 0,
+            builds: 0,
         }
     }
 
@@ -363,6 +366,7 @@ impl<M> KitHost<M> {
             return (Vec::new(), Vec::new());
         }
         let list = self.ui.frame(info, build);
+        self.builds += 1;
         self.visible = list.layers().iter().any(|l| !l.is_empty());
         if list.changed() {
             self.version += 1;
@@ -370,6 +374,11 @@ impl<M> KitHost<M> {
         let messages = self.ui.drain_messages().collect();
         let keys = self.ui.drain_unhandled_keys().collect();
         (messages, keys)
+    }
+
+    /// Counts the kit's builds: what the accessibility tree is made from changes only with it.
+    pub fn builds(&self) -> u64 {
+        self.builds
     }
 
     /// Changes whenever the kit's picture may have changed (a list that draws something else,
@@ -440,6 +449,19 @@ impl<M> KitHost<M> {
             self.ui.set_focus(key);
             self.ui.invalidate();
         }
+    }
+
+    /// Keyboard navigation into the kit (F6 from the page): the focus ring on the first
+    /// focusable widget whose key path starts with one of `areas` (in that order), else the first
+    /// one there is. Returns whether something took the focus.
+    pub fn focus_first(&mut self, areas: &[&str]) -> bool {
+        let ui = &self.ui;
+        let key = areas
+            .iter()
+            .find_map(|area| ui.focus_chain().find(|k| ui.key_path(*k).is_some_and(|p| p.starts_with(area))));
+        let taken = self.ui.focus_with_ring(key).is_some();
+        self.ui.invalidate();
+        taken
     }
 
     /// Registers the texture screens draw with `PaintOp::Image { id }` (site icons, pictures);

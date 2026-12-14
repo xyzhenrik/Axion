@@ -16,6 +16,7 @@ pub(crate) fn shortcut_actions() -> Vec<KeyAction> {
         SearchTabs,
         PinTab,
         FocusAddressBar,
+        CycleFocus,
         Back,
         Forward,
         Reload,
@@ -87,7 +88,9 @@ pub(crate) fn shortcut_source_group(action: KeyAction) -> &'static str {
     match action {
         NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab | PinTab
         | TabOverview | SelectTab(_) | SelectLastTab => tr_mark("Tabs"),
-        FocusAddressBar | Back | Forward | Reload | HardReload | Stop | GoHome => tr_mark("Navigation"),
+        FocusAddressBar | CycleFocus | Back | Forward | Reload | HardReload | Stop | GoHome => {
+            tr_mark("Navigation")
+        }
         Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage
         | Paste | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
         BookmarkPage | ShowBookmarks | ShowHistory | ShowDownloads | OpenPlaylist | PlaylistAdd => {
@@ -150,6 +153,7 @@ fn shortcut_source_name(action: KeyAction) -> &'static str {
         SelectTab(_) => tr_mark("Select tab"),
         SelectLastTab => tr_mark("Select last tab"),
         FocusAddressBar => tr_mark("Focus address bar"),
+        CycleFocus => tr_mark("Move focus between page and controls"),
         Back => tr_mark("Back"),
         Forward => tr_mark("Forward"),
         Reload => tr_mark("Reload"),

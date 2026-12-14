@@ -132,6 +132,9 @@ pub struct Downloads {
     /// A status line to show instead of the byte count, by running entry (the Playlist's
     /// stream downloads: "Merging…", "Downloading 40 % - 12 MB").
     status: HashMap<u32, String>,
+    /// How many downloads finished or failed in this session, and what screen readers say
+    /// about the last one (see [`Downloads::finished_count`]).
+    finished: (u64, Option<String>),
 }
 
 impl Downloads {
@@ -143,7 +146,19 @@ impl Downloads {
             jobs: Arc::default(),
             profile,
             status: HashMap::new(),
+            finished: (0, None),
         }
+    }
+
+    /// The number of downloads that ended (finished or failed) in this session: each window's
+    /// screen reader support announces [`Downloads::last_finished_text`] once per change.
+    pub fn finished_count(&self) -> u64 {
+        self.finished.0
+    }
+
+    /// What screen readers say about the last download that ended.
+    pub fn last_finished_text(&self) -> Option<String> {
+        self.finished.1.clone()
     }
 
     /// Where the engine saves downloads.
@@ -221,6 +236,14 @@ impl Downloads {
         // The save dialog was cancelled: nothing to list.
         if info.state == DownloadState::Cancelled && info.path.as_os_str().is_empty() {
             return;
+        }
+        let said = match info.state {
+            DownloadState::Complete => Some(tr_fmt!("Download finished: {file}", file = info.file_name)),
+            DownloadState::Cancelled => None,
+            _ => Some(tr_fmt!("Download failed: {file}", file = info.file_name)),
+        };
+        if said.is_some() {
+            self.finished = (self.finished.0 + 1, said);
         }
         if let Some(store) = store {
             let record = StoredDownload {

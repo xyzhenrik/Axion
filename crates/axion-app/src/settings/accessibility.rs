@@ -1,4 +1,6 @@
-//! Web content accessibility: caret browsing and the Chromium switches of the preference pages.
+//! Web content accessibility: caret browsing, page accessibility for screen readers (always on
+//! with `preferences.accessibility.enabled = "on"`) and the Chromium switches of the preference
+//! pages.
 //! Chromium reads them at start, so they apply after a restart (the restart notice offers it).
 //! Dark mode for web pages (force dark) is applied live, per page, by the engine.
 
@@ -18,6 +20,11 @@ pub fn startup_switches(preferences: &Preferences) -> Vec<(String, Option<String
     // `Engine::set_force_dark`), so it needs no restart.
     if a.caret_browsing {
         switches.push(("enable-caret-browsing".to_owned(), None));
+    }
+    // Screen reader support always on: pages build their accessibility trees from the start
+    // instead of when Chromium notices an assistive technology.
+    if a.enabled == axion_config::AssistiveTech::On {
+        switches.push(("force-renderer-accessibility".to_owned(), None));
     }
     switches
 }
@@ -42,5 +49,10 @@ mod tests {
         assert!(startup_switches(&p).is_empty());
         p.accessibility.caret_browsing = true;
         assert!(startup_switches(&p).iter().any(|(n, v)| n == "enable-caret-browsing" && v.is_none()));
+        let renderer =
+            |p: &Preferences| startup_switches(p).iter().any(|(n, _)| n == "force-renderer-accessibility");
+        assert!(!renderer(&p), "auto leaves it to Chromium");
+        p.accessibility.enabled = axion_config::AssistiveTech::On;
+        assert!(renderer(&p));
     }
 }

@@ -511,10 +511,58 @@ impl Browser {
             self.ui.layout();
             self.kit.invalidate();
         }
+        self.access_after_kit();
         if self.kit.wants_frame() {
             // An animation runs: the next frame comes at once.
             self.idle_redraw_at = None;
         }
+    }
+
+    /// F6 (`Action::CycleFocus`): from the page to the controls (the focus ring on the toolbar's
+    /// first control, then Tab and Shift+Tab move through toolbar, tabs and sidebar), and from
+    /// the controls back to the page.
+    pub(super) fn cycle_focus(&mut self) {
+        let in_controls = self.kit.wants_keys();
+        if in_controls {
+            self.kit.blur();
+            if let Some(view) = self.key_view() {
+                self.engine.set_focus(view, true);
+            }
+        } else if self.kit.focus_first(&["toolbar/", "tabbar/", "sidebar"])
+            && let Some(view) = self.key_view()
+        {
+            self.engine.set_focus(view, false);
+        }
+        self.idle_redraw_at = None;
+    }
+
+    /// Screen readers (`crate::a11y`): their requests become kit input for the next frame, the
+    /// tree of the build that just ran goes to them, and a finished download is announced.
+    fn access_after_kit(&mut self) {
+        let Some(access) = &mut self.access else { return };
+        let actions = access.take_actions();
+        if !actions.is_empty() {
+            for request in &actions {
+                if !self.kit.ui().accessibility_action(request) {
+                    tracing::debug!(action = ?request.action, "accessibility request not taken");
+                }
+            }
+            self.kit.invalidate();
+            self.idle_redraw_at = None;
+        }
+        if self.config.preferences.accessibility.announce_downloads {
+            let downloads = &self.downloads;
+            let seq = downloads.borrow().finished_count();
+            access.announce_download(seq, || downloads.borrow().last_finished_text());
+        }
+        // Nothing below runs (or allocates) unless a screen reader listens or a dump is wanted.
+        let tabs = &self.tabs;
+        access.sync(self.kit.ui_ref(), self.kit.builds(), || {
+            match tabs.active().map(|t| t.title.as_str()).filter(|t| !t.is_empty()) {
+                Some(title) => tr_fmt!("{title} - Axion", title = title),
+                None => tr("Axion").to_owned(),
+            }
+        });
     }
 
     fn kit_message(&mut self, msg: Msg) {

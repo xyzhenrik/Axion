@@ -17,6 +17,7 @@
 // processes are the same executable). Logs still reach a redirected stderr (`axion > log 2>&1`).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod a11y;
 mod accounts;
 mod action_ids;
 mod app_icon;

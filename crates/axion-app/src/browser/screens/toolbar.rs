@@ -49,7 +49,7 @@ use axion_config::{Action, Color, Config, TabBarStyle, Toolbar, ToolbarEntry, To
 use axion_i18n::{tr, tr_n};
 use axion_kit::controls::editor;
 use axion_kit::{
-    Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Sense, TextRole, Transition, Ui, Weight, rgba,
+    Align, ColorRole, Icon, Ink, KeyId, Level, PaintOp, Role, Sense, TextRole, Transition, Ui, Weight, rgba,
 };
 use glam::Vec2;
 
@@ -1014,6 +1014,8 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &mut State, tabs: &tab_bar::State,
                 ui.element("trail").width(m.inset).height(0.0);
             }
         })
+        .role(Role::Toolbar)
+        .a11y_label(tr("Toolbar"))
         .width(slot.size.x)
         .height(slot.size.y);
     });

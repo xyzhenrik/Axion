@@ -612,6 +612,11 @@ impl<M> Ui<M> {
         key
     }
 
+    /// The widgets Tab moves through, in order (as of the last build).
+    pub fn focus_chain(&self) -> impl Iterator<Item = KeyId> + '_ {
+        self.input.focus_chain.iter().map(|f| f.key)
+    }
+
     /// Clicks `key` as the activate keys would (an assistive technology's click): the next
     /// frame's build sees it.
     pub fn a11y_click(&mut self, key: KeyId) {

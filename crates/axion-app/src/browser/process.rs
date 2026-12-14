@@ -95,6 +95,8 @@ pub(super) struct FirstWindow {
     /// fullscreen are restored from it.
     pub(super) saved_window: axion_config::WindowState,
     pub(super) restore: bool,
+    /// Screen reader support (`crate::a11y`), when on.
+    pub(super) access: Option<crate::a11y::WindowAccess>,
 }
 
 /// The process state that lives for the whole run (one per account process): every window
@@ -313,6 +315,7 @@ impl Process {
             attributes,
             config.window.decorations == axion_config::WindowDecorations::Custom,
         );
+        let attributes = crate::a11y::attributes(attributes, &config);
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("new.window_created");
         #[cfg(windows)]
@@ -320,6 +323,8 @@ impl Process {
             &window,
             config.window.decorations == axion_config::WindowDecorations::Custom,
         );
+        // Screen readers: the adapter is attached before the window shows (it shows it).
+        let access = crate::a11y::attach(event_loop, &window, &config);
 
         match options.position {
             Some((x, y)) => window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y)),
@@ -663,6 +668,7 @@ impl Process {
                 perf_log,
                 saved_window,
                 restore,
+                access,
             },
         };
         if migrated {
@@ -748,10 +754,12 @@ impl Process {
         }
         #[cfg(windows)]
         let attributes = crate::platform::windows::frame_attributes(attributes, custom);
+        let attributes = crate::a11y::attributes(attributes, config);
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("inproc.window_created");
         #[cfg(windows)]
         crate::platform::windows::install_frame_hook(&window, custom);
+        let access = crate::a11y::attach(event_loop, &window, config);
         if position.is_none() {
             place_on_monitor(event_loop, &window);
             #[cfg(windows)]
@@ -802,6 +810,7 @@ impl Process {
             // Its panels start as the account's saved window has them; its place is not saved.
             saved_window: axion_config::WindowState::load(&self.profile),
             restore: false,
+            access,
         })
     }
 }

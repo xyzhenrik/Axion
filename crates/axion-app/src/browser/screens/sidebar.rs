@@ -30,7 +30,7 @@ use axion_config::{Action, Color, Config};
 use axion_engine::ViewId;
 use axion_i18n::{tr, tr_n};
 use axion_kit::{
-    Align, ColorRole, Corner, Icon, Ink, Level, MotionToken, PaintOp, Sense, TextRole, Ui, Weight, rgba,
+    Align, ColorRole, Corner, Icon, Ink, Level, MotionToken, PaintOp, Role, Sense, TextRole, Ui, Weight, rgba,
 };
 
 use super::{Browser, Msg as ScreenMsg, WindowView, window_buttons};
@@ -376,6 +376,7 @@ pub(crate) fn view(ui: &mut Ui<ScreenMsg>, s: &State, window: &WindowView, under
                     .bottom_fade(ColorRole::SidebarBackground)
                     .grow(1.0);
             })
+            .a11y_label(tr("Sidebar"))
             .at([body.origin.x, body.origin.y])
             .width(body.size.x)
             .height(body.size.y);
@@ -1013,7 +1014,13 @@ fn row_with_sense(
         .min_width(0.0)
         .padding_x(tokens.selection_inset)
         .align(Align::Center)
-        .sense(sense);
+        .sense(sense)
+        // Keyboard users reach every row with Tab (Space or Return opens it); screen readers
+        // read a tab's row as a tab of the list, with its whole title.
+        .focusable()
+        .role(if key.0 == "tab" { Role::Tab } else { Role::Button })
+        .a11y_label(spec.label);
+    let row = if spec.selected || key.0 == "tab" { row.a11y_selected(spec.selected) } else { row };
     let row = if placeholder { row.opacity(tokens.drag_placeholder_opacity) } else { row };
     match tooltip {
         Some(text) => row.tooltip(&text).response(),

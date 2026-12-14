@@ -4,14 +4,18 @@
 //! switches that change how the glass looks (Increase Contrast, Reduce Motion; Reduce
 //! Transparency is only in `config.toml`).
 
-use axion_config::{Color, Config, ControlsSide, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations};
+use axion_config::{
+    AssistiveTech, Color, Config, ControlsSide, GlassStyle, Hues, ThemeMode, TintMode, WindowDecorations,
+};
 use axion_i18n::{tr, tr_mark};
 use axion_kit::controls::picker::{Hue, Picture, Swatch};
 use axion_kit::{ColorRole, Corner, Icon, Ink, IntoKey, Justify, Level, NodeId, PaintOp, Ui, rgba};
 use axion_ui::taffy::{Dimension, LengthPercentageAuto, Position};
 
 use super::Msg;
-use super::schema::{Bind, Ctx, Pane, PaneId, bind, custom, dots, pictures, section, slider, switch, text};
+use super::schema::{
+    Bind, Ctx, Pane, PaneId, bind, custom, dots, pictures, popup, section, slider, switch, text,
+};
 
 pub fn pane() -> Pane {
     Pane::new(
@@ -126,6 +130,23 @@ pub fn pane() -> Pane {
                     switch(tr_mark("Increase contrast"), bind!(preferences.accessibility.increase_contrast)),
                     switch(tr_mark("Reduce motion"), bind!(preferences.accessibility.reduce_motion))
                         .words("animation bewegung"),
+                    popup(
+                        tr_mark("Screen reader support"),
+                        bind!(preferences.accessibility.enabled),
+                        vec![
+                            (AssistiveTech::Auto, tr_mark("Automatic")),
+                            (AssistiveTech::On, tr_mark("On")),
+                            (AssistiveTech::Off, tr_mark("Off")),
+                        ],
+                    )
+                    .help(tr_mark(
+                        "Lets screen readers such as Orca read and operate Axion's own controls. Automatic costs nothing until one is running. Applies to new windows.",
+                    ))
+                    .words("orca screen reader at-spi accessibility bildschirmleser vorlesen"),
+                    switch(tr_mark("Announce downloads"), bind!(preferences.accessibility.announce_downloads))
+                        .help(tr_mark("Screen readers say when a download finishes or fails."))
+                        .when(|c, _| c.preferences.accessibility.enabled != AssistiveTech::Off)
+                        .words("orca screen reader download ansage"),
                 ],
             ),
         ],
