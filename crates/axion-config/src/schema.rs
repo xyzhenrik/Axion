@@ -2216,6 +2216,14 @@ pub struct Ui {
     /// every display refresh). This is also the most a timer-driven change of the interface
     /// (a tooltip appearing, a notice leaving) can come late.
     pub idle_check_interval_ms: u32,
+    /// After this many more frames in a row were skipped at the slowed-down rate, an idle
+    /// window checks even less often (`idle_deep_check_interval_ms`).
+    pub idle_frames_before_deep: u32,
+    /// How often a window that has been idle for a good while checks for changes (milliseconds;
+    /// 0: keep checking every `idle_check_interval_ms`). Everything that changes what the window
+    /// shows wakes it by itself (input, page frames, timers); this is the safety net, so it can
+    /// be slow. Default: 250 on Windows, off elsewhere.
+    pub idle_deep_check_interval_ms: u32,
     /// With several windows open in one process, a window whose display server does not pace
     /// it (X11: no frame callbacks) draws its next frame no sooner than this share of its
     /// monitor's refresh after its last one, so waiting for its display (a full swapchain)
@@ -2251,6 +2259,8 @@ impl Default for Ui {
             skip_unchanged_frames: true,
             idle_frames_before_slowing: 30,
             idle_check_interval_ms: 50,
+            idle_frames_before_deep: 40,
+            idle_deep_check_interval_ms: if cfg!(windows) { 250 } else { 0 },
             multi_window_pace: 0.9,
             max_site_icons_in_memory: 512,
             dropdown_visible_rows: 9,

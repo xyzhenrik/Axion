@@ -156,6 +156,10 @@ struct FrameHook {
     /// Leaving the non-client area is being tracked (asked once per visit, as Windows Terminal
     /// does: asking again on every move restarts Windows' own tracking of the hover).
     tracking: Cell<bool>,
+    /// The client point of the last non-client move handed to winit: Windows keeps sending the
+    /// same move while the snap layouts flyout is open (about 60 a second), and each one made
+    /// the window redraw.
+    last_move: Cell<Option<(i32, i32)>>,
     /// Axion draws the frame (not the system).
     custom: bool,
 }
@@ -189,6 +193,7 @@ pub fn install_frame_hook(window: &Window, custom: bool) {
         zoom: Cell::new(None),
         last_hit: Cell::new(0),
         tracking: Cell::new(false),
+        last_move: Cell::new(None),
         custom,
     }));
     // SAFETY: `hwnd` is this thread's live window; the subclass gets a pointer it owns from
@@ -309,6 +314,10 @@ unsafe extern "system" fn frame_hook(
             if hit == HTCLIENT as LRESULT && hook.on_zoom(client_point(hwnd, lparam)) {
                 hit = HTMAXBUTTON as LRESULT;
             }
+            if hit != HTMAXBUTTON as LRESULT {
+                // The pointer is elsewhere: the next move onto the button is a new one.
+                hook.last_move.set(None);
+            }
             if hook.last_hit.replace(hit) != hit {
                 tracing::trace!(hit, "window frame hit test");
             }
@@ -336,7 +345,16 @@ unsafe extern "system" fn frame_hook(
                 WM_NCLBUTTONUP => (WM_LBUTTONUP, 0),
                 _ => (WM_LBUTTONDOWN, MK_LBUTTON),
             };
-            unsafe { DefSubclassProc(hwnd, client, buttons, client_lparam(p)) };
+            // A move to where the pointer already is changes nothing: winit would report a
+            // cursor move and the window would redraw for it.
+            let repeated =
+                client == WM_MOUSEMOVE && hook.last_move.replace(Some((p.x, p.y))) == Some((p.x, p.y));
+            if client != WM_MOUSEMOVE {
+                hook.last_move.set(None);
+            }
+            if !repeated {
+                unsafe { DefSubclassProc(hwnd, client, buttons, client_lparam(p)) };
+            }
             // Windows' own hover handling is what shows the snap layouts; its handling of a
             // press there would run its modal caption-button loop instead of Axion's button.
             if msg == WM_NCMOUSEMOVE { unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) } } else { 0 }
@@ -368,6 +386,7 @@ unsafe extern "system" fn frame_hook(
         }
         WM_NCMOUSELEAVE => {
             hook.tracking.set(false);
+            hook.last_move.set(None);
             unsafe { DefSubclassProc(hwnd, WM_MOUSELEAVE, 0, 0) };
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }
