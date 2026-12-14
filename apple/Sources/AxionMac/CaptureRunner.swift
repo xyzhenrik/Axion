@@ -33,7 +33,13 @@ enum CaptureRunner {
         captureLog("capture mode, arguments: \(CommandLine.arguments.dropFirst().joined(separator: " "))")
         captureLog(
             "directory \(directory.path), prefix \(options.capturePrefix), after \(options.captureAfter) s, "
-                + "settings \(options.openSettings), url \(options.url?.absoluteString ?? "none")")
+                + "settings \(options.openSettings), urls \(options.launchURLs.map(\.absoluteString))")
+        let selected = options.selectTab.map { String($0) } ?? "-"
+        var size = "default"
+        if let windowSize = options.windowSize {
+            size = String(Int(windowSize.width)) + "x" + String(Int(windowSize.height))
+        }
+        captureLog("select tab \(selected), hide sidebar \(options.hideSidebar), window size \(size)")
         captureLog("profile \(options.profileDirectory.path), config \(options.configDirectory.path)")
 
         // No App Nap: the runner has no user, so a background app's timers would be throttled.
@@ -123,14 +129,39 @@ enum CaptureRunner {
                 captureLog("no browser model, cannot host the browser window")
                 return
             }
-            let root = BrowserWindow(model: model, openSettingsAtLaunch: options.openSettings)
-                .environment(\.localizer, AppContext.localizer)
-            host(root, title: "Axion", identifier: "axion-capture-browser", size: NSSize(width: 1280, height: 820))
+            let root = BrowserWindow(
+                model: model, openSettingsAtLaunch: options.openSettings, showsSidebar: !options.hideSidebar
+            )
+            .environment(\.localizer, AppContext.localizer)
+            host(
+                root, title: "Axion", identifier: "axion-capture-browser",
+                size: options.windowSize ?? NSSize(width: 1280, height: 820))
+            for window in ownWindows where window.identifier?.rawValue == "axion-capture-browser" {
+                resize(window, to: options.windowSize)
+            }
             return
         }
         for window in existing {
             bringForward(window)
+            resize(window, to: options.windowSize)
         }
+    }
+
+    /// `--window-size`: sets the content size and moves the window to the screen's top left, so
+    /// as much as possible of it is on screen (the runner's display may be smaller than the
+    /// window; the in-app snapshots draw the whole window either way).
+    private static func resize(_ window: NSWindow, to size: NSSize?) {
+        guard let size else { return }
+        let before = window.frame
+        window.setContentSize(size)
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            window.setFrameTopLeftPoint(NSPoint(x: visible.minX, y: visible.maxY))
+            captureLog("screen visible frame \(Int(visible.width))x\(Int(visible.height))")
+        }
+        let after = window.frame
+        captureLog(
+            "window #\(window.windowNumber) resized for content \(Int(size.width))x\(Int(size.height)): "
+                + "\(Int(before.width))x\(Int(before.height)) -> \(Int(after.width))x\(Int(after.height))")
     }
 
     private static func showSettingsWindow() {

@@ -65,10 +65,15 @@ struct AxionMacApp: App {
 
     var body: some Scene {
         Window("Axion", id: "browser") {
-            BrowserWindow(model: browser, openSettingsAtLaunch: options.openSettings)
-                .environment(\.localizer, localizer)
+            BrowserWindow(
+                model: browser, openSettingsAtLaunch: options.openSettings, showsSidebar: !options.hideSidebar
+            )
+            .environment(\.localizer, localizer)
         }
         .defaultSize(width: 1280, height: 820)
+        // Safari's window: one unified toolbar row, no title text (the Smart Search field
+        // takes its place).
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             AxionCommands(browser: browser, settings: settings, t: localizer)
         }
@@ -88,7 +93,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         AppearanceOverride.apply(options.appearance)
-        if let url = options.url { AppContext.browser?.open(url) }
+        if let browser = AppContext.browser {
+            // The first address goes into the tab the window opened with, the rest into new tabs.
+            for (index, url) in options.launchURLs.enumerated() {
+                if index == 0 { browser.open(url) } else { browser.newTab(url: url) }
+            }
+            if let number = options.selectTab { browser.selectTab(number: number) }
+        }
         CaptureRunner.start(options)
     }
 

@@ -20,6 +20,14 @@ public enum DemoData {
         ("https://archive.org/", "Internet Archive"),
     ]
 
+    /// Sites for `--demo-tabs`: four open tabs, so screenshots show a full tab bar.
+    public static let tabs = [
+        "https://example.org/",
+        "https://www.rust-lang.org/",
+        "https://en.wikipedia.org/wiki/Web_browser",
+        "https://www.swift.org/",
+    ]
+
     /// Pages and how often they were visited; the last one is the newest visit.
     public static let visits = [
         ("https://docs.rs/", "Docs.rs", 3),

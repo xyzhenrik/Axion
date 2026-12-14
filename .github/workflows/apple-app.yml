@@ -1,7 +1,9 @@
 name: Apple app
 
 # Builds the SwiftUI macOS app (apple/) on top of the Rust core, runs the AxionKit tests,
-# launches the app and uploads screenshots (main window and Settings, light and dark).
+# launches the app and uploads screenshots (main window and Settings, light and dark, every
+# Settings pane, and layout shots at two window widths with four tabs and without the sidebar).
+# The app needs macOS 26 and Xcode 26 (Liquid Glass SDK), so it only runs on macos-26.
 # There is no Mac in development: this workflow is the only place the Swift code is compiled
 # and looked at. See apple/README.md for the iteration loop.
 
@@ -16,10 +18,10 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "macOS runner image (macos-26 shows real Liquid Glass)"
+        description: "macOS runner image (the app needs macOS 26 and Xcode 26)"
         type: choice
         default: macos-26
-        options: [macos-26, macos-15]
+        options: [macos-26]
       xcode:
         description: "Xcode app to select (empty: the newest installed)"
         type: string
@@ -120,10 +122,33 @@ jobs:
           ls -l shots/settings
           exit "$failed"
 
+      # Layout checks: four tabs open (the second selected) at a narrow (~700 pt) and a wide
+      # (~1300 pt) window, light and dark, and with the sidebar hidden. The runner's display may
+      # be smaller than the wide window; the in-app snapshots draw the whole window anyway (the
+      # capture log has the frame the window got).
+      - name: Layout (widths, tabs, sidebar)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          app=apple/build/Axion.app
+          mkdir -p shots/layout
+          failed=0
+          tabs="--demo-tabs --select-tab 2"
+          export AXION_CAPTURE_AFTER=10
+          apple/scripts/capture.sh "$app" shots/layout light-wide-tabs light $tabs --window-size 1300x700 || failed=1
+          apple/scripts/capture.sh "$app" shots/layout light-narrow-tabs light $tabs --window-size 700x600 || failed=1
+          apple/scripts/capture.sh "$app" shots/layout dark-wide-tabs dark $tabs --window-size 1300x700 || failed=1
+          apple/scripts/capture.sh "$app" shots/layout dark-narrow-tabs dark $tabs --window-size 700x600 || failed=1
+          apple/scripts/capture.sh "$app" shots/layout light-wide-no-sidebar light $tabs --hide-sidebar --window-size 1300x700 || failed=1
+          apple/scripts/capture.sh "$app" shots/layout light-narrow-no-sidebar light $tabs --hide-sidebar --window-size 700x600 || failed=1
+          AXION_CAPTURE_AFTER=5 apple/scripts/capture.sh "$app" shots/layout light-narrow-start light --window-size 700x600 || failed=1
+          ls -l shots/layout
+          exit "$failed"
+
       - name: Print the capture logs
         if: always()
         run: |
-          for f in shots/*-capture.log shots/settings/*-capture.log; do
+          for f in shots/*-capture.log shots/settings/*-capture.log shots/layout/*-capture.log; do
             [ -f "$f" ] || continue
             echo "::group::$f"
             cat "$f"

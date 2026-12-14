@@ -1,3 +1,4 @@
+import AxionUI
 import Foundation
 
 /// Command-line and environment options, mostly for CI screenshots.
@@ -8,7 +9,11 @@ import Foundation
 ///   --settings-pane ID     the pane Settings opens on (`general`, `tabs`, `start-page`, ...)
 ///   --show-all-keys        Advanced also lists the keys without a written label
 ///   --seed-demo            add demo bookmarks and history to an empty profile
-///   --url URL              open URL in the first tab
+///   --url URL              open URL in the first tab (repeat for more tabs)
+///   --demo-tabs            open DemoData.tabs (four sites) after the --url ones
+///   --select-tab N         select the N-th tab (1-based) once the tabs are open
+///   --hide-sidebar         start with the sidebar hidden
+///   --window-size WxH      capture mode: the browser window's content size in points
 ///   --capture-dir DIR      capture mode: draw the windows into PNGs in DIR, log every step to
 ///                          stderr and DIR/PREFIX-capture.log, write PREFIX-windows.txt, quit
 ///   --capture-after SEC    when to capture (default 5)
@@ -24,7 +29,11 @@ struct LaunchOptions: Sendable {
     var settingsPane: String?
     var showAllKeys = false
     var seedDemo = false
-    var url: URL?
+    var urls: [URL] = []
+    var demoTabs = false
+    var selectTab: Int?
+    var hideSidebar = false
+    var windowSize: CGSize?
     var captureDirectory: URL?
     var captureAfter: Double = 5
     var capturePrefix = "shot"
@@ -58,7 +67,12 @@ struct LaunchOptions: Sendable {
             case "--settings-pane": settingsPane = next()
             case "--show-all-keys": showAllKeys = true
             case "--seed-demo": seedDemo = true
-            case "--url": url = next().flatMap(URL.init(string:))
+            case "--url":
+                if let url = next().flatMap(URL.init(string:)) { urls.append(url) }
+            case "--demo-tabs": demoTabs = true
+            case "--select-tab": selectTab = next().flatMap { Int($0) }
+            case "--hide-sidebar": hideSidebar = true
+            case "--window-size": windowSize = next().flatMap(Self.size)
             case "--capture-dir": captureDirectory = next().map { URL(fileURLWithPath: $0, isDirectory: true) }
             case "--capture-after": captureAfter = next().flatMap(Double.init) ?? captureAfter
             case "--capture-prefix": capturePrefix = next() ?? capturePrefix
@@ -69,5 +83,17 @@ struct LaunchOptions: Sendable {
             }
             index += 1
         }
+    }
+
+    /// `1300x760` as a size; nil when it is not two positive numbers.
+    static func size(_ text: String) -> CGSize? {
+        let parts = text.lowercased().split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return nil }
+        return CGSize(width: parts[0], height: parts[1])
+    }
+
+    /// The addresses to open at launch: `--url`s, then the demo tabs.
+    var launchURLs: [URL] {
+        urls + (demoTabs ? DemoData.tabs.compactMap { URL(string: $0) } : [])
     }
 }
