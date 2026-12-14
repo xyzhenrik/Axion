@@ -6,7 +6,9 @@
     /// Safari's iPhone tab overview: a grid of cards of the shown tab set (tap: show the tab,
     /// x or the context menu: close it). The bottom bar holds New Tab, the tab sets as the desktop
     /// sidebar lists them ("N Tabs", Private, the Tab Groups, New Tab Group) and Done. It opens
-    /// with a zoom out of the page (`zoomSource`). Cards show a monogram, not a page snapshot (yet).
+    /// with a zoom out of the page (`zoomSource`). Each card shows the page's picture
+    /// (`BrowserModel.thumbnails`, top aligned and filled), the start page tab the live start page
+    /// scaled down; a page not pictured yet shows its own background colour, blank.
     struct TabOverview: View {
         /// The zoom transition's source: the page view of the iPhone layout.
         static let zoomSource = "page"
@@ -32,6 +34,7 @@
                         ForEach(browser.visibleTabs) { tab in
                             TabCard(
                                 tab: tab,
+                                browser: browser,
                                 title: tab.displayTitle(t),
                                 isSelected: tab.id == browser.selectedTabID,
                                 closeLabel: t("Close Tab"),
@@ -138,6 +141,7 @@
 
     private struct TabCard: View {
         let tab: BrowserTab
+        let browser: BrowserModel
         let title: String
         let isSelected: Bool
         let closeLabel: String
@@ -147,6 +151,14 @@
         var body: some View {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
+                    if tab.isStartPage {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tint)
+                            .frame(width: 16, height: 16)
+                    } else {
+                        FaviconView(url: tab.page.url, size: 16, isPrivate: tab.isPrivate)
+                    }
                     Text(title)
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
@@ -164,17 +176,10 @@
                 .padding(.leading, 10)
                 .padding(.trailing, 2)
                 .frame(height: 32)
-                ZStack {
-                    Rectangle().fill(Color(uiColor: .secondarySystemGroupedBackground))
-                    if tab.isStartPage {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(.tint)
-                    } else {
-                        Monogram(text: tab.page.url?.host ?? title, size: 56)
-                    }
-                }
-                .frame(height: 180)
+                picture
+                    .frame(height: 180)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
             }
             .background(Color(uiColor: .tertiarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -192,6 +197,51 @@
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        }
+
+        /// The page's picture, top aligned and filling the card; the start page live and scaled
+        /// down; before the first picture, the page's own background colour (blank, no stand-in).
+        @ViewBuilder
+        private var picture: some View {
+            if tab.isStartPage {
+                StartPagePreview(browser: browser)
+            } else {
+                Rectangle()
+                    .fill(pageBackground)
+                    .overlay(alignment: .top) {
+                        if let image = browser.thumbnail(of: tab.id) {
+                            Image(platformImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
+
+        private var pageBackground: Color {
+            browser.pageBackgroundColor(of: tab.id).map { Color(uiColor: $0) } ?? Color(uiColor: .systemBackground)
+        }
+    }
+
+    /// The start page as it is (the same view, live), laid out at a phone's width and scaled to
+    /// the card; it does not take taps (the card does).
+    private struct StartPagePreview: View {
+        let browser: BrowserModel
+        /// The width the start page is laid out at before it is scaled down.
+        private let layoutWidth: CGFloat = 400
+
+        var body: some View {
+            GeometryReader { proxy in
+                let scale = max(proxy.size.width, 1) / layoutWidth
+                StartPageContent(model: browser)
+                    .frame(width: layoutWidth, height: proxy.size.height / scale, alignment: .topLeading)
+                    .scaleEffect(scale, anchor: .topLeading)
+            }
+            .background(Color(uiColor: .systemBackground))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 #endif

@@ -20,9 +20,11 @@ public enum DemoData {
         ("https://archive.org/", "Internet Archive"),
     ]
 
-    /// Sites for `--demo-tabs`: four open tabs, so screenshots show a full tab bar.
+    /// Sites for `--demo-tabs`: four open tabs, so screenshots show a full tab bar. Real sites
+    /// with their own icons, so the tab bar, the sidebar and the tab overview show real favicons
+    /// and page pictures (fetched at run time; offline the icons are the globe symbol).
     public static let tabs = [
-        "https://example.org/",
+        "https://www.mozilla.org/",
         "https://www.rust-lang.org/",
         "https://en.wikipedia.org/wiki/Web_browser",
         "https://www.swift.org/",

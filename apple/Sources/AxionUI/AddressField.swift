@@ -191,9 +191,7 @@ public struct SuggestionsPanel: View {
             model.open(hit)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: hit.kind == .bookmark ? "book" : "clock")
-                    .frame(width: 16)
-                    .foregroundStyle(highlighted ? Color.white : Color.secondary)
+                FaviconView(address: hit.url, size: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hit.displayTitle).lineLimit(1)
                     Text(hit.url)

@@ -64,10 +64,19 @@
             .onChange(of: scenePhase) {
                 if scenePhase == .active { session.syncSystemSettings() }
             }
+            // Only the compact layout has a tab overview, so only it pictures its tabs.
+            .onChange(of: sizeClass, initial: true) {
+                browser.capturesThumbnails = sizeClass != .regular
+            }
             .task {
                 guard let launch = session.takeLaunchActions() else { return }
                 try? await Task.sleep(nanoseconds: UInt64(max(0, launch.delay) * 1_000_000_000))
+                if launch.loadAllTabs && sizeClass != .regular {
+                    let ready = await browser.waitForThumbnails(timeout: .seconds(launch.loadAllTabsTimeout))
+                    mobileLog("launch: \(ready.ready) of \(ready.total) tab pages pictured")
+                }
                 if launch.showTabs && sizeClass != .regular {
+                    browser.prepareOverview()
                     showsOverview = true
                     mobileLog("launch: tab overview")
                 }

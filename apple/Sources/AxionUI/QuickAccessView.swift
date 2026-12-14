@@ -76,7 +76,7 @@ public struct QuickAccessView: View {
             } else {
                 List {
                     ForEach(model.bookmarks) { bookmark in
-                        row(bookmark.displayTitle, bookmark.url, "book")
+                        row(bookmark.displayTitle, bookmark.url)
                             .contextMenu {
                                 Button(t("Delete")) { model.removeBookmark(bookmark) }
                             }
@@ -93,7 +93,7 @@ public struct QuickAccessView: View {
             } else {
                 List {
                     ForEach(model.history) { item in
-                        row(item.displayTitle, item.url, "clock")
+                        row(item.displayTitle, item.url)
                     }
                 }
             }
@@ -134,16 +134,15 @@ public struct QuickAccessView: View {
         }
     }
 
-    /// A page's row: a click opens it in the selected tab and closes the panel.
-    private func row(_ title: String, _ address: String, _ systemImage: String) -> some View {
+    /// A page's row (the site's icon, title, address): a click opens it in the selected tab and
+    /// closes the panel.
+    private func row(_ title: String, _ address: String) -> some View {
         Button {
             if let url = URL(string: address) { model.open(url) }
             dismiss()
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
+                FaviconView(address: address, size: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).lineLimit(1)
                     Text(address)

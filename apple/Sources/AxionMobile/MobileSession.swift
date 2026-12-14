@@ -82,6 +82,14 @@
             settingsModel.onChange = { [weak self] in
                 self?.settingsChanged()
             }
+            applyIconSetting()
+        }
+
+        /// `home.fetch_missing_site_icons` (the desktop's key): may icons of sites not visited
+        /// yet be fetched.
+        private func applyIconSetting() {
+            FaviconStore.shared.fetchesUnvisitedSites =
+                settings.value("home.fetch_missing_site_icons")?.boolValue ?? true
         }
 
         /// The forced colour scheme (`--appearance`), nil to follow the system.
@@ -127,7 +135,8 @@
             guard !launchActionsConsumed else { return nil }
             return MobileLaunchActions(
                 sheet: options.launchSheet, showTabs: options.showTabs, scrollDemo: options.scrollDemo,
-                openSecondWindow: options.openSecondWindow, delay: options.sheetAfter)
+                openSecondWindow: options.openSecondWindow, loadAllTabs: options.loadAllTabs,
+                loadAllTabsTimeout: options.loadAllTabsTimeout, delay: options.sheetAfter)
         }
 
         /// Back in the foreground: the user may have changed settings in the Settings app.
@@ -154,6 +163,7 @@
             }
             let template = searchTemplate
             for browser in browsers { browser.model?.searchTemplate = template }
+            applyIconSetting()
         }
     }
 
@@ -168,6 +178,10 @@
         var showTabs: Bool
         var scrollDemo: Bool
         var openSecondWindow: Bool
+        /// Wait until every tab's page is pictured (at most `loadAllTabsTimeout` seconds)
+        /// before the tab overview opens.
+        var loadAllTabs: Bool
+        var loadAllTabsTimeout: Double
         /// Seconds after the window appeared.
         var delay: Double
     }

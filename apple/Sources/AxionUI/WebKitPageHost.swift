@@ -1,3 +1,4 @@
+import AxionKit
 import Foundation
 import WebKit
 
@@ -58,6 +59,53 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         webView.evaluateJavaScript(
             "window.scrollBy({top: Math.round(window.innerHeight * 0.8), behavior: 'smooth'})",
             completionHandler: nil)
+    }
+
+    public var pageBackgroundColor: PlatformColor? {
+        webView.url == nil ? nil : webView.underPageBackgroundColor
+    }
+
+    public func takeSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void) {
+        let bounds = webView.bounds
+        // Never laid out, or not in a window: WebKit has nothing drawn to take.
+        guard bounds.width > 1, bounds.height > 1, webView.window != nil else {
+            completion(nil)
+            return
+        }
+        let configuration = WKSnapshotConfiguration()
+        // The top of the page, about as tall as a tab card is for its width.
+        configuration.rect = CGRect(
+            x: 0, y: 0, width: bounds.width, height: min(bounds.height, bounds.width * Self.snapshotAspect))
+        configuration.snapshotWidth = NSNumber(value: Double(min(width, bounds.width)))
+        webView.takeSnapshot(with: configuration) { image, _ in
+            // WebKit answers on the main thread.
+            MainActor.assumeIsolated { completion(image) }
+        }
+    }
+
+    /// Height / width of a snapshot (a tab card is about square; a little taller leaves room
+    /// for wider cards on the iPad).
+    private static let snapshotAspect: CGFloat = 1.4
+
+    /// Lists `[rel, href, sizes]` of the page's icon links (`href` is already absolute).
+    private static let iconScript = """
+        Array.from(document.querySelectorAll('link[rel][href]'))
+          .filter(l => /(^|\\s)(icon|apple-touch-icon|apple-touch-icon-precomposed)(\\s|$)/i.test(l.rel))
+          .map(l => [String(l.rel), String(l.href), l.sizes ? String(l.sizes.value || '') : ''])
+        """
+
+    public func iconLinks(completion: @escaping @MainActor ([FaviconLink]) -> Void) {
+        webView.evaluateJavaScript(Self.iconScript) { result, _ in
+            let rows = (result as? [Any]) ?? []
+            let links = rows.compactMap { row -> FaviconLink? in
+                guard let fields = row as? [Any], fields.count == 3,
+                    let rel = fields[0] as? String, let href = fields[1] as? String,
+                    let url = URL(string: href)
+                else { return nil }
+                return FaviconLink(rel: rel, href: url, sizes: fields[2] as? String ?? "")
+            }
+            MainActor.assumeIsolated { completion(links) }
+        }
     }
 
     private func publish(finished: Bool) {

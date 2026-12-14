@@ -1,14 +1,32 @@
+import AxionKit
 import SwiftUI
 
 #if os(macOS)
     import AppKit
     public typealias PlatformView = NSView
+    public typealias PlatformImage = NSImage
+    public typealias PlatformColor = NSColor
 #else
     import UIKit
     public typealias PlatformView = UIView
+    public typealias PlatformImage = UIImage
+    public typealias PlatformColor = UIColor
 #endif
 
-/// The selected tab's content: the start page, or the page host's view.
+extension Image {
+    /// A SwiftUI image of a platform image (site icons, tab thumbnails).
+    public init(platformImage: PlatformImage) {
+        #if os(macOS)
+            self.init(nsImage: platformImage)
+        #else
+            self.init(uiImage: platformImage)
+        #endif
+    }
+}
+
+/// The selected tab's content: the start page, or the page host's view. Behind it (covered,
+/// never seen) the tab whose thumbnail is being made in the background
+/// (`BrowserModel.backgroundRenderTab`): a web view draws only while it is in a window.
 public struct BrowserPageView: View {
     let model: BrowserModel
 
@@ -17,10 +35,17 @@ public struct BrowserPageView: View {
     }
 
     public var body: some View {
-        if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
-            PageHostView(host: host)
-        } else {
-            StartPage(model: model)
+        ZStack {
+            if let host = model.backgroundRenderHost {
+                PageHostView(host: host)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
+                PageHostView(host: host)
+            } else {
+                StartPage(model: model)
+            }
         }
     }
 }
@@ -66,6 +91,26 @@ public protocol PageHost: AnyObject {
     func stopLoading()
     /// Scrolls the page down by most of a screen (the `--scroll-demo` launch option).
     func scrollDown()
+    /// The colour the page draws behind its content (a tab card shows it until the page's
+    /// picture is there); nil before the page has one.
+    var pageBackgroundColor: PlatformColor? { get }
+    /// Takes a picture of the top of the page, `width` points wide, for the tab overview. The
+    /// request starts at once (before the caller changes what is shown); nil when the page is
+    /// not drawn (never shown, no size) or the engine failed.
+    func takeSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void)
+    /// The icons the loaded page declares (`<link rel="icon">`, Apple touch icons).
+    func iconLinks(completion: @escaping @MainActor ([FaviconLink]) -> Void)
+}
+
+extension PageHost {
+    /// `takeSnapshot(width:completion:)` for async callers.
+    public func snapshot(width: CGFloat) async -> PlatformImage? {
+        await withCheckedContinuation { continuation in
+            takeSnapshot(width: width) { image in
+                continuation.resume(returning: image)
+            }
+        }
+    }
 }
 
 /// Shows a `PageHost`'s view. Switching tabs swaps the hosted view in place.

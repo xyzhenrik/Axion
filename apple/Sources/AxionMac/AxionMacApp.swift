@@ -41,9 +41,14 @@ struct AxionMacApp: App {
         let template = settingsModel.value("general.search_url")?.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
+        // `home.fetch_missing_site_icons`: may icons of sites not visited yet be fetched.
+        FaviconStore.shared.fetchesUnvisitedSites =
+            settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
         // A saved change reaches the rest of the app at once.
         settingsModel.onChange = { [weak model, weak settingsModel] in
             guard let model, let settingsModel else { return }
+            FaviconStore.shared.fetchesUnvisitedSites =
+                settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
             }

@@ -2,6 +2,12 @@ import AxionKit
 import Foundation
 import Observation
 
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
+
 /// A set of tabs, as the desktop sidebar lists them: the tabs outside every group, a tab
 /// group's, or the window's private tabs. The tab bar shows the tabs of one set at a time.
 public enum TabSet: Hashable, Sendable {
@@ -101,6 +107,31 @@ public final class BrowserModel {
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
     private let makeHost: @MainActor () -> any PageHost
 
+    /// Pictures of the tabs' pages for the tab overview, by tab (JPEG-backed images, so they
+    /// stay small in memory). Only while `capturesThumbnails` is on.
+    public private(set) var thumbnails: [UUID: PlatformImage] = [:]
+    /// Whether the window makes tab thumbnails (the iPhone layout has a tab overview; the Mac
+    /// and the iPad's regular layout do not, so they spend nothing on it).
+    public var capturesThumbnails = false {
+        didSet {
+            if capturesThumbnails && !oldValue { startThumbnails() }
+            if !capturesThumbnails { stopBackgroundThumbnails() }
+        }
+    }
+    /// The tab whose page is drawn behind the shown one so it can be pictured (a web view only
+    /// draws inside a window); one at a time, nil when none needs a picture.
+    public private(set) var backgroundRenderTab: UUID? = nil
+    /// The on-disk thumbnails of non-private tabs (Caches/Axion/Thumbnails), by page address.
+    private let thumbnailFiles = ImageFileCache.inCaches(
+        "Thumbnails", maxFiles: ThumbnailMetrics.maxFiles)
+    /// The file each tab's thumbnail was written to (removed with the tab).
+    @ObservationIgnored private var thumbnailFileOfTab: [UUID: String] = [:]
+    /// Pending "picture this tab in a moment" requests (after a load or a scroll), by tab.
+    @ObservationIgnored private var pendingSnapshots: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var backgroundTask: Task<Void, Never>?
+    /// How often the background pass tried a tab (a page that never draws is given up on).
+    @ObservationIgnored private var backgroundAttempts: [UUID: Int] = [:]
+
     /// `profile` is nil when it could not be opened (`errorMessage` says why).
     public init(
         profile: AxionProfile?, searchTemplate: String = AddressInput.defaultSearchTemplate,
@@ -109,6 +140,7 @@ public final class BrowserModel {
         self.profile = profile
         self.searchTemplate = searchTemplate
         self.makeHost = makeHost
+        thumbnailFiles?.prune()
         newTab()
         reloadLibrary()
     }
@@ -158,11 +190,15 @@ public final class BrowserModel {
         if selectedTabID != id {
             barsMinimized = false
             scrollAnchor = 0
+            // The page that is switched away from is still drawn: picture it now.
+            if let previous = selectedTabID { captureThumbnail(of: previous) }
+            if backgroundRenderTab == id { backgroundRenderTab = nil }
         }
         selectedTabID = id
         if let tab = tabs.first(where: { $0.id == id }) {
             selectedInSet[tab.tabSet] = id
         }
+        scheduleBackgroundThumbnails()
     }
 
     /// Shows a set in the tab bar (with the tab selected there last) and lists its tabs; a set
@@ -210,6 +246,7 @@ public final class BrowserModel {
         if set != .privateTabs, let url = tabs[index].page.url { closedTabs.append(url) }
         hosts[id]?.stopLoading()
         hosts[id] = nil
+        dropThumbnail(of: id)
         tabs.remove(at: index)
         if selectedInSet[set] == id { selectedInSet[set] = nil }
         let left = members(of: set)
@@ -282,6 +319,8 @@ public final class BrowserModel {
         created.onScroll = { [weak self] offset in
             guard let self, self.selectedTabID == id else { return }
             self.pageScrolled(to: offset)
+            // Pictured again once the scrolling has stopped.
+            self.scheduleThumbnail(of: id)
         }
         hosts[id] = created
         return created
@@ -291,6 +330,13 @@ public final class BrowserModel {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].page = state
         if id == selectedTabID, !isEditingAddress { syncAddress() }
+        if finished, let url = state.url {
+            // A new page gets new tries in the background pass.
+            backgroundAttempts[id] = nil
+            scheduleThumbnail(of: id)
+            scheduleBackgroundThumbnails()
+            loadFavicon(of: id, url: url)
+        }
         if finished, !tabs[index].isPrivate, let url = state.url, let profile {
             do {
                 try profile.recordVisit(url: url.absoluteString, title: state.title)
@@ -298,6 +344,225 @@ public final class BrowserModel {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    // MARK: Thumbnails
+
+    private enum ThumbnailMetrics {
+        /// A thumbnail's width in points (about twice a phone's card, so wider cards stay sharp).
+        static let width: CGFloat = 240
+        /// After a load ends or scrolling stops, the page settles this long before its picture.
+        static let settle: Duration = .milliseconds(1500)
+        /// How long the background pass waits for a page that is still loading.
+        static let loadTimeout: Duration = .seconds(15)
+        /// How often waiting code looks again.
+        static let poll: Duration = .milliseconds(250)
+        /// Tries per tab in the background pass (a page that never draws is given up on).
+        static let maxAttempts = 2
+        /// JPEG quality of thumbnails in memory and on disk.
+        static let jpegQuality: CGFloat = 0.7
+        /// Thumbnail files kept on disk (the oldest go first).
+        static let maxFiles = 120
+    }
+
+    /// The picture of a tab's page (nil: none yet).
+    public func thumbnail(of id: UUID) -> PlatformImage? {
+        thumbnails[id]
+    }
+
+    /// The colour a tab's page draws behind its content (nil before it has one).
+    public func pageBackgroundColor(of id: UUID) -> PlatformColor? {
+        hosts[id]?.pageBackgroundColor
+    }
+
+    /// The host drawn behind the shown page for its thumbnail (`BrowserPageView`).
+    public var backgroundRenderHost: (any PageHost)? {
+        guard let id = backgroundRenderTab, id != selectedTabID else { return nil }
+        return hosts[id]
+    }
+
+    /// The tab overview is about to open: picture the shown page as it is now.
+    public func prepareOverview() {
+        if let id = selectedTabID { captureThumbnail(of: id) }
+    }
+
+    /// Waits (at most `timeout`) until every tab that shows a page has a picture taken in this
+    /// launch (`--load-all-tabs`); returns how many have one, of how many.
+    public func waitForThumbnails(timeout: Duration) async -> (ready: Int, total: Int) {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        scheduleBackgroundThumbnails()
+        while clock.now < deadline {
+            let pages = tabs.filter { !$0.isStartPage }
+            if pages.allSatisfy({ freshThumbnails.contains($0.id) }) { break }
+            // The shown page is pictured once it has loaded.
+            if let id = selectedTabID, !freshThumbnails.contains(id), pendingSnapshots[id] == nil,
+                selectedTab?.page.isLoading == false
+            {
+                captureThumbnail(of: id)
+            }
+            try? await Task.sleep(for: ThumbnailMetrics.poll)
+        }
+        let pages = tabs.filter { !$0.isStartPage }
+        return (pages.filter { freshThumbnails.contains($0.id) }.count, pages.count)
+    }
+
+    /// Thumbnails taken in this launch (a picture from disk is shown until the page is pictured
+    /// again).
+    @ObservationIgnored private var freshThumbnails: Set<UUID> = []
+
+    /// Pictures a tab's page now, if it is drawn (the shown one, or the background one).
+    private func captureThumbnail(of id: UUID) {
+        guard capturesThumbnails, let tab = tabs.first(where: { $0.id == id }), !tab.isStartPage,
+            let url = tab.page.url, let host = hosts[id]
+        else { return }
+        pendingSnapshots.removeValue(forKey: id)?.cancel()
+        host.takeSnapshot(width: ThumbnailMetrics.width) { [weak self] image in
+            self?.storeThumbnail(image, of: id, url: url)
+        }
+    }
+
+    /// Pictures a tab once its page has settled (after a load, after scrolling stops).
+    private func scheduleThumbnail(of id: UUID) {
+        guard capturesThumbnails, id == selectedTabID || id == backgroundRenderTab else { return }
+        pendingSnapshots[id]?.cancel()
+        pendingSnapshots[id] = Task { [weak self] in
+            try? await Task.sleep(for: ThumbnailMetrics.settle)
+            guard !Task.isCancelled else { return }
+            self?.pendingSnapshots[id] = nil
+            self?.captureThumbnail(of: id)
+        }
+    }
+
+    /// Keeps a picture as JPEG (small in memory); a non-private tab's also goes to disk, named
+    /// after the page's address, so a relaunch shows it at once.
+    private func storeThumbnail(_ image: PlatformImage?, of id: UUID, url: URL) {
+        guard let image, let tab = tabs.first(where: { $0.id == id }), tab.page.url == url,
+            let jpeg = Self.jpegData(image, quality: ThumbnailMetrics.jpegQuality),
+            let compact = PlatformImage(data: jpeg)
+        else { return }
+        thumbnails[id] = compact
+        freshThumbnails.insert(id)
+        guard !tab.isPrivate, let files = thumbnailFiles, let name = ThumbnailKey.fileName(for: url) else { return }
+        if let old = thumbnailFileOfTab[id], old != name { removeThumbnailFile(old, except: id) }
+        files.write(jpeg, as: name)
+        thumbnailFileOfTab[id] = name
+    }
+
+    /// A tab opened a page pictured in an earlier launch: show that picture until a new one.
+    private func restoreThumbnail(of id: UUID, url: URL) {
+        freshThumbnails.remove(id)
+        guard capturesThumbnails, let tab = tabs.first(where: { $0.id == id }), !tab.isPrivate,
+            let name = ThumbnailKey.fileName(for: url), let data = thumbnailFiles?.read(name),
+            let image = PlatformImage(data: data)
+        else { return }
+        thumbnails[id] = image
+        thumbnailFileOfTab[id] = name
+    }
+
+    /// A closed tab (or one back on the start page) takes its picture and file with it.
+    private func dropThumbnail(of id: UUID) {
+        pendingSnapshots.removeValue(forKey: id)?.cancel()
+        thumbnails[id] = nil
+        freshThumbnails.remove(id)
+        backgroundAttempts[id] = nil
+        if backgroundRenderTab == id { backgroundRenderTab = nil }
+        if let name = thumbnailFileOfTab.removeValue(forKey: id) { removeThumbnailFile(name, except: id) }
+    }
+
+    /// Removes a thumbnail file unless another open tab shows the same page.
+    private func removeThumbnailFile(_ name: String, except id: UUID) {
+        let shared = thumbnailFileOfTab.contains { $0.key != id && $0.value == name }
+        if !shared { thumbnailFiles?.remove(name) }
+    }
+
+    private static func jpegData(_ image: PlatformImage, quality: CGFloat) -> Data? {
+        #if os(macOS)
+            guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else {
+                return nil
+            }
+            return bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality])
+        #else
+            return image.jpegData(compressionQuality: quality)
+        #endif
+    }
+
+    /// Thumbnails were switched on: show the pictures from disk, picture the shown page and
+    /// start the background pass.
+    private func startThumbnails() {
+        for tab in tabs where thumbnails[tab.id] == nil {
+            if let url = tab.page.url { restoreThumbnail(of: tab.id, url: url) }
+        }
+        if let id = selectedTabID { scheduleThumbnail(of: id) }
+        scheduleBackgroundThumbnails()
+    }
+
+    /// Starts the background pass unless it runs or nothing needs it.
+    private func scheduleBackgroundThumbnails() {
+        guard capturesThumbnails, backgroundTask == nil, nextBackgroundTab() != nil else { return }
+        backgroundTask = Task(priority: .utility) { [weak self] in
+            await self?.renderBackgroundThumbnails()
+        }
+    }
+
+    private func stopBackgroundThumbnails() {
+        backgroundTask?.cancel()
+        backgroundTask = nil
+        backgroundRenderTab = nil
+        for task in pendingSnapshots.values { task.cancel() }
+        pendingSnapshots = [:]
+    }
+
+    /// The next tab without a picture from this launch: the shown set's first, then the rest.
+    private func nextBackgroundTab() -> UUID? {
+        let ordered = members(of: shownSet) + tabs.filter { $0.tabSet != shownSet }
+        return ordered.first { tab in
+            tab.id != selectedTabID && !tab.isStartPage && !freshThumbnails.contains(tab.id)
+                && backgroundAttempts[tab.id, default: 0] < ThumbnailMetrics.maxAttempts
+        }?.id
+    }
+
+    /// One tab at a time: its page is drawn behind the shown one until it has loaded and
+    /// settled, then pictured.
+    private func renderBackgroundThumbnails() async {
+        let clock = ContinuousClock()
+        while !Task.isCancelled, capturesThumbnails, let id = nextBackgroundTab() {
+            backgroundAttempts[id, default: 0] += 1
+            let pageHost = self.host(for: id)
+            if pageHost.state.url == nil, let url = tabs.first(where: { $0.id == id })?.page.url {
+                pageHost.load(url)
+            }
+            backgroundRenderTab = id
+            let deadline = clock.now.advanced(by: ThumbnailMetrics.loadTimeout)
+            while !Task.isCancelled, clock.now < deadline, backgroundRenderTab == id,
+                tabs.first(where: { $0.id == id })?.page.isLoading == true
+            {
+                try? await Task.sleep(for: ThumbnailMetrics.poll)
+            }
+            try? await Task.sleep(for: ThumbnailMetrics.settle)
+            guard !Task.isCancelled else { return }
+            if backgroundRenderTab == id, id != selectedTabID, let drawn = hosts[id],
+                let url = tabs.first(where: { $0.id == id })?.page.url
+            {
+                let image = await drawn.snapshot(width: ThumbnailMetrics.width)
+                storeThumbnail(image, of: id, url: url)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        backgroundRenderTab = nil
+        backgroundTask = nil
+    }
+
+    // MARK: Site icons
+
+    /// A page finished loading: fetch its icon (the ones it declares first) unless it is known.
+    private func loadFavicon(of id: UUID, url: URL) {
+        let store = FaviconStore.shared
+        guard !store.hasIcon(for: url), let host = hosts[id] else { return }
+        let isPrivate = tabs.first { $0.id == id }?.isPrivate ?? false
+        host.iconLinks { links in
+            store.load(for: url, isPrivate: isPrivate, links: links, visited: true)
         }
     }
 
@@ -350,7 +615,9 @@ public final class BrowserModel {
         isEditingAddress = false
         suggestions = []
         host(for: id).load(url)
+        restoreThumbnail(of: id, url: url)
         syncAddress()
+        scheduleBackgroundThumbnails()
     }
 
     /// Opens what the address field holds (an address or a search).
@@ -393,6 +660,7 @@ public final class BrowserModel {
         guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         hosts[id]?.stopLoading()
         hosts[id] = nil
+        dropThumbnail(of: id)
         tabs[index] = BrowserTab(id: id, tabSet: tabs[index].tabSet)
         syncAddress()
     }

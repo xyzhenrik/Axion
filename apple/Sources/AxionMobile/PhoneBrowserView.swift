@@ -132,6 +132,8 @@
                     Label(t("Show All Tabs"), systemImage: "square.on.square")
                 } primaryAction: {
                     browser.endEditing()
+                    // The shown page is pictured as it is now, for its card.
+                    browser.prepareOverview()
                     showsOverview = true
                 }
                 moreMenu
@@ -218,7 +220,7 @@
                                 .truncationMode(.middle)
                         }
                     } icon: {
-                        Image(systemName: hit.kind == .bookmark ? "book" : "clock")
+                        FaviconView(address: hit.url, size: 20)
                     }
                 }
             }

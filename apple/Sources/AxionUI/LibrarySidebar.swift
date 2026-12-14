@@ -146,6 +146,8 @@ public struct LibrarySidebar: View {
             ForEach(model.members(of: set)) { tab in
                 TabRow(
                     title: tab.displayTitle(t),
+                    url: tab.page.url,
+                    isPrivate: tab.isPrivate,
                     isStartPage: tab.isStartPage,
                     isLoading: tab.page.isLoading,
                     closeLabel: t("Close Tab"),
@@ -253,10 +255,12 @@ private struct SetRow: View {
     }
 }
 
-/// A tab's row, indented under its set: the site icon (a globe; the start page a star), a
+/// A tab's row, indented under its set: the site's icon (the start page a star), a
 /// close button in its place on hover, the title.
 private struct TabRow: View {
     let title: String
+    let url: URL?
+    let isPrivate: Bool
     let isStartPage: Bool
     let isLoading: Bool
     let closeLabel: String
@@ -279,9 +283,11 @@ private struct TabRow: View {
                     .accessibilityLabel(closeLabel)
                 } else if isLoading {
                     ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: isStartPage ? "star" : "globe")
+                } else if isStartPage {
+                    Image(systemName: "star")
                         .foregroundStyle(.secondary)
+                } else {
+                    FaviconView(url: url, size: 16, isPrivate: isPrivate)
                 }
             }
             .frame(width: 18)

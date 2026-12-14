@@ -13,6 +13,8 @@
     ///   --demo-tabs            open four demo sites as tabs (after any --url)
     ///   --select-tab N         select the n-th tab after launch (1-based)
     ///   --show-tabs            open the tab overview (iPhone) after launch
+    ///   --load-all-tabs        before the overview opens, draw every tab's page in the background
+    ///                          and picture it (waits at most --load-all-tabs-timeout SEC, default 12)
     ///   --quick-access NAME    open a Quick Access sheet: bookmarks, reading-list, history,
     ///                          playlist, downloads, passwords
     ///   --open-settings        open Axion's own Settings screen after launch
@@ -29,6 +31,8 @@
         var demoTabs = false
         var selectTab: Int?
         var showTabs = false
+        var loadAllTabs = false
+        var loadAllTabsTimeout: Double = 12
         var quickAccess: QuickAccessPanel?
         var openSettings = false
         var scrollDemo = false
@@ -62,6 +66,9 @@
                 case "--demo-tabs": demoTabs = true
                 case "--select-tab": selectTab = next().flatMap { Int($0) }
                 case "--show-tabs": showTabs = true
+                case "--load-all-tabs": loadAllTabs = true
+                case "--load-all-tabs-timeout":
+                    loadAllTabsTimeout = next().flatMap(Double.init) ?? loadAllTabsTimeout
                 case "--quick-access": quickAccess = next().flatMap(Self.panel)
                 case "--open-settings": openSettings = true
                 case "--scroll-demo": scrollDemo = true

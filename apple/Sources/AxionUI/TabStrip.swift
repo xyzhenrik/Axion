@@ -6,7 +6,7 @@ import SwiftUI
 /// one. One `GlassEffectContainer` whose blend spacing is below the gap between the capsules,
 /// so they stay apart instead of melting into one blob, while opening or closing a tab still
 /// morphs (`glassEffectID`). The selected tab is regular glass with a faint accent tint, the
-/// others clear glass. Each capsule: site icon (globe; the start page a star; a spinner while
+/// others clear glass. Each capsule: the site's icon (the start page a star; a spinner while
 /// loading), the title cut with "…", a close button on hover and on the selected tab. When a
 /// capsule gets too narrow for a title, the tabs collapse to their icons. No drag, pinning,
 /// previews or overflow scrolling yet.
@@ -44,7 +44,9 @@ public struct TabStrip: View {
                         id: tab.id,
                         namespace: glass,
                         title: tab.displayTitle(t),
-                        symbol: tab.isStartPage ? "star" : "globe",
+                        url: tab.page.url,
+                        isStartPage: tab.isStartPage,
+                        isPrivate: tab.isPrivate,
                         isSelected: tab.id == model.selectedTabID,
                         isLoading: tab.page.isLoading,
                         compact: compact,
@@ -86,7 +88,9 @@ private struct TabCapsule: View {
     let id: UUID
     let namespace: Namespace.ID
     let title: String
-    let symbol: String
+    let url: URL?
+    let isStartPage: Bool
+    let isPrivate: Bool
     let isSelected: Bool
     let isLoading: Bool
     let compact: Bool
@@ -152,10 +156,12 @@ private struct TabCapsule: View {
         ZStack {
             if isLoading {
                 ProgressView().controlSize(.mini)
-            } else {
-                Image(systemName: symbol)
+            } else if isStartPage {
+                Image(systemName: "star")
                     .imageScale(.small)
                     .foregroundStyle(.secondary)
+            } else {
+                FaviconView(url: url, size: 16, isPrivate: isPrivate)
             }
         }
         .frame(width: 18, height: 18)
