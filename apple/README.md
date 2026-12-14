@@ -11,7 +11,7 @@ spec in the local docs).
 
 | Path | What |
 |---|---|
-| `Package.swift` | SwiftPM package, macOS 14+ / iOS 17+ |
+| `Package.swift` | SwiftPM package (tools 6.2, Swift 5 language mode), macOS 26+ / iOS 26+ |
 | `Sources/AxionFFI/` | the generated `axion_ffi.swift` (not committed, made by `build-core.sh`) |
 | `Frameworks/AxionCore.xcframework` | `libaxion_ffi.a` per platform (macOS; with `AXION_APPLE_PLATFORMS` also iOS device and iOS Simulator) + header + module map (not committed) |
 | `Sources/AxionKit/` | Swift wrappers with plain Swift types (`AxionProfile`, `AxionSettings`, `SettingsSchema`, `Shortcut`); the only target importing `AxionFFI` |
@@ -44,8 +44,41 @@ Rules carried over from the Rust side:
   the system's own menu items (Settings, Hide, Quit, Minimize, Full Screen) keep macOS defaults.
 - The page view is behind `PageHost`. `WebKitPageHost` is a **stand-in** so the skeleton can browse;
   the macOS engine (CEF in SwiftUI or WKWebView) is still an open decision (roadmap section 4).
-- System Liquid Glass via `axionGlass(in:)`: `glassEffect` with the macOS 26 SDK on macOS 26,
-  a material otherwise. Forms are never glass.
+- macOS 26 / iOS 26 / iPadOS 26 only (user decision): Liquid Glass and the newest SwiftUI are used
+  directly, with no `#available` checks, `#if compiler` blocks or material fallbacks. Building needs
+  Xcode 26 (the `macos-26` runner).
+
+## Liquid Glass on the Mac (decisions)
+
+The window follows Safari on macOS 26 and Apple's rule that glass belongs to the navigation layer,
+never to content:
+
+- **Window**: `Window` scene with `.windowToolbarStyle(.unified(showsTitle: false))` and
+  `.toolbar(removing: .title)` (the window keeps its title for the Window menu and VoiceOver);
+  the system draws the rounded corners.
+- **Sidebar**: `NavigationSplitView` with the system's floating glass sidebar (`LibrarySidebar`);
+  `.scrollEdgeEffectStyle(.soft, for: .all)` lets rows fade under the panel's edges, a bottom
+  content margin keeps the last row clear of the rounded corners. `--hide-sidebar` starts with
+  the sidebar hidden (`columnVisibility`).
+- **Toolbar**: real toolbar items in system glass groups: Back/Forward (`.navigation`), the Smart
+  Search field (`.principal`, its own glass capsule with `.sharedBackgroundVisibility(.hidden)` so
+  it is not glass on glass, Reload/Stop at its end as in Safari), Bookmark + New Tab, then a
+  `ToolbarSpacer(.fixed)` and Settings. The field's width follows the detail column (so the
+  toolbar never folds items into its overflow menu). Hover and press come from the system.
+- **Tab bar**: `TabStrip` is a `safeAreaBar` at the top of the detail column (the start page
+  scrolls under it with the soft edge effect). One `GlassEffectContainer`; every tab a
+  `glassEffect(.regular/.clear .interactive(), in: .capsule)` with a `glassEffectID` (opening,
+  closing and selecting morph; no animation with Reduce Motion); the selected tab is regular
+  glass with medium-weight text, the others clear glass; close and New Tab are
+  `.buttonStyle(.glass)` circles.
+- **Content**: the start page has no glass (tiles and lists are content); only its background has
+  `backgroundExtensionEffect()` so it continues under the floating sidebar and toolbar. Floating
+  messages (suggestions under the field, the error banner) are `glassEffect(.regular)`.
+- **Settings**: the `Settings` scene with System Settings' layout: sidebar list (search in the
+  sidebar, no sidebar toggle) and grouped `Form` panes.
+- **Accessibility**: Reduce Transparency, Increase Contrast and Reduce Motion are handled by the
+  system glass and styles; the tab bar also drops its animations with Reduce Motion. Selection is
+  not shown by glass alone (text weight and colour, VoiceOver "selected" trait).
 
 ## Iterating without a Mac (CI)
 
@@ -54,8 +87,7 @@ on a GitHub macOS runner. It runs on every push that touches `apple/**` or `crat
 or by hand:
 
 ```sh
-gh workflow run apple-app.yml --ref my-branch                       # macos-15, newest Xcode
-gh workflow run apple-app.yml --ref my-branch -f runner=macos-26    # real Liquid Glass
+gh workflow run apple-app.yml --ref my-branch                       # macos-26, newest Xcode
 gh run list --workflow apple-app.yml --limit 3
 gh run watch RUN_ID
 gh run download RUN_ID -n axion-mac-screenshots -D shots
@@ -66,7 +98,12 @@ Artifacts:
 - `axion-mac-screenshots`: per run `light-main`, `light-settings`, `dark-main`, `dark-settings`,
   `light-page` (example.org loaded) in German and `en-light-settings` in English, and in
   `settings/` one shot per Settings pane (`settings-general`, `settings-tabs`, ...,
-  `settings-advanced-all` with every key listed), light, German. The app draws
+  `settings-advanced-all` with every key listed), light, German, and in `layout/` the window
+  with four tabs (the second selected) at about 1300 and 700 points wide, light and dark
+  (`light-wide-tabs`, `light-narrow-tabs`, `dark-wide-tabs`, `dark-narrow-tabs`), with the sidebar
+  hidden (`light-wide-no-sidebar`, `light-narrow-no-sidebar`) and the narrow start page
+  (`light-narrow-start`). The runner's display can be smaller than the wide window: the in-app
+  snapshots still draw the whole window, the capture log has the frame it got. The app draws
   its own windows (capture mode, no screen-recording permission needed) and quits by itself:
   `NAME-N-TITLE-cgwindow.png` (the window server's image of the window, faithful),
   `NAME-N-TITLE-inapp.png` (`cacheDisplay`, materials and web content may look flat),
@@ -95,7 +132,8 @@ open apple/build/Axion.app
 
 App options (all optional): `--lang de`, `--appearance light|dark`, `--open-settings`,
 `--settings-pane ID` (`general`, `tabs`, `start-page`, ...), `--show-all-keys`,
-`--seed-demo`, `--url URL`, `--capture-dir DIR` (+ `--capture-after S`, `--capture-prefix P`,
+`--seed-demo`, `--url URL` (repeat for more tabs), `--demo-tabs` (four demo sites),
+`--select-tab N`, `--hide-sidebar`, `--window-size WxH` (capture mode), `--capture-dir DIR` (+ `--capture-after S`, `--capture-prefix P`,
 `--capture-linger S`, `--capture-timeout S`; see `LaunchOptions.swift`). The profile lives in `~/Library/Application Support/Axion/Profile`
 unless `AXION_PROFILE_DIR` / `AXION_CONFIG_DIR` point elsewhere (use throwaway ones for tests).
 
@@ -107,8 +145,7 @@ from `AxionIOS/project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGe
 executable cannot be installed on iOS; a generated project keeps nothing hand-edited in git).
 
 - **iPhone** (compact width): Safari's layout. The page fills the screen; the Smart Search field
-  floats at the bottom in a glass capsule (`axionGlass`: `glassEffect` with the iOS 26 SDK on
-  iOS 26, a material before), the toolbar under it (back, forward, Bookmarks, tabs, more). Sheets:
+  floats at the bottom in a glass capsule (`glassEffect`), the toolbar under it (back, forward, Bookmarks, tabs, more). Sheets:
   tab switcher (grid of cards, New Tab, Done), Bookmarks/History (segmented, swipe to delete a
   bookmark), Settings.
 - **iPad** (regular width, also wide Split View): the Mac layout. Sidebar with tabs, Bookmarks
@@ -133,8 +170,7 @@ mode inside the app).
 `crates/axion-ffi/**`, `crates/axion-config/**` or `crates/axion-i18n/**`, or by hand:
 
 ```sh
-gh workflow run apple-ios.yml --ref my-branch                       # macos-15, newest Xcode
-gh workflow run apple-ios.yml --ref my-branch -f runner=macos-26    # iOS 26 SDK: real Liquid Glass
+gh workflow run apple-ios.yml --ref my-branch                       # macos-26, iOS 26 SDK
 gh run list --workflow apple-ios.yml --limit 3
 gh run download RUN_ID -n axion-ios-screenshots -D shots-ios
 gh run download RUN_ID -n axion-ios-build-logs -D logs-ios
@@ -188,7 +224,6 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
 - **Website data**: the stand-in `WebKitPageHost` keeps no website data (non-persistent store), so
   logins do not survive a relaunch. A real browser needs a persistent store per account, plus
   Shields via `WKContentRuleList`; how they map to Axion's accounts is open.
-- **Minimum iOS version**: the package says iOS 17; the roadmap names iOS/iPadOS 27+ for 1.0.0.
 - **Settings presentation on iPad**: a sheet with a pane list for now (as on iPhone); a
   full-screen split view like the Mac's `SettingsRootView` is the alternative.
 
@@ -214,5 +249,7 @@ Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow`
   no recorder yet.
 - Lists, tables and unset optional keys show as read-only text.
 - One window; tab bar without drag, pinning, overflow; no favicons; no tab overview.
+- `backgroundExtensionEffect()` is only on the start page; web pages (an AppKit view) do not
+  extend under the sidebar.
 - Only arm64 slices: `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (no Intel
   Mac, no Intel simulator).
