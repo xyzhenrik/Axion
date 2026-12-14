@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Embedded into axion.exe by build.rs (Windows only). Chromium needs the supportedOS entries to
-     see the real Windows version; per-monitor DPI v2 matches what winit asks for at run time. -->
+<!-- Embedded into axion.exe by build.rs (Windows only), and by tools/package-windows.sh into the
+     packaged axion.exe (CEF's sandbox bootstrap, see crates/axion-winpack). Chromium needs the
+     supportedOS entries to see the real Windows version; per-monitor DPI v2 matches what winit
+     asks for at run time. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>

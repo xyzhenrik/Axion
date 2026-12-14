@@ -1,0 +1,26 @@
+[package]
+name = "axion-winmain"
+description = "axion.dll: the browser as the client DLL of CEF's sandbox bootstrap (Windows; bootstrap.exe, renamed axion.exe, loads it and calls RunWinMain)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# `axion_winmain.dll`; the package renames it to `axion.dll` (the bootstrap loads the DLL named
+# like itself). Not `axion`: its `.pdb` would collide with the `axion` binary's.
+crate-type = ["cdylib"]
+doctest = false
+
+# Only Windows builds the browser into the DLL; elsewhere the library is empty.
+[target.'cfg(windows)'.dependencies]
+axion-app = { path = "../axion-app" }
+axion-engine.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+# The icon and version resource of the Windows executables (build.rs, Windows targets only).
+embed-resource = "3"
+
+[lints]
+workspace = true
