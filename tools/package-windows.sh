@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Axion for Windows on this Linux host (cross, cargo-xwin) and packages it as a folder,
-# a zip and a per-user installer (each with its .sha256): axion.exe, the CEF runtime next to it,
-# the licences. The installer, axion-X.Y.Z-windows-x86_64-setup.exe, is the `axion-setup`
+# a zip and a per-user installer (each with its .sha256): axion.exe and axion.dll, the CEF
+# runtime next to them, the licences. The installer, axion-X.Y.Z-windows-x86_64-setup.exe, is the `axion-setup`
 # program with the folder appended as a tar.gz (see crates/axion-setup): it installs into
 # %LOCALAPPDATA%\Programs\Axion without administrator rights.
 #
@@ -13,8 +13,8 @@
 #                    holds <version>/cef_windows_x86_64 (the layout of third_party/cef).
 #                    Default: $CEF_PATH, else third_party/cef. cargo builds against the same one.
 #   --out DIR        where the artifacts go (default: dist/)
-#   --skip-build     use the existing target/x86_64-pc-windows-msvc/release/axion.exe and
-#                    axion-setup.exe
+#   --skip-build     use the existing target/x86_64-pc-windows-msvc/release/axion.exe,
+#                    axion_winmain.dll and axion-setup.exe
 #   -j N             cargo jobs (default 3; the build runs at nice 19 / idle I/O)
 #
 # Needs: the `x86_64-pc-windows-msvc` rustup target and `cargo-xwin` (its MSVC CRT and Windows
@@ -22,8 +22,12 @@
 # CEF archive once when third_party/cef has none). The C runtime is linked statically
 # (.cargo/config.toml), so no VC++ redistributable is needed.
 #
-# The Chromium sandbox is off on Windows (see docs/roadmap.md, Windows phase 3): CEF 156 only
-# supports it through bootstrap.exe loading the app as a DLL, which Axion is not built as yet.
+# The Chromium sandbox: CEF 156 for Windows sets it up only in its prebuilt bootstrap.exe, which
+# then loads the client DLL named like itself and calls its RunWinMain. So the packaged axion.exe
+# is CEF's bootstrap (given Axion's icon, version, manifest and 8 MiB main-thread stack by
+# crates/axion-winpack, a host tool) and the browser is axion.dll (crates/axion-winmain). The
+# plain axion.exe cargo builds runs without the sandbox; it only lends its resources here.
+# Settings key `hardware.windows_sandbox = false` turns the sandbox off for troubleshooting.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -43,7 +47,7 @@ while [[ $# -gt 0 ]]; do
     --out) out=$2; shift 2 ;;
     --skip-build) skip_build=1; shift ;;
     -j) jobs=$2; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -71,19 +75,27 @@ fi
 if [[ $skip_build -eq 0 ]]; then
   command -v cargo-xwin >/dev/null || { echo "cargo-xwin is missing (cargo install cargo-xwin)" >&2; exit 1; }
   CEF_PATH=$cef_path nice -n 19 ionice -c3 \
-    cargo xwin build --release -p axion-app -p axion-setup --target "$target" -j "$jobs"
+    cargo xwin build --release -p axion-app -p axion-winmain -p axion-setup --target "$target" -j "$jobs"
 fi
 exe=${CARGO_TARGET_DIR:-$root/target}/$target/release/axion.exe
+dll=${CARGO_TARGET_DIR:-$root/target}/$target/release/axion_winmain.dll
 setup_exe=${CARGO_TARGET_DIR:-$root/target}/$target/release/axion-setup.exe
 [[ -f $exe ]] || { echo "missing $exe (build first)" >&2; exit 1; }
+[[ -f $dll ]] || { echo "missing $dll (build first)" >&2; exit 1; }
 [[ -f $setup_exe ]] || { echo "missing $setup_exe (build first)" >&2; exit 1; }
+[[ -f $cef_dir/bootstrap.exe ]] || { echo "missing $cef_dir/bootstrap.exe (the sandbox bootstrap)" >&2; exit 1; }
 
 name=axion-$version-windows-x86_64
 stage=$out/$name
 rm -rf "$stage" "$out/$name.zip" "$out/$name-setup.exe"
 mkdir -p "$stage/locales"
 
-install -m 755 "$exe" "$stage/axion.exe"
+# axion.exe: CEF's sandbox bootstrap dressed as Axion (built for this host, not cross).
+nice -n 19 ionice -c3 cargo run -q --release -p axion-winpack -j "$jobs" -- bootstrap \
+  --bootstrap "$cef_dir/bootstrap.exe" --resources "$exe" --out "$stage/axion.exe"
+chmod 755 "$stage/axion.exe"
+# axion.dll: the browser; the bootstrap loads the DLL named like itself.
+install -m 755 "$dll" "$stage/axion.dll"
 # The CEF runtime: libraries, resources, the SwiftShader fallback, the locales.
 for f in "$cef_dir"/*; do
   case "$(basename "$f")" in
@@ -93,7 +105,8 @@ done
 install -m 644 "$cef_dir"/locales/*.pak "$stage/locales/"
 install -m 644 LICENSE "$stage/LICENSE.txt"
 [[ -f $cef_dir/CREDITS.html ]] && install -m 644 "$cef_dir/CREDITS.html" "$stage/CREDITS-chromium.html"
-# Not shipped: bootstrap*.exe (the sandbox, see above), libcef.lib and the headers (build only).
+# Not shipped: bootstrap*.exe as such (axion.exe is the bootstrap), libcef.lib and the headers
+# (build only).
 
 (cd "$out" && rm -f "$name.zip" && nice -n 19 ionice -c3 zip -q -r -9 "$name.zip" "$name")
 (cd "$out" && sha256sum "$name.zip" > "$name.zip.sha256")

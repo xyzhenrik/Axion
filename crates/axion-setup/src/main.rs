@@ -106,9 +106,15 @@ mod setup {
         let _ = std::fs::remove_dir_all(&old);
         let (reader, program_len) = payload::open(exe)?;
         let written = payload::unpack(reader, &fresh)?;
-        if !fresh.join("axion.exe").is_file() {
+        // axion.exe is CEF's sandbox bootstrap, the browser is axion.dll next to it.
+        if !fresh.join("axion.exe").is_file() || !fresh.join("axion.dll").is_file() {
             let _ = std::fs::remove_dir_all(&fresh);
             return Err(SetupError::NoPayload);
+        }
+        // Chromium's AppContainer-sandboxed processes must be able to read the folder.
+        if let Err(e) = system::grant_app_containers(&fresh) {
+            let _ = std::fs::remove_dir_all(&fresh);
+            return Err(e);
         }
         std::fs::write(fresh.join("axion.ico"), ico::axion())?;
         // The uninstaller: this program without the payload.

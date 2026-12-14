@@ -211,6 +211,30 @@ pub fn create_shortcut(lnk: &Path, target: &Path, icon: &Path, description: &str
     }
 }
 
+/// The account names `icacls` grants read and execute on the program folder: all
+/// AppContainers (`S-1-15-2-1`) and all restricted, "less privileged" AppContainers
+/// (`S-1-15-2-2`). Chromium runs some sandboxed processes (the network service among them) in
+/// such containers; they load `libcef.dll` and read the resources from the program folder, which
+/// a folder in the user's profile does not let them do. CEF's own build sets the same ACL
+/// (`SET_LPAC_ACLS`); Chrome's installer sets both.
+pub const APP_CONTAINER_GRANTS: [&str; 2] = ["*S-1-15-2-1:(OI)(CI)(RX)", "*S-1-15-2-2:(OI)(CI)(RX)"];
+
+/// Lets Chromium's AppContainer-sandboxed processes read `dir` (see [`APP_CONTAINER_GRANTS`]),
+/// with `icacls`, which also hands the inheritable entries down to what is already in it.
+pub fn grant_app_containers(dir: &Path) -> Result<(), SetupError> {
+    use std::os::windows::process::CommandExt as _;
+    /// `CREATE_NO_WINDOW`: no console window flashes up.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new("icacls.exe");
+    command.arg(dir).arg("/grant").args(APP_CONTAINER_GRANTS).arg("/Q").creation_flags(CREATE_NO_WINDOW);
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(SetupError::Win32 { what: "icacls", code: status.code().unwrap_or(-1) as u32 })
+    }
+}
+
 /// A folder from the environment (`LOCALAPPDATA`, `APPDATA`, `TEMP`).
 pub fn env_dir(name: &'static str) -> Result<PathBuf, SetupError> {
     std::env::var_os(name).map(PathBuf::from).ok_or(SetupError::NoEnv(name))
