@@ -5,3 +5,5 @@
 /.build/
 /.swiftpm/
 /build/
+# Generated from AxionIOS/project.yml by XcodeGen.
+/AxionIOS/*.xcodeproj/

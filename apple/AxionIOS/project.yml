@@ -1,0 +1,72 @@
+# XcodeGen spec of the installable iOS/iPadOS app (the generated AxionIOS.xcodeproj is not
+# committed). Generate it on a Mac or in CI:
+#   brew install xcodegen
+#   cd apple/AxionIOS && xcodegen generate
+# The app target holds only the `@main` shell (Sources/); everything else comes from the Swift
+# package one level up (`AxionMobile`, `AxionUI`, `AxionKit`, the Rust core in
+# Frameworks/AxionCore.xcframework, made by scripts/build-core.sh with the ios/ios-sim slices).
+# See apple/README.md, section iOS and iPadOS.
+name: AxionIOS
+options:
+  bundleIdPrefix: org.axionbrowser
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # The core has arm64 slices only (device and Apple-silicon simulator).
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+packages:
+  Axion:
+    path: ..
+targets:
+  AxionIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: Axion
+        product: AxionMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.axionbrowser.Axion
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: Axion
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: "YES"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        CODE_SIGN_STYLE: Automatic
+  # The AxionKit XCTests (the same files as the SwiftPM test target) on the iOS Simulator.
+  AxionKitTestsIOS:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ../Tests/AxionKitTests
+    dependencies:
+      - package: Axion
+        product: AxionKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.axionbrowser.AxionKitTests
+        GENERATE_INFOPLIST_FILE: "YES"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  AxionIOS:
+    build:
+      targets:
+        AxionIOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - AxionKitTestsIOS

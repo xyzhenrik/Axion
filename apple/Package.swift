@@ -10,8 +10,11 @@
 // Targets:
 //   AxionFFI   the generated bindings (nothing hand-written)
 //   AxionKit   Swift wrappers with plain Swift types; the only target that imports AxionFFI
-//   AxionUI    SwiftUI views and view models shared by macOS and (later) iOS/iPadOS
+//   AxionUI    SwiftUI views and view models shared by macOS and iOS/iPadOS
 //   AxionMac   the macOS app (an executable; scripts/bundle-app.sh wraps it into Axion.app)
+//   AxionMobile  the iOS/iPadOS app's views and launch logic (all inside `#if os(iOS)`, so it
+//              is an empty module on macOS). The installable app is the Xcode project made
+//              from AxionIOS/project.yml (XcodeGen); it holds only the `@main` shell.
 
 import PackageDescription
 
@@ -21,6 +24,7 @@ let package = Package(
     products: [
         .library(name: "AxionKit", targets: ["AxionKit"]),
         .library(name: "AxionUI", targets: ["AxionUI"]),
+        .library(name: "AxionMobile", targets: ["AxionMobile"]),
         .executable(name: "AxionMac", targets: ["AxionMac"]),
     ],
     targets: [
@@ -40,6 +44,7 @@ let package = Package(
         ),
         .target(name: "AxionKit", dependencies: ["AxionFFI"]),
         .target(name: "AxionUI", dependencies: ["AxionKit"]),
+        .target(name: "AxionMobile", dependencies: ["AxionKit", "AxionUI"]),
         .executableTarget(name: "AxionMac", dependencies: ["AxionKit", "AxionUI"]),
         .testTarget(name: "AxionKitTests", dependencies: ["AxionKit"]),
     ]
