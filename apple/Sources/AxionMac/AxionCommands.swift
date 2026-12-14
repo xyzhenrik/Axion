@@ -40,15 +40,15 @@ struct AxionCommands: Commands {
             item(t("Add Bookmark"), "bookmark_page", enabled: browser.canReload) { browser.toggleBookmark() }
         }
         CommandMenu(t("Tabs")) {
-            item(t("Show Next Tab"), "next_tab", enabled: browser.tabs.count > 1) { browser.selectNextTab() }
-            item(t("Show Previous Tab"), "previous_tab", enabled: browser.tabs.count > 1) {
+            item(t("Show Next Tab"), "next_tab", enabled: browser.visibleTabs.count > 1) { browser.selectNextTab() }
+            item(t("Show Previous Tab"), "previous_tab", enabled: browser.visibleTabs.count > 1) {
                 browser.selectPreviousTab()
             }
             Divider()
             ForEach(1...8, id: \.self) { number in
                 item(
                     t("Select tab {n}").replacingOccurrences(of: "{n}", with: String(number)),
-                    "select_tab_\(number)", enabled: browser.tabs.count >= number
+                    "select_tab_\(number)", enabled: browser.visibleTabs.count >= number
                 ) {
                     browser.selectTab(number: number)
                 }

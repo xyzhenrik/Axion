@@ -13,7 +13,7 @@
 
         var body: some View {
             NavigationSplitView(columnVisibility: $columns) {
-                LibrarySidebar(model: browser)
+                LibrarySidebar(model: browser, openSettings: { sheet = .settings })
                     .navigationTitle("Axion")
                     .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
             } detail: {

@@ -1,87 +1,284 @@
 import AxionKit
 import SwiftUI
 
-/// A row of the browser sidebar.
+/// A row of the browser sidebar that can be selected: a tab (the selected tab of the shown set).
 public enum SidebarItem: Hashable, Sendable {
     case tab(UUID)
-    case bookmark(Int64)
-    case history(String)
 }
 
-/// The browser sidebar: open tabs, Bookmarks (from the core) and History (recent visits).
+/// The browser sidebar, with the desktop sidebar's content and order
+/// (crates/axion-app/src/browser/screens/sidebar.rs):
+///
+/// - Header (the sidebar column's toolbar): New Tab Group; the system's sidebar toggle.
+/// - "N Tabs": the tabs outside every group, then "Private" (the private tabs) while that set or
+///   the private one is shown, then "Tab Groups" with every group in its own colour. A set's row
+///   is in the accent colour (a group's own colour) on a faint wash while it is shown; its
+///   chevron folds and unfolds its tabs (on hover, and always while folded). Tabs are indented
+///   under their set; the selected one is the list's selection; a close button takes the site
+///   icon's place on hover.
+/// - "Quick Access": Bookmarks, Reading List, History, Playlist, Downloads, Passwords and
+///   Settings, each with its coloured glyph; all but Settings open a panel (`QuickAccessView`).
 public struct LibrarySidebar: View {
     let model: BrowserModel
+    let openSettings: () -> Void
     @Environment(\.localizer) private var t
     @State private var selection: SidebarItem?
+    @State private var panel: QuickAccessPanel?
+    @State private var namingGroup = false
+    @State private var groupName = ""
 
-    public init(model: BrowserModel) {
+    public init(model: BrowserModel, openSettings: @escaping () -> Void) {
         self.model = model
+        self.openSettings = openSettings
     }
 
     public var body: some View {
         List(selection: $selection) {
-            Section(t("Tabs")) {
-                ForEach(model.tabs) { tab in
-                    Label(tab.displayTitle(t), systemImage: tab.isStartPage ? "star" : "globe")
-                        .lineLimit(1)
-                        .tag(SidebarItem.tab(tab.id))
+            Section {
+                setRow(
+                    .normal, title: tabCount, systemImage: "square.on.square", glyphColor: nil, accent: nil)
+                tabRows(.normal)
+            }
+            if model.shownSet == .normal || model.shownSet == .privateTabs {
+                Section {
+                    setRow(
+                        .privateTabs, title: t("Private"), systemImage: "hand.raised.fill",
+                        glyphColor: .purple, accent: nil)
+                    tabRows(.privateTabs)
                 }
             }
-            Section(t("Bookmarks")) {
-                if model.bookmarks.isEmpty {
-                    Text(t("No Bookmarks")).foregroundStyle(.secondary)
-                }
-                ForEach(model.bookmarks) { bookmark in
-                    Label(bookmark.displayTitle, systemImage: "book")
-                        .lineLimit(1)
-                        .help(bookmark.folderPath.isEmpty ? bookmark.url : "\(bookmark.folderPath): \(bookmark.url)")
-                        .tag(SidebarItem.bookmark(bookmark.id))
-                        .contextMenu {
-                            Button(t("Delete")) { model.removeBookmark(bookmark) }
-                        }
+            if !model.groups.isEmpty {
+                Section(t("Tab Groups")) {
+                    ForEach(model.groups) { group in
+                        setRow(
+                            .group(group.id), title: group.name.isEmpty ? t("Untitled Group") : group.name,
+                            systemImage: "square.grid.2x2", glyphColor: nil, accent: group.color.swatch)
+                        tabRows(.group(group.id))
+                    }
                 }
             }
-            Section(t("History")) {
-                ForEach(model.history.prefix(30)) { item in
-                    Label(item.displayTitle, systemImage: "clock")
-                        .lineLimit(1)
-                        .help(item.url)
-                        .tag(SidebarItem.history(item.url))
-                }
+            Section(t("Quick Access")) {
+                quickRow(t("Bookmarks"), "book", .blue) { panel = .bookmarks }
+                quickRow(t("Reading List"), "eyeglasses", .purple) { panel = .readingList }
+                quickRow(t("History"), "clock", .pink) { panel = .history }
+                quickRow(t("Playlist"), "list.and.film", .red) { panel = .playlist }
+                quickRow(t("Downloads"), "arrow.down.circle", .orange) { panel = .downloads }
+                quickRow(t("Passwords"), "key", .yellow) { panel = .passwords }
+                quickRow(t("Settings"), "gearshape", .green, action: openSettings)
             }
         }
         .listStyle(.sidebar)
-        // The rows fade out under the floating glass sidebar's edges instead of being cut off,
-        // and the last row clears the panel's rounded bottom corners.
         .scrollEdgeEffectStyle(.soft, for: .all)
         #if os(macOS)
-            .contentMargins(.bottom, 12, for: .scrollContent)
+            // The floating glass sidebar has rounded corners and no bar at its bottom: this empty
+            // bar gives the list its bottom inset, and the rows fade out under it (the soft scroll
+            // edge effect) instead of being cut by the panel's edge, like the desktop's
+            // bottom fade.
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 14)
+            }
         #endif
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    groupName = ""
+                    namingGroup = true
+                } label: {
+                    Label(t("New Tab Group"), systemImage: "plus.square.on.square")
+                }
+                .help(t("New Tab Group"))
+            }
+        }
+        .alert(t("New Tab Group"), isPresented: $namingGroup) {
+            TextField(t("Group Name"), text: $groupName)
+            Button(t("Create")) { model.newGroup(name: groupName) }
+            Button(t("Cancel"), role: .cancel) {}
+        }
+        .sheet(item: $panel) { kind in
+            QuickAccessView(kind: kind, model: model) { panel = nil }
+                .environment(\.localizer, t)
+        }
         .onChange(of: selection) {
-            open(selection)
+            if case .tab(let id) = selection, id != model.selectedTabID { model.select(id) }
         }
         .onChange(of: model.selectedTabID) {
-            if let id = model.selectedTabID { selection = .tab(id) }
+            selection = model.selectedTabID.map { SidebarItem.tab($0) }
         }
         .onAppear {
-            if let id = model.selectedTabID { selection = .tab(id) }
+            selection = model.selectedTabID.map { SidebarItem.tab($0) }
         }
     }
 
-    private func open(_ item: SidebarItem?) {
-        switch item {
-        case .tab(let id):
-            model.select(id)
-        case .bookmark(let id):
-            if let bookmark = model.bookmarks.first(where: { $0.id == id }),
-                let url = URL(string: bookmark.url)
-            {
-                model.open(url)
+    /// "1 Tab" / "N Tabs": the tabs outside every group.
+    private var tabCount: String {
+        let count = model.members(of: .normal).count
+        let format = count == 1 ? t("{n} Tab") : t("{n} Tabs")
+        return format.replacingOccurrences(of: "{n}", with: String(count))
+    }
+
+    private func setRow(
+        _ set: TabSet, title: String, systemImage: String, glyphColor: Color?, accent: Color?
+    ) -> some View {
+        SetRow(
+            title: title,
+            systemImage: systemImage,
+            glyphColor: glyphColor,
+            accent: accent ?? Color.accentColor,
+            isCurrent: model.shownSet == set,
+            isFolded: model.foldedSets.contains(set),
+            hideLabel: t("Hide Tabs"),
+            showLabel: t("Show Tabs"),
+            show: { model.show(set) },
+            toggleFold: { model.toggleFold(set) })
+    }
+
+    /// A set's tabs, unless it is folded.
+    @ViewBuilder
+    private func tabRows(_ set: TabSet) -> some View {
+        if !model.foldedSets.contains(set) {
+            ForEach(model.members(of: set)) { tab in
+                TabRow(
+                    title: tab.displayTitle(t),
+                    isStartPage: tab.isStartPage,
+                    isLoading: tab.page.isLoading,
+                    closeLabel: t("Close Tab"),
+                    close: { model.close(tab.id) }
+                )
+                .tag(SidebarItem.tab(tab.id))
+                .contextMenu {
+                    Button(t("Close Tab")) { model.close(tab.id) }
+                }
             }
-        case .history(let address):
-            if let url = URL(string: address) { model.open(url) }
-        case nil:
-            break
         }
+    }
+
+    private func quickRow(
+        _ title: String, _ systemImage: String, _ color: Color, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage).foregroundStyle(color)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension TabGroupColor {
+    /// The colour of the group's row and glyph while it is shown.
+    var swatch: Color {
+        switch self {
+        case .blue: .blue
+        case .red: .red
+        case .orange: .orange
+        case .yellow: .yellow
+        case .green: .green
+        case .purple: .purple
+        case .pink: .pink
+        case .grey: .gray
+        }
+    }
+}
+
+/// A tab set's row: its glyph, name (accent while shown) and the fold chevron.
+private struct SetRow: View {
+    let title: String
+    let systemImage: String
+    /// A glyph colour of its own (Private's purple); nil: the label colour, accent while shown.
+    let glyphColor: Color?
+    let accent: Color
+    let isCurrent: Bool
+    let isFolded: Bool
+    let hideLabel: String
+    let showLabel: String
+    let show: () -> Void
+    let toggleFold: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .foregroundStyle(glyphColor ?? (isCurrent ? accent : Color.primary))
+                .frame(width: 18)
+            Text(title)
+                .fontWeight(isCurrent ? .semibold : .regular)
+                .foregroundStyle(isCurrent ? accent : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            if hovered || isFolded {
+                Button(action: toggleFold) {
+                    Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 16, height: 16)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(isFolded ? showLabel : hideLabel)
+                .accessibilityLabel(isFolded ? showLabel : hideLabel)
+            }
+        }
+        .background {
+            if isCurrent {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(accent.opacity(0.12))
+                    .padding(.horizontal, -6)
+                    .padding(.vertical, -3)
+            }
+        }
+        .contentShape(.rect)
+        .onTapGesture(perform: show)
+        .onHover { hovered = $0 }
+        .help(title)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// A tab's row, indented under its set: the site icon (a globe; the start page a star), a
+/// close button in its place on hover, the title.
+private struct TabRow: View {
+    let title: String
+    let isStartPage: Bool
+    let isLoading: Bool
+    let closeLabel: String
+    let close: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ZStack {
+                if hovered {
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 16, height: 16)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(closeLabel)
+                    .accessibilityLabel(closeLabel)
+                } else if isLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: isStartPage ? "star" : "globe")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 18)
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.leading, 14)
+        .onHover { hovered = $0 }
+        .help(title)
+        .accessibilityAction(named: Text(closeLabel), close)
     }
 }

@@ -25,7 +25,7 @@ struct BrowserWindow: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            LibrarySidebar(model: model)
+            LibrarySidebar(model: model, openSettings: { openSettings() })
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
             page
@@ -75,7 +75,7 @@ struct BrowserWindow: View {
 
     /// What is left for the field once the other toolbar groups have their room.
     private var addressWidth: CGFloat {
-        min(max(detailWidth - 300, 160), 640)
+        min(max(detailWidth - 300, 200), 640)
     }
 
     @ToolbarContentBuilder

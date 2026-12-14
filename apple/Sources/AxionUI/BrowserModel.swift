@@ -2,17 +2,48 @@ import AxionKit
 import Foundation
 import Observation
 
+/// A set of tabs, as the desktop sidebar lists them: the tabs outside every group, a tab
+/// group's, or the window's private tabs. The tab bar shows the tabs of one set at a time.
+public enum TabSet: Hashable, Sendable {
+    case normal
+    case group(UUID)
+    case privateTabs
+}
+
+/// A tab group's colour (the desktop's `GroupColor`, in the same order).
+public enum TabGroupColor: Int, CaseIterable, Sendable {
+    case blue, red, orange, yellow, green, purple, pink, grey
+}
+
+/// A tab group. The tab model is local to the app until the core has tabs (FFI).
+public struct TabGroup: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var color: TabGroupColor
+
+    public init(id: UUID = UUID(), name: String, color: TabGroupColor) {
+        self.id = id
+        self.name = name
+        self.color = color
+    }
+}
+
 /// A tab as the chrome shows it. `url == nil` is the start page.
 public struct BrowserTab: Identifiable, Hashable, Sendable {
     public let id: UUID
     public var page: PageState
+    /// The set the tab belongs to.
+    public var tabSet: TabSet
 
-    public init(id: UUID = UUID(), page: PageState = PageState()) {
+    public init(id: UUID = UUID(), page: PageState = PageState(), tabSet: TabSet = .normal) {
         self.id = id
         self.page = page
+        self.tabSet = tabSet
     }
 
     public var isStartPage: Bool { page.url == nil }
+    /// Private tabs leave no history.
+    public var isPrivate: Bool { tabSet == .privateTabs }
 
     public func displayTitle(_ t: Localizer) -> String {
         if !page.title.isEmpty { return page.title }
@@ -26,8 +57,16 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
 @MainActor
 @Observable
 public final class BrowserModel {
+    /// Every tab of the window, of all sets (`visibleTabs`: the shown set's).
     public private(set) var tabs: [BrowserTab] = []
     public var selectedTabID: UUID? = nil
+    public private(set) var groups: [TabGroup] = []
+    /// The set the tab bar shows.
+    public private(set) var shownSet: TabSet = .normal
+    /// Sets whose tabs the sidebar does not list (folded with their row's chevron).
+    public private(set) var foldedSets: Set<TabSet> = []
+    /// The selected tab of each set, so showing a set again selects where it was left.
+    @ObservationIgnored private var selectedInSet: [TabSet: UUID] = [:]
     /// What the address field shows or the user is typing.
     public var addressText = ""
     public var isEditingAddress = false
@@ -72,10 +111,20 @@ public final class BrowserModel {
         return host(for: id)
     }
 
+    /// The shown set's tabs (the tab bar).
+    public var visibleTabs: [BrowserTab] {
+        members(of: shownSet)
+    }
+
+    public func members(of set: TabSet) -> [BrowserTab] {
+        tabs.filter { $0.tabSet == set }
+    }
+
+    /// A new tab in the shown set.
     public func newTab(url: URL? = nil) {
-        let tab = BrowserTab()
+        let tab = BrowserTab(tabSet: shownSet)
         tabs.append(tab)
-        selectedTabID = tab.id
+        setSelection(tab.id)
         if let url {
             open(url)
         } else {
@@ -83,22 +132,82 @@ public final class BrowserModel {
         }
     }
 
+    /// Selects a tab; one of another set shows that set.
     public func select(_ id: UUID) {
-        guard tabs.contains(where: { $0.id == id }) else { return }
-        selectedTabID = id
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        shownSet = tab.tabSet
+        setSelection(id)
         syncAddress()
+    }
+
+    private func setSelection(_ id: UUID) {
+        selectedTabID = id
+        if let tab = tabs.first(where: { $0.id == id }) {
+            selectedInSet[tab.tabSet] = id
+        }
+    }
+
+    /// Shows a set in the tab bar (with the tab selected there last) and lists its tabs; a set
+    /// without tabs gets a new one.
+    public func show(_ set: TabSet) {
+        foldedSets.remove(set)
+        shownSet = set
+        let inSet = members(of: set)
+        if inSet.isEmpty {
+            newTab()
+            return
+        }
+        let remembered = selectedInSet[set].flatMap { id in inSet.first { $0.id == id } }
+        setSelection((remembered ?? inSet[0]).id)
+        syncAddress()
+    }
+
+    /// Folds or unfolds a set's tabs in the sidebar.
+    public func toggleFold(_ set: TabSet) {
+        if foldedSets.contains(set) {
+            foldedSets.remove(set)
+        } else {
+            foldedSets.insert(set)
+        }
+    }
+
+    /// A new tab group with one new tab, shown. An empty name is "Untitled Group" in the UI.
+    public func newGroup(name: String) {
+        let colors = TabGroupColor.allCases
+        let group = TabGroup(
+            name: name.trimmingCharacters(in: .whitespaces), color: colors[groups.count % colors.count])
+        groups.append(group)
+        show(.group(group.id))
+    }
+
+    /// A new private tab, shown.
+    public func newPrivateTab() {
+        shownSet = .privateTabs
+        newTab()
     }
 
     public func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        if let url = tabs[index].page.url { closedTabs.append(url) }
+        let set = tabs[index].tabSet
+        if set != .privateTabs, let url = tabs[index].page.url { closedTabs.append(url) }
         hosts[id]?.stopLoading()
         hosts[id] = nil
         tabs.remove(at: index)
-        if tabs.isEmpty {
-            newTab()
+        if selectedInSet[set] == id { selectedInSet[set] = nil }
+        let left = members(of: set)
+        if left.isEmpty {
+            // An empty group goes away; the last private tab ends private browsing.
+            if case .group(let groupID) = set {
+                groups.removeAll { $0.id == groupID }
+                foldedSets.remove(set)
+            }
+            if set == shownSet || selectedTabID == id {
+                show(.normal)
+            }
         } else if selectedTabID == id {
-            selectedTabID = tabs[min(index, tabs.count - 1)].id
+            // The neighbour in the same set, as the tab bar shows it.
+            let after = tabs[index...].first { $0.tabSet == set }
+            setSelection((after ?? left[left.count - 1]).id)
             syncAddress()
         }
     }
@@ -125,18 +234,20 @@ public final class BrowserModel {
     }
 
     private func selectTab(offset: Int) {
-        guard !tabs.isEmpty, let index = tabs.firstIndex(where: { $0.id == selectedTabID }) else { return }
-        select(tabs[(index + offset + tabs.count) % tabs.count].id)
+        let shown = visibleTabs
+        guard !shown.isEmpty, let index = shown.firstIndex(where: { $0.id == selectedTabID }) else { return }
+        select(shown[(index + offset + shown.count) % shown.count].id)
     }
 
-    /// The n-th tab (1-based); nothing when there are fewer.
+    /// The n-th tab of the shown set (1-based); nothing when there are fewer.
     public func selectTab(number: Int) {
-        guard number >= 1, number <= tabs.count else { return }
-        select(tabs[number - 1].id)
+        let shown = visibleTabs
+        guard number >= 1, number <= shown.count else { return }
+        select(shown[number - 1].id)
     }
 
     public func selectLastTab() {
-        if let last = tabs.last { select(last.id) }
+        if let last = visibleTabs.last { select(last.id) }
     }
 
     /// Asks the address field to take the focus.
@@ -158,7 +269,7 @@ public final class BrowserModel {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].page = state
         if id == selectedTabID, !isEditingAddress { syncAddress() }
-        if finished, let url = state.url, let profile {
+        if finished, !tabs[index].isPrivate, let url = state.url, let profile {
             do {
                 try profile.recordVisit(url: url.absoluteString, title: state.title)
                 history = try profile.recentHistory(limit: 50)
@@ -220,7 +331,7 @@ public final class BrowserModel {
         guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         hosts[id]?.stopLoading()
         hosts[id] = nil
-        tabs[index] = BrowserTab(id: id)
+        tabs[index] = BrowserTab(id: id, tabSet: tabs[index].tabSet)
         syncAddress()
     }
 
