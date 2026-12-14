@@ -1,49 +1,82 @@
 import AxionKit
 import SwiftUI
 
-/// Safari's "Separate" tab bar on Liquid Glass: every tab is a glass capsule in one
-/// `GlassEffectContainer` (so neighbours blend and opening or closing a tab morphs), the
-/// selected tab on regular glass and the others on clear glass, New Tab a glass button at the
-/// end. Hover and press feedback come from the interactive glass. No drag, pinning, previews or
-/// overflow scrolling yet.
+/// Safari's "Separate" tab bar on Liquid Glass (macOS 26): the shown set's tabs as glass
+/// capsules of equal width that fill the row, New Tab as a glass circle right after the last
+/// one. One `GlassEffectContainer` whose blend spacing is below the gap between the capsules,
+/// so they stay apart instead of melting into one blob, while opening or closing a tab still
+/// morphs (`glassEffectID`). The selected tab is regular glass with a faint accent tint, the
+/// others clear glass. Each capsule: site icon (globe; the start page a star; a spinner while
+/// loading), the title cut with "…", a close button on hover and on the selected tab. When a
+/// capsule gets too narrow for a title, the tabs collapse to their icons. No drag, pinning,
+/// previews or overflow scrolling yet.
 public struct TabStrip: View {
     let model: BrowserModel
     @Environment(\.localizer) private var t
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
+    /// The row's width, for the capsules' width.
+    @State private var width: CGFloat = 800
 
     public init(model: BrowserModel) {
         self.model = model
     }
 
+    private enum Metrics {
+        static let height: CGFloat = 30
+        /// The gap between two capsules.
+        static let gap: CGFloat = 6
+        /// Glass shapes closer than this blend; below `gap`, so the capsules stay apart.
+        static let blend: CGFloat = 2
+        /// Below this capsule width the tabs show only their icons.
+        static let compactBelow: CGFloat = 96
+    }
+
     public var body: some View {
-        GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 6) {
-                ForEach(model.tabs) { tab in
+        let tabs = model.visibleTabs
+        let count = CGFloat(max(tabs.count, 1))
+        let tabWidth = (width - Metrics.height - Metrics.gap * count) / count
+        let compact = tabWidth < Metrics.compactBelow
+        GlassEffectContainer(spacing: Metrics.blend) {
+            HStack(spacing: Metrics.gap) {
+                ForEach(tabs) { tab in
                     TabCapsule(
                         id: tab.id,
                         namespace: glass,
                         title: tab.displayTitle(t),
+                        symbol: tab.isStartPage ? "star" : "globe",
                         isSelected: tab.id == model.selectedTabID,
                         isLoading: tab.page.isLoading,
+                        compact: compact,
                         closeLabel: t("Close Tab"),
                         select: { model.select(tab.id) },
-                        close: { model.close(tab.id) })
+                        close: { model.close(tab.id) }
+                    )
+                    // Every capsule takes the same share of the row (all are equally flexible).
+                    .frame(minWidth: 0, maxWidth: .infinity)
                 }
                 Button {
                     model.newTab()
                 } label: {
                     Image(systemName: "plus")
-                        .frame(width: 14, height: 14)
+                        .fontWeight(.medium)
+                        .frame(width: Metrics.height, height: Metrics.height)
+                        .contentShape(.circle)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
+                .buttonStyle(.plain)
+                .glassEffect(Glass.regular.interactive(), in: .circle)
+                .glassEffectID("new-tab", in: glass)
                 .help(t("New Tab"))
                 .accessibilityLabel(t("New Tab"))
             }
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            width = newWidth
+        }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.selectedTabID)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.tabs.map(\.id))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: tabs.map(\.id))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
     }
@@ -53,51 +86,91 @@ private struct TabCapsule: View {
     let id: UUID
     let namespace: Namespace.ID
     let title: String
+    let symbol: String
     let isSelected: Bool
     let isLoading: Bool
+    let compact: Bool
     let closeLabel: String
     let select: () -> Void
     let close: () -> Void
     @State private var hovered = false
 
     var body: some View {
-        ZStack {
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .font(.callout)
-                .fontWeight(isSelected ? .medium : .regular)
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 30)
-            HStack(spacing: 0) {
-                if hovered || isSelected {
-                    Button(action: close) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .frame(width: 10, height: 10)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.mini)
-                    .help(closeLabel)
-                    .accessibilityLabel(closeLabel)
-                }
-                Spacer(minLength: 0)
-                if isLoading {
-                    ProgressView().controlSize(.mini)
-                }
+        content
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .contentShape(.capsule)
+            .glassEffect(glass, in: .capsule)
+            .glassEffectID(id, in: namespace)
+            .onTapGesture(perform: select)
+            .onHover { hovered = $0 }
+            .help(title)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(named: Text(closeLabel), close)
+    }
+
+    private var glass: Glass {
+        isSelected
+            ? Glass.regular.tint(Color.accentColor.opacity(0.12)).interactive()
+            : Glass.clear.interactive()
+    }
+
+    private var showsClose: Bool { hovered || isSelected }
+
+    @ViewBuilder
+    private var content: some View {
+        if compact {
+            // Icon only; the close button takes the icon's place on hover.
+            if hovered {
+                closeButton
+            } else {
+                icon
             }
-            .padding(.horizontal, 4)
+        } else {
+            // Icon and close slot are the same width, so the title stays centred.
+            HStack(spacing: 4) {
+                icon
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .font(.callout)
+                    .fontWeight(isSelected ? .medium : .regular)
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .frame(maxWidth: .infinity)
+                ZStack {
+                    if showsClose { closeButton }
+                }
+                .frame(width: 18, height: 18)
+            }
+            .padding(.horizontal, 8)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 30)
-        .contentShape(.capsule)
-        .glassEffect(isSelected ? Glass.regular.interactive() : Glass.clear.interactive(), in: .capsule)
-        .glassEffectID(id, in: namespace)
-        .onTapGesture(perform: select)
-        .onHover { hovered = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: Text(closeLabel), close)
+    }
+
+    private var icon: some View {
+        ZStack {
+            if isLoading {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: symbol)
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 18, height: 18)
+    }
+
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .frame(width: 18, height: 18)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(closeLabel)
+        .accessibilityLabel(closeLabel)
     }
 }
