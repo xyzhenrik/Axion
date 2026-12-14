@@ -43,7 +43,10 @@ pub use toolbar::{
     toolbar_from_layout,
 };
 pub use watch::{Changed, ConfigWatcher};
-pub use window_state::{MonitorRect, WINDOW_STATE_FILE, WindowState, is_visible};
+pub use window_state::{
+    FitRules, FittedPlacement, MonitorArea, MonitorRect, WINDOW_STATE_FILE, WindowState, fit_placement,
+    is_visible,
+};
 
 /// Errors from reading, parsing or writing configuration files.
 #[derive(Debug, thiserror::Error)]

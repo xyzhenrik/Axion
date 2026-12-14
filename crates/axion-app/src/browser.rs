@@ -7122,6 +7122,7 @@ impl Browser {
             WindowEvent::Focused(focused) => {
                 if focused {
                     self.process.views.set_front(self.window_id());
+                    self.recheck_default_browser_on_focus();
                 }
                 self.frame_focus(focused);
                 if !focused {
@@ -9916,9 +9917,13 @@ struct WindowPlacement {
     position: Option<(i32, i32)>,
 }
 
-/// The remembered window clamped to what is connected now: a size larger than every monitor is
-/// cut down, a position that shows too little of the window on any monitor is dropped (the
-/// window then opens where the platform or `AXION_MONITOR` puts it). `None`: nothing remembered.
+/// The remembered window fitted to what is connected now (`axion_config::fit_placement`): a
+/// size larger than its monitor (or its work area, where the platform reports one) is cut
+/// down, also when the monitor's scale changed since; a position that shows too little of the
+/// window on any monitor is dropped on Linux (the window then opens where the platform or
+/// `AXION_MONITOR` puts it) and replaced by a centred place on the primary monitor on Windows,
+/// where a window reaching past the work area is also moved into it. `None`: nothing
+/// remembered.
 fn restored_placement(
     event_loop: &ActiveEventLoop,
     saved: &axion_config::WindowState,
@@ -9927,50 +9932,51 @@ fn restored_placement(
     if !saved.has_size() {
         return None;
     }
-    let monitors: Vec<_> = event_loop.available_monitors().collect();
-    let rects: Vec<axion_config::MonitorRect> = monitors
+    let primary = event_loop.primary_monitor();
+    let mut monitors: Vec<_> = event_loop.available_monitors().collect();
+    // The primary monitor first: a lost window goes there.
+    if let Some(i) = primary.and_then(|p| monitors.iter().position(|m| *m == p)) {
+        let p = monitors.remove(i);
+        monitors.insert(0, p);
+    }
+    let areas: Vec<axion_config::MonitorArea> = monitors
         .iter()
-        .map(|m| axion_config::MonitorRect {
-            x: m.position().x,
-            y: m.position().y,
-            width: m.size().width,
-            height: m.size().height,
+        .map(|m| {
+            let bounds = axion_config::MonitorRect {
+                x: m.position().x,
+                y: m.position().y,
+                width: m.size().width,
+                height: m.size().height,
+            };
+            #[cfg(windows)]
+            let work = crate::platform::windows::monitor_work_area(m).unwrap_or(bounds);
+            #[cfg(not(windows))]
+            let work = bounds;
+            axion_config::MonitorArea { bounds, work, scale: m.scale_factor() }
         })
         .collect();
-    // Largest monitor in logical pixels bounds the size.
-    let (max_w, max_h) = monitors.iter().fold((0.0_f64, 0.0_f64), |(w, h), m| {
-        let scale = m.scale_factor().max(0.1);
-        (w.max(f64::from(m.size().width) / scale), h.max(f64::from(m.size().height) / scale))
-    });
-    let mut size = (saved.width, saved.height);
-    if max_w > 0.0 && max_h > 0.0 {
-        size = (size.0.min(max_w), size.1.min(max_h));
-    }
-    let min = crate::window_frame::min_inner_size(behavior);
-    size = (size.0.max(min.0), size.1.max(min.1));
-    let position = saved.x.zip(saved.y).filter(|&(x, y)| {
-        let scale = monitors
-            .iter()
-            .find(|m| {
-                let (p, s) = (m.position(), m.size());
-                x >= p.x && y >= p.y && x < p.x + s.width as i32 && y < p.y + s.height as i32
-            })
-            .or(monitors.first())
-            .map_or(1.0, |m| m.scale_factor());
-        let visible = axion_config::is_visible(
-            x,
-            y,
-            (size.0 * scale) as u32,
-            (size.1 * scale) as u32,
-            (f64::from(behavior.min_visible_px) * scale) as u32,
-            &rects,
+    #[cfg(windows)]
+    let frame = crate::platform::windows::system_frame(behavior.decorations);
+    #[cfg(not(windows))]
+    let frame = (0.0, 0.0);
+    let rules = axion_config::FitRules {
+        min_size: crate::window_frame::min_inner_size(behavior),
+        min_visible_px: behavior.min_visible_px,
+        frame,
+        contain: cfg!(windows),
+    };
+    let position = saved.x.zip(saved.y);
+    let fitted = axion_config::fit_placement((saved.width, saved.height), position, &areas, &rules);
+    if fitted.moved {
+        tracing::info!(
+            ?position,
+            to = ?fitted.position,
+            size = ?fitted.size,
+            monitor = ?saved.monitor,
+            "remembered window place is off the monitors or past the work area; fitted"
         );
-        if !visible {
-            tracing::info!(x, y, monitor = ?saved.monitor, "remembered window position is off every monitor; opening at the default place");
-        }
-        visible
-    });
-    Some(WindowPlacement { size, position })
+    }
+    Some(WindowPlacement { size: fitted.size, position: fitted.position })
 }
 
 /// Moves the window onto the monitor named by `AXION_MONITOR` (a substring of its name, e.g.

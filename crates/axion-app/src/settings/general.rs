@@ -48,7 +48,7 @@ pub fn pane() -> Pane {
                 vec![
                     custom("default-browser", tr_mark("Default browser"), default_browser)
                         .rows()
-                        .when(|_, _| cfg!(target_os = "linux"))
+                        .when(|_, _| cfg!(any(target_os = "linux", windows)))
                         .words("standard"),
                     custom("general.language", tr_mark("Language"), language).words("sprache interface"),
                     custom("language-restart", tr_mark("Restart to switch language"), language_restart)
@@ -211,13 +211,16 @@ fn default_browser(ui: &mut Ui<Msg>, ctx: &mut Ctx<'_>) {
         Some(State::Unavailable) => tr("Unknown").to_owned(),
     };
     let row = ui.form_row("default-browser", tr("Default browser"), |ui| value_label(ui, &value));
+    let other = !matches!(view.state, Some(State::Axion));
     match &view.error {
         Some(error) => drop(
             row.subtitle(&tr_fmt!("Axion could not be made the default browser: {reason}", reason = error)),
         ),
+        None if view.handed_to_system && other => {
+            drop(row.subtitle(tr("Choose Axion in Windows Settings to finish.")))
+        }
         None => drop(row),
     }
-    let other = !matches!(view.state, Some(State::Axion));
     if can_change && other && !view.busy {
         ui.form_action_row("make-default", tr("Make Axion the Default Browser"))
             .on_click(Msg::Run(Outcome::MakeDefaultBrowser));

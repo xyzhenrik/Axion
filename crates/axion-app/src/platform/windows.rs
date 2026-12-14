@@ -30,6 +30,47 @@ fn work_area(window: &Window) -> Option<(i32, i32, i32, i32)> {
     Some((r.left, r.top, r.right, r.bottom))
 }
 
+/// The work area of a monitor (without the taskbar), physical pixels.
+pub fn monitor_work_area(monitor: &winit::monitor::MonitorHandle) -> Option<axion_config::MonitorRect> {
+    use winit::platform::windows::MonitorHandleExtWindows as _;
+    let handle = monitor.hmonitor() as windows_sys::Win32::Graphics::Gdi::HMONITOR;
+    if handle.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `handle` is a monitor handle winit got from the system (an unplugged monitor's
+    // stale handle makes the call fail, it is not dereferenced by us); `info` is a properly
+    // sized MONITORINFO with `cbSize` set.
+    if unsafe { GetMonitorInfoW(handle, &mut info) } == 0 {
+        return None;
+    }
+    let r = info.rcWork;
+    Some(axion_config::MonitorRect {
+        x: r.left,
+        y: r.top,
+        width: (r.right - r.left).max(0) as u32,
+        height: (r.bottom - r.top).max(0) as u32,
+    })
+}
+
+/// What the window frame adds around the inner size, logical px (at 96 DPI; it scales with the
+/// monitor): the 1 px border all around with Axion's own frame, Windows' frame with the system
+/// decorations.
+pub fn system_frame(decorations: axion_config::WindowDecorations) -> (f64, f64) {
+    use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+    use windows_sys::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW;
+    if decorations == axion_config::WindowDecorations::Custom {
+        let border = f64::from(2 * RESTORED_BORDER);
+        return (border, border);
+    }
+    let mut rect = RECT { left: 0, top: 0, right: 100, bottom: 100 };
+    // SAFETY: `rect` is a valid RECT the call adjusts in place.
+    if unsafe { AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0, 96) } == 0 {
+        return (0.0, 0.0);
+    }
+    (f64::from(rect.right - rect.left - 100), f64::from(rect.bottom - rect.top - 100))
+}
+
 /// A new window at its default size and place: shrunk to fit the monitor's work area if it is
 /// larger (a 1440 x 900 window at 150 % scale is wider than a 1920 x 1080 screen), and centred
 /// in it. Windows' own default place ignores the taskbar and the window's size.
@@ -66,9 +107,11 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, HTCLIENT, HTMAXBUTTON, TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    GWL_STYLE, GetCursorPos, GetWindowLongW, GetWindowRect, HTCLIENT, HTMAXBUTTON, IsZoomed,
+    NCCALCSIZE_PARAMS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    TITLEBARINFOEX, WM_GETTITLEBARINFOEX, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WS_CAPTION,
 };
 use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows as _};
 use winit::window::WindowAttributes;
@@ -79,6 +122,13 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const MK_LBUTTON: WPARAM = 0x0001;
 /// The subclass id of the frame hook (one per window).
 const FRAME_HOOK_ID: usize = 0x4158_4652; // "AXFR"
+/// The non-client border a restored window with the custom frame keeps on every side, physical
+/// px. Windows 11 shows the snap layouts over the zoom button only for a window that has some
+/// frame all around: with winit's frame (the client area is the whole window but its top pixel)
+/// the hit test answers HTMAXBUTTON and nothing appears, while the same window maximized (which
+/// has a frame, off screen) gets them (seen in the VM, phase 4). DWM draws this pixel as the
+/// window's 1 px border, which it draws there anyway.
+const RESTORED_BORDER: i32 = 1;
 
 /// The window attributes the custom frame needs on Windows: a DWM shadow and the 1 px system
 /// border around the undecorated window, and Windows 11's rounded corners (DWM cuts them: the
@@ -103,6 +153,11 @@ struct FrameHook {
     zoom: Cell<Option<(i32, i32, i32, i32)>>,
     /// The last hit test answer, to log changes only.
     last_hit: Cell<LRESULT>,
+    /// Leaving the non-client area is being tracked (asked once per visit, as Windows Terminal
+    /// does: asking again on every move restarts Windows' own tracking of the hover).
+    tracking: Cell<bool>,
+    /// Axion draws the frame (not the system).
+    custom: bool,
 }
 
 impl FrameHook {
@@ -119,7 +174,8 @@ impl FrameHook {
 ///
 /// With the custom frame it also extends DWM's frame 1 px into the window: without any frame
 /// DWM draws no shadow (winit's undecorated shadow alone gives none). Axion's opaque surface
-/// covers that pixel.
+/// covers that pixel. And a restored window keeps a 1 px frame all around
+/// ([`RESTORED_BORDER`]), without which Windows shows no snap layouts.
 pub fn install_frame_hook(window: &Window, custom: bool) {
     let Some(hwnd) = hwnd_of(window) else { return };
     if custom {
@@ -129,15 +185,60 @@ pub fn install_frame_hook(window: &Window, custom: bool) {
             tracing::debug!("DWM frame not extended: no window shadow");
         }
     }
-    let hook = Box::into_raw(Box::new(FrameHook { zoom: Cell::new(None), last_hit: Cell::new(0) }));
+    let hook = Box::into_raw(Box::new(FrameHook {
+        zoom: Cell::new(None),
+        last_hit: Cell::new(0),
+        tracking: Cell::new(false),
+        custom,
+    }));
     // SAFETY: `hwnd` is this thread's live window; the subclass gets a pointer it owns from
     // now on (freed in `frame_hook` at WM_NCDESTROY, or right here if installing failed).
     if unsafe { SetWindowSubclass(hwnd, Some(frame_hook), FRAME_HOOK_ID, hook as usize) } != 0 {
         tracing::debug!("window frame hook installed");
+        if custom {
+            // The window was sized before the hook was there: its frame is computed again.
+            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            // SAFETY: `hwnd` is this thread's live window; nothing moves, only WM_NCCALCSIZE runs.
+            unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, flags) };
+            keep_client_size(hwnd);
+        }
     } else {
         // SAFETY: not handed over: still ours alone.
         drop(unsafe { Box::from_raw(hook) });
         tracing::debug!("the window frame hook could not be installed");
+    }
+}
+
+/// winit sized the new window for no frame at all (its outer size is the inner size asked
+/// for); the 1 px frame all around takes 2 px of that each way. The window (or, maximized, its
+/// restored size) grows by that, so the inner size is the one asked for and a remembered size
+/// does not shrink with every start.
+fn keep_client_size(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, SW_SHOWNA, SetWindowPlacement, WINDOWPLACEMENT,
+    };
+    let grow = 2 * RESTORED_BORDER;
+    // SAFETY: `hwnd` is this thread's live window; `placement` is a properly sized
+    // WINDOWPLACEMENT (`length` set) and `rect` a valid RECT for the calls to fill in.
+    unsafe {
+        if IsZoomed(hwnd) != 0 {
+            let mut placement =
+                WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if GetWindowPlacement(hwnd, &mut placement) != 0 {
+                placement.rcNormalPosition.right += grow;
+                placement.rcNormalPosition.bottom += grow;
+                // SW_SHOWNA: stays maximized and is not activated (test runs keep the focus).
+                placement.showCmd = SW_SHOWNA as u32;
+                SetWindowPlacement(hwnd, &placement);
+            }
+            return;
+        }
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(hwnd, &mut rect) != 0 {
+            let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let (w, h) = (rect.right - rect.left + grow, rect.bottom - rect.top + grow);
+            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, w, h, flags);
+        }
     }
 }
 
@@ -182,13 +283,34 @@ unsafe extern "system" fn frame_hook(
     let hook = unsafe { &*(data as *const FrameHook) };
     // SAFETY (all DefSubclassProc calls): passes a message for this live window on to winit.
     match msg {
+        // A restored window with the custom frame: the client area is the window but a 1 px
+        // frame all around (winit's own answer, the window but its top pixel, gets no snap
+        // layouts). Maximized (winit fits it to the work area) and fullscreen (no caption
+        // style) stay winit's.
+        WM_NCCALCSIZE
+            if hook.custom
+                && wparam != 0
+                // SAFETY: reads this live window's state and style.
+                && unsafe { IsZoomed(hwnd) } == 0
+                && unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_CAPTION == WS_CAPTION =>
+        {
+            // SAFETY: with wParam TRUE, lParam points to the caller's NCCALCSIZE_PARAMS
+            // (the message's contract); rgrc[0] is the proposed window rectangle, which the
+            // answer turns into the client rectangle.
+            let rect = unsafe { &mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0] };
+            rect.left += RESTORED_BORDER;
+            rect.top += RESTORED_BORDER;
+            rect.right -= RESTORED_BORDER;
+            rect.bottom -= RESTORED_BORDER;
+            0
+        }
         WM_NCHITTEST => {
             let mut hit = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
             if hit == HTCLIENT as LRESULT && hook.on_zoom(client_point(hwnd, lparam)) {
                 hit = HTMAXBUTTON as LRESULT;
             }
             if hook.last_hit.replace(hit) != hit {
-                tracing::debug!(hit, "window frame hit test");
+                tracing::trace!(hit, "window frame hit test");
             }
             hit
         }
@@ -199,14 +321,16 @@ unsafe extern "system" fn frame_hook(
             let (client, buttons) = match msg {
                 WM_NCMOUSEMOVE => {
                     // Windows reports leaving the button (WM_NCMOUSELEAVE) only when asked.
-                    let mut track = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE | TME_NONCLIENT,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    // SAFETY: a properly sized TRACKMOUSEEVENT for this window.
-                    unsafe { TrackMouseEvent(&mut track) };
+                    if !hook.tracking.replace(true) {
+                        let mut track = TRACKMOUSEEVENT {
+                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE | TME_NONCLIENT,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
+                        // SAFETY: a properly sized TRACKMOUSEEVENT for this window.
+                        unsafe { TrackMouseEvent(&mut track) };
+                    }
                     (WM_MOUSEMOVE, 0)
                 }
                 WM_NCLBUTTONUP => (WM_LBUTTONUP, 0),
@@ -243,6 +367,7 @@ unsafe extern "system" fn frame_hook(
             result
         }
         WM_NCMOUSELEAVE => {
+            hook.tracking.set(false);
             unsafe { DefSubclassProc(hwnd, WM_MOUSELEAVE, 0, 0) };
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }

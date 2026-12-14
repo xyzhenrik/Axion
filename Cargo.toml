@@ -36,6 +36,7 @@ axion-store = { path = "crates/axion-store" }
 axion-sync = { path = "crates/axion-sync" }
 axion-ui = { path = "crates/axion-ui" }
 axion-update = { path = "crates/axion-update" }
+axion-setup = { path = "crates/axion-setup" }
 axion-vault = { path = "crates/axion-vault", default-features = false }
 
 accesskit = "0.25"
