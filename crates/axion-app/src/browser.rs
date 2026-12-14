@@ -6963,7 +6963,7 @@ impl Browser {
             return;
         }
         self.app_icon = variant;
-        self.window.set_window_icon(crate::app_icon::window_icon(variant));
+        crate::app_icon::set_icon(&self.window, variant);
         // The About page makes its texture again from the new tile.
         self.about_icon = None;
         if self.onboarding.is_open() {
@@ -9639,6 +9639,8 @@ impl Browser {
             self.idle_skips,
             ui.idle_frames_before_slowing,
             Duration::from_millis(u64::from(ui.idle_check_interval_ms)),
+            ui.idle_frames_before_deep,
+            Duration::from_millis(u64::from(ui.idle_deep_check_interval_ms)),
         )
     }
 

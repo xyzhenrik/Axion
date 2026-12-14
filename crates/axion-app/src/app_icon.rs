@@ -8,7 +8,7 @@
 //! winit has no per-window icon: it stays the installed (light) tile there. See `docs/app-icon.md`.
 
 use axion_config::AppIconStyle;
-use winit::window::Icon;
+use winit::window::{Icon, Window, WindowAttributes};
 
 /// 256 px light tile (the default app icon).
 static LIGHT_PNG: &[u8] = include_bytes!("../../../assets/icons/hicolor/256x256/apps/axion.png");
@@ -52,6 +52,28 @@ pub fn window_icon(variant: Variant) -> Option<Icon> {
     let img = image(variant)?;
     let (w, h) = img.dimensions();
     Icon::from_rgba(img.into_raw(), w, h).inspect_err(|e| tracing::warn!("app icon: {e}")).ok()
+}
+
+/// `attributes` with the app icon: the window icon everywhere, and on Windows also the large
+/// (taskbar, Alt+Tab) icon: winit's window icon only sets the small one there.
+pub fn with_icon(attributes: WindowAttributes, variant: Variant) -> WindowAttributes {
+    let attributes = attributes.with_window_icon(window_icon(variant));
+    #[cfg(windows)]
+    let attributes = {
+        use winit::platform::windows::WindowAttributesExtWindows;
+        attributes.with_taskbar_icon(window_icon(variant))
+    };
+    attributes
+}
+
+/// Changes the icon of a shown window (see [`with_icon`]).
+pub fn set_icon(window: &Window, variant: Variant) {
+    window.set_window_icon(window_icon(variant));
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::WindowExtWindows;
+        window.set_taskbar_icon(window_icon(variant));
+    }
 }
 
 /// The same artwork as pixels (the first-run introduction and the About page show it).
