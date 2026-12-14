@@ -16,6 +16,7 @@ struct AxionMacApp: App {
 
     init() {
         let options = LaunchOptions.current
+        CaptureRunner.prepare(options)
         localizer = options.language.map(Localizer.init(language:)) ?? Localizer.preferred()
         var profile: AxionProfile?
         var openError: String?
@@ -27,22 +28,28 @@ struct AxionMacApp: App {
         } catch {
             openError = error.localizedDescription
         }
+        if options.captureDirectory != nil {
+            let state = profile == nil ? "failed: " + (openError ?? "unknown error") : "open"
+            captureLog("app init: profile " + state)
+        }
         let template = (try? SettingsSchema.load())?.entry("general.search_url")?.defaultValue.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
+        let settingsModel = SettingsModel()
         _browser = State(initialValue: model)
-        _settings = State(initialValue: SettingsModel())
+        _settings = State(initialValue: settingsModel)
+        AppContext.browser = model
+        AppContext.settings = settingsModel
+        AppContext.localizer = localizer
+        if options.captureDirectory != nil {
+            captureLog("app init done: \(model.bookmarks.count) bookmarks, \(model.history.count) history entries")
+        }
     }
 
     var body: some Scene {
         Window("Axion", id: "browser") {
             BrowserWindow(model: browser, openSettingsAtLaunch: options.openSettings)
                 .environment(\.localizer, localizer)
-                .onAppear {
-                    AppearanceOverride.apply(options.appearance)
-                    if let url = options.url { browser.open(url) }
-                    WindowCapture.schedule(options)
-                }
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
@@ -63,9 +70,13 @@ struct AxionMacApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let options = LaunchOptions.current
         // Launched as a bare executable (CI, `swift run`), the process is not a regular app yet.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        AppearanceOverride.apply(options.appearance)
+        if let url = options.url { AppContext.browser?.open(url) }
+        CaptureRunner.start(options)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -81,33 +92,6 @@ enum AppearanceOverride {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         default: break
-        }
-    }
-}
-
-/// `--seed-demo`: a few bookmarks and visits so screenshots of an empty profile show content.
-enum DemoData {
-    static func seed(_ profile: AxionProfile) throws {
-        guard try profile.bookmarks().isEmpty else { return }
-        let bookmarks = [
-            ("https://www.rust-lang.org/", "Rust"),
-            ("https://developer.apple.com/documentation/swiftui", "SwiftUI"),
-            ("https://github.com/", "GitHub"),
-            ("https://en.wikipedia.org/", "Wikipedia"),
-            ("https://news.ycombinator.com/", "Hacker News"),
-            ("https://www.openstreetmap.org/", "OpenStreetMap"),
-        ]
-        for (url, title) in bookmarks {
-            try profile.addBookmark(url: url, title: title)
-        }
-        let visits = [
-            ("https://docs.rs/", "Docs.rs"),
-            ("https://crates.io/", "crates.io: Rust Package Registry"),
-            ("https://www.swift.org/", "Swift.org"),
-            ("https://duckduckgo.com/", "DuckDuckGo"),
-        ]
-        for (url, title) in visits {
-            try profile.recordVisit(url: url, title: title)
         }
     }
 }

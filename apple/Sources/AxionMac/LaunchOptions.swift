@@ -7,10 +7,13 @@ import Foundation
 ///   --open-settings        open the Settings window after launch
 ///   --seed-demo            add demo bookmarks and history to an empty profile
 ///   --url URL              open URL in the first tab
-///   --capture-dir DIR      write window snapshots and `windows.txt` into DIR
+///   --capture-dir DIR      capture mode: draw the windows into PNGs in DIR, log every step to
+///                          stderr and DIR/PREFIX-capture.log, write PREFIX-windows.txt, quit
 ///   --capture-after SEC    when to capture (default 5)
 ///   --capture-prefix NAME  file name prefix of the snapshots (default "shot")
-///   --quit-after-capture
+///   --capture-linger SEC   stay open this long after capturing, for `screencapture` (default 0)
+///   --capture-timeout SEC  exit with status 3 if the capture has not finished (default 90)
+///   --quit-after-capture   accepted for older scripts; the capture mode always quits
 ///   AXION_PROFILE_DIR, AXION_CONFIG_DIR   profile and settings directories (as on Linux)
 struct LaunchOptions: Sendable {
     var language: String?
@@ -21,7 +24,8 @@ struct LaunchOptions: Sendable {
     var captureDirectory: URL?
     var captureAfter: Double = 5
     var capturePrefix = "shot"
-    var quitAfterCapture = false
+    var captureLinger: Double = 0
+    var captureTimeout: Double = 90
     var profileDirectory: URL
     var configDirectory: URL
 
@@ -52,7 +56,9 @@ struct LaunchOptions: Sendable {
             case "--capture-dir": captureDirectory = next().map { URL(fileURLWithPath: $0, isDirectory: true) }
             case "--capture-after": captureAfter = next().flatMap(Double.init) ?? captureAfter
             case "--capture-prefix": capturePrefix = next() ?? capturePrefix
-            case "--quit-after-capture": quitAfterCapture = true
+            case "--capture-linger": captureLinger = next().flatMap(Double.init) ?? captureLinger
+            case "--capture-timeout": captureTimeout = next().flatMap(Double.init) ?? captureTimeout
+            case "--quit-after-capture": break
             default: break  // AppKit's own arguments (-NSDocumentRevisionsDebugMode ...)
             }
             index += 1
