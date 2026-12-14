@@ -58,7 +58,14 @@ public struct StartPage: View {
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(.background)
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        // Content, not navigation: no glass here (HIG). Only the page background continues
+        // under the floating sidebar and the toolbar, so there is no seam behind the glass.
+        .background {
+            Rectangle()
+                .fill(.background)
+                .backgroundExtensionEffect()
+        }
     }
 }
 

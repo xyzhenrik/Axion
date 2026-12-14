@@ -24,8 +24,13 @@ public struct SettingsRootView: View {
                 .tag(section.id)
             }
             .listStyle(.sidebar)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .searchable(text: $model.searchText, placement: .sidebar, prompt: t("Search"))
             .navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 300)
+            #if os(macOS)
+                // System Settings keeps its sidebar: no toggle.
+                .toolbar(removing: .sidebarToggle)
+            #endif
         } detail: {
             if let section = model.selectedSection {
                 SettingsPane(model: model, section: section)

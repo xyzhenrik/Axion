@@ -51,6 +51,12 @@ public struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
+        // The rows fade out under the floating glass sidebar's edges instead of being cut off,
+        // and the last row clears the panel's rounded bottom corners.
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        #if os(macOS)
+            .contentMargins(.bottom, 12, for: .scrollContent)
+        #endif
         .onChange(of: selection) {
             open(selection)
         }
