@@ -70,6 +70,7 @@ mod tests {
                 group: Some(2),
                 pinned: false,
                 set_active: true,
+                history: None,
             }],
             active: 0,
             groups: vec![SessionGroup {

@@ -144,6 +144,9 @@ const MIGRATIONS: &[&str] = &[
     // groups, fold flag and place as one JSON document; the first window stays in
     // `session_tabs`/`session_groups`, so an older build still restores that one
     "CREATE TABLE session_windows (position INTEGER PRIMARY KEY, state TEXT NOT NULL);",
+    // 22: each saved tab's back/forward list (JSON, see `SessionHistory`; empty: none). Older
+    // builds name their columns and leave this one empty
+    "ALTER TABLE session_tabs ADD COLUMN history TEXT NOT NULL DEFAULT '';",
 ];
 
 /// A quick note (the start page's Notes card).
@@ -325,6 +328,22 @@ pub struct SessionTab {
     /// The selected tab of its set (each set remembers one; the window shows the set of the
     /// session's active tab).
     pub set_active: bool,
+    /// Its back/forward list (`None`: only `url`).
+    pub history: Option<SessionHistory>,
+}
+
+/// A saved tab's back/forward list: oldest first, `current` indexes the page shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionHistory {
+    pub entries: Vec<SessionEntry>,
+    pub current: usize,
+}
+
+/// One entry of a [`SessionHistory`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionEntry {
+    pub url: String,
+    pub title: String,
 }
 
 /// Everything the saved session holds, read in one go (see [`Store::read_session_state`]).
@@ -1117,10 +1136,11 @@ impl Store {
         tx.execute("DELETE FROM session_tabs", [])?;
         let mut insert = tx.prepare(
             "INSERT INTO session_tabs
-             (position, url, title, active, last_viewed, group_id, pinned, set_active)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (position, url, title, active, last_viewed, group_id, pinned, set_active, history)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )?;
         for (i, tab) in tabs.iter().enumerate() {
+            let history = tab.history.as_ref().map(|h| h.to_json().to_string()).unwrap_or_default();
             insert.execute(params![
                 i as i64,
                 tab.url,
@@ -1129,7 +1149,8 @@ impl Store {
                 tab.last_viewed,
                 tab.group,
                 tab.pinned,
-                tab.set_active
+                tab.set_active,
+                history
             ])?;
         }
         Ok(())
@@ -1189,7 +1210,7 @@ impl Store {
     /// The saved session's tabs and the active one's index.
     pub fn session(&self) -> Result<(Vec<SessionTab>, usize)> {
         let mut stmt = self.conn.prepare(
-            "SELECT url, title, active, last_viewed, group_id, pinned, set_active
+            "SELECT url, title, active, last_viewed, group_id, pinned, set_active, history
              FROM session_tabs ORDER BY position",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1201,6 +1222,8 @@ impl Store {
                     group: r.get(4)?,
                     pinned: r.get(5)?,
                     set_active: r.get(6)?,
+                    // A list that does not read is left out: the tab still opens its address.
+                    history: SessionHistory::parse(&r.get::<_, String>(7)?),
                 },
                 r.get::<_, bool>(2)?,
             ))
@@ -1957,12 +1980,29 @@ mod tests {
             group: None,
             pinned: url.ends_with("a/"),
             set_active: url.ends_with("b/"),
+            history: url.ends_with("b/").then(|| SessionHistory {
+                entries: vec![
+                    SessionEntry { url: "https://b/1".into(), title: "One \"1\"".into() },
+                    SessionEntry { url: url.into(), title: title.into() },
+                    SessionEntry { url: "https://b/3".into(), title: String::new() },
+                ],
+                current: 1,
+            }),
         };
         let tabs = vec![tab("https://a/", "A"), tab("https://b/", "B")];
         s.save_session(&tabs, 1).unwrap();
         assert_eq!(s.session().unwrap(), (tabs.clone(), 1));
         s.save_session(&tabs[..1], 0).unwrap();
         assert_eq!(s.session().unwrap().0.len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_tab_history_is_left_out() {
+        assert_eq!(SessionHistory::parse(""), None);
+        assert_eq!(SessionHistory::parse("not json"), None);
+        assert_eq!(SessionHistory::parse(r#"{"current": 3, "entries": [["https://a/", "A"]]}"#), None);
+        let h = SessionHistory::parse(r#"{"current": 0, "entries": [["https://a/"]]}"#).unwrap();
+        assert_eq!(h.entries[0].title, "");
     }
 
     #[test]
@@ -1997,6 +2037,7 @@ mod tests {
             group: Some(2),
             pinned: false,
             set_active: true,
+            history: None,
         };
         s.save_session(std::slice::from_ref(&tab), 0).unwrap();
         assert_eq!(s.session().unwrap().0[0].group, Some(2));
@@ -2012,7 +2053,15 @@ mod tests {
     }
 
     fn tab(url: &str, group: Option<u32>, set_active: bool) -> SessionTab {
-        SessionTab { url: url.into(), title: url.into(), last_viewed: 7, group, pinned: false, set_active }
+        SessionTab {
+            url: url.into(),
+            title: url.into(),
+            last_viewed: 7,
+            group,
+            pinned: false,
+            set_active,
+            history: None,
+        }
     }
 
     /// Groups, their tabs, the order, collapsed state, icons, an empty group and the meta

@@ -5,7 +5,7 @@
 use rusqlite::params;
 use serde_json::{Value, json};
 
-use crate::{Result, SessionGroup, SessionTab, Store};
+use crate::{Result, SessionEntry, SessionGroup, SessionHistory, SessionTab, Store};
 
 /// A window of the session besides the first: its tabs and groups (ids are the window's own)
 /// and where it was.
@@ -42,10 +42,14 @@ fn bool_of(value: &Value, key: &str) -> bool {
 
 impl SessionTab {
     pub(crate) fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "url": self.url, "title": self.title, "last_viewed": self.last_viewed,
             "group": self.group, "pinned": self.pinned, "set_active": self.set_active,
-        })
+        });
+        if let (Some(history), Some(map)) = (&self.history, value.as_object_mut()) {
+            map.insert("history".to_owned(), history.to_json());
+        }
+        value
     }
 
     fn from_json(value: &Value) -> Option<Self> {
@@ -56,7 +60,41 @@ impl SessionTab {
             group: value.get("group").and_then(Value::as_u64).and_then(|g| u32::try_from(g).ok()),
             pinned: bool_of(value, "pinned"),
             set_active: bool_of(value, "set_active"),
+            history: value.get("history").and_then(SessionHistory::from_json),
         })
+    }
+}
+
+impl SessionHistory {
+    /// The list as JSON: `{"current": n, "entries": [[url, title], ...]}`.
+    pub(crate) fn to_json(&self) -> Value {
+        let entries: Vec<Value> = self.entries.iter().map(|e| json!([e.url, e.title])).collect();
+        json!({ "current": self.current, "entries": entries })
+    }
+
+    /// A list read back from [`Self::to_json`]; `None` when it is not one or is empty.
+    pub(crate) fn from_json(value: &Value) -> Option<Self> {
+        let entries: Vec<SessionEntry> = value
+            .get("entries")?
+            .as_array()?
+            .iter()
+            .map(|e| {
+                let pair = e.as_array()?;
+                let url = pair.first()?.as_str()?.to_owned();
+                let title = pair.get(1).and_then(Value::as_str).unwrap_or_default().to_owned();
+                Some(SessionEntry { url, title })
+            })
+            .collect::<Option<_>>()?;
+        let current = usize::try_from(value.get("current")?.as_u64()?).ok()?;
+        (current < entries.len()).then_some(Self { entries, current })
+    }
+
+    /// A list from the `session_tabs.history` column (empty: none).
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return None;
+        }
+        serde_json::from_str::<Value>(text).ok().as_ref().and_then(Self::from_json)
     }
 }
 
@@ -162,6 +200,13 @@ mod tests {
             group,
             pinned: group.is_none(),
             set_active: true,
+            history: group.map(|_| SessionHistory {
+                entries: vec![
+                    SessionEntry { url: "https://b.example/old".into(), title: "Old".into() },
+                    SessionEntry { url: url.into(), title: String::new() },
+                ],
+                current: 1,
+            }),
         }
     }
 
