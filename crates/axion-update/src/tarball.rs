@@ -31,6 +31,10 @@ use crate::signature::Verification;
 /// The marker file in the root of a tarball installation.
 pub const MARKER: &str = "axion-install.json";
 
+/// The marker's `kind` when a package manager installed the tree (`packaging/aur`,
+/// `packaging/flatpak`): not a tarball Axion may replace.
+pub const PACKAGE_KIND: &str = "package";
+
 /// `axion-install.json`: written by `tools/package.sh` into the tarball and by this module
 /// after an update. Tarballs of 0.2.0 / 0.3.0 have none; the layout check covers them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

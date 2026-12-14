@@ -43,6 +43,10 @@ pub fn detect(appimage_env: Option<&OsStr>, exe: &Path) -> InstallKind {
         return InstallKind::AppImage { path };
     }
     if let Some(dir) = crate::tarball::detect_dir(exe) {
+        // The same tree installed by a package manager (AUR, Flatpak): it updates it.
+        if crate::tarball::read_marker(&dir).is_some_and(|m| m.kind == crate::tarball::PACKAGE_KIND) {
+            return InstallKind::Other;
+        }
         return InstallKind::Tarball { dir };
     }
     // `<root>/target/<profile>/axion`, with a `.git` in `<root>`.
@@ -66,6 +70,22 @@ pub fn current_exe() -> Option<PathBuf> {
         Some(stripped) => PathBuf::from(stripped),
         None => exe,
     })
+}
+
+/// Whether a package manager owns the installation of `exe` (a marker of kind `package`, see
+/// `packaging/`), or it runs in a Flatpak (`flatpak`): Axion then neither updates itself nor
+/// writes a desktop entry of its own (the package installs one).
+pub fn package_managed(exe: &Path, flatpak: bool) -> bool {
+    flatpak
+        || crate::tarball::detect_dir(exe)
+            .and_then(|dir| crate::tarball::read_marker(&dir))
+            .is_some_and(|m| m.kind == crate::tarball::PACKAGE_KIND)
+}
+
+/// [`package_managed`] for the running executable (`FLATPAK_ID` marks a Flatpak).
+pub fn package_managed_current() -> bool {
+    let flatpak = std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty());
+    current_exe().is_some_and(|exe| package_managed(&exe, flatpak)) || flatpak
 }
 
 /// The kind of the running installation.

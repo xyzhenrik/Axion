@@ -12,6 +12,24 @@ use semver::Version;
 // ---- detection ----
 
 #[test]
+fn a_package_marker_is_not_a_self_updating_tarball() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("axion");
+    std::fs::create_dir_all(root.join("usr/bin")).expect("mkdir");
+    let exe = root.join("usr/bin/axion");
+    std::fs::write(&exe, b"x").expect("write");
+    std::fs::write(root.join("axion-install.json"), br#"{"kind":"tarball","version":"0.4.1"}"#)
+        .expect("marker");
+    assert_eq!(detect(None, &exe), InstallKind::Tarball { dir: root.clone() });
+    assert!(!package_managed(&exe, false));
+    assert!(package_managed(&exe, true), "a Flatpak is always package-managed");
+    std::fs::write(root.join("axion-install.json"), br#"{"kind":"package","version":"0.4.1"}"#)
+        .expect("marker");
+    assert_eq!(detect(None, &exe), InstallKind::Other);
+    assert!(package_managed(&exe, false));
+}
+
+#[test]
 fn appimage_is_recognised_by_its_environment_variable() {
     let dir = tempfile::tempdir().expect("tempdir");
     let image = dir.path().join("Axion.AppImage");

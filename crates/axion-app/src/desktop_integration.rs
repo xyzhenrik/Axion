@@ -278,6 +278,11 @@ pub fn ensure(enabled: bool) {
         tracing::info!("a run on other data than the user's own: the desktop entry and icons are left alone");
         return;
     }
+    // A package (AUR, Flatpak) installs its own entry and icons system-wide.
+    if axion_update::install::package_managed_current() {
+        tracing::debug!("installed by a package manager: no desktop entry of our own");
+        return;
+    }
     let Some(target) = Target::current() else { return };
     if is_up_to_date(&target) {
         return;
