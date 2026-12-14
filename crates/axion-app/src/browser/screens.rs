@@ -540,10 +540,24 @@ impl Browser {
     /// Screen readers (`crate::a11y`): their requests become kit input for the next frame, the
     /// tree of the build that just ran goes to them, and a finished download is announced.
     fn access_after_kit(&mut self) {
+        self.page_access_follow();
+        let page_rect = self.page_access.is_some().then(|| self.page_rect());
         let Some(access) = &mut self.access else { return };
         let actions = access.take_actions();
         if !actions.is_empty() {
             for request in &actions {
+                if let Some(page) = self.page_access.as_mut() {
+                    let view = page.view;
+                    let engine = &mut self.engine;
+                    if page.action(&mut |m: &str, p: &str| engine.devtools_call(view, m, p), request) {
+                        if request.action != accesskit::Action::ScrollIntoView {
+                            // The page takes the keyboard (a focus, a click, new text).
+                            self.kit.blur();
+                            self.engine.set_focus(view, true);
+                        }
+                        continue;
+                    }
+                }
                 if !self.kit.ui().accessibility_action(request) {
                     tracing::debug!(action = ?request.action, "accessibility request not taken");
                 }
@@ -557,13 +571,19 @@ impl Browser {
             access.announce_download(seq, || downloads.borrow().last_finished_text());
         }
         // Nothing below runs (or allocates) unless a screen reader listens or a dump is wanted.
+        let page = self.page_access.as_mut().filter(|p| p.enabled).zip(page_rect).map(|(page, r)| {
+            crate::a11y::PageGraft { page, rect: [r.origin.x, r.origin.y, r.size.x, r.size.y] }
+        });
         let tabs = &self.tabs;
-        access.sync(self.kit.ui_ref(), self.kit.builds(), || {
-            match tabs.active().map(|t| t.title.as_str()).filter(|t| !t.is_empty()) {
+        access.sync(
+            self.kit.ui_ref(),
+            self.kit.builds(),
+            || match tabs.active().map(|t| t.title.as_str()).filter(|t| !t.is_empty()) {
                 Some(title) => tr_fmt!("{title} - Axion", title = title),
                 None => tr("Axion").to_owned(),
-            }
-        });
+            },
+            page,
+        );
     }
 
     fn kit_message(&mut self, msg: Msg) {

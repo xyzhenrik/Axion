@@ -2467,6 +2467,8 @@
 "Toolbar" = "Symbolleiste"
 "Screen reader support" = "Bildschirmleser-Unterstützung"
 "Lets screen readers such as Orca read and operate Axion's own controls. Automatic costs nothing until one is running. Applies to new windows." = "Lässt Bildschirmleser wie Orca die Bedienelemente von Axion vorlesen und bedienen. Automatisch kostet nichts, solange keiner läuft. Gilt für neue Fenster."
+"Read web pages" = "Webseiten vorlesen"
+"Screen readers read and operate the page of the visible tab. It is only prepared while a screen reader is running." = "Bildschirmleser lesen und bedienen die Seite des sichtbaren Tabs. Sie wird nur vorbereitet, solange ein Bildschirmleser läuft."
 "Announce downloads" = "Downloads ansagen"
 "Screen readers say when a download finishes or fails." = "Bildschirmleser sagen an, wenn ein Download fertig ist oder fehlschlägt."
 "Download finished: {file}" = "Download abgeschlossen: {file}"

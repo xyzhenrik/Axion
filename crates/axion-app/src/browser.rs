@@ -102,6 +102,7 @@ mod network;
 mod network_popup;
 mod network_requests;
 mod onboarding;
+mod page_access;
 mod page_context;
 mod page_fullscreen;
 mod page_ime;
@@ -356,6 +357,8 @@ pub struct Browser {
     window: Arc<Window>,
     /// Screen reader support for the window's interface (`crate::a11y`), when on.
     access: Option<crate::a11y::WindowAccess>,
+    /// The visible tab's page for screen readers (`crate::page_access`), while one listens.
+    page_access: Option<crate::page_access::PageAccess>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -971,6 +974,7 @@ impl Browser {
         let mut browser = Self {
             window,
             access,
+            page_access: None,
             surface,
             device,
             queue,
@@ -5125,6 +5129,10 @@ impl Browser {
                 {
                     tracing::trace!(?view, "engine: swipe verdict");
                 }
+                // Page text, and a lot of it: never logged.
+                EngineEvent::PageAccessibility { view, kind, .. } => {
+                    tracing::trace!(?view, ?kind, "engine: page accessibility");
+                }
                 // May hold passkey private keys: never logged.
                 EngineEvent::DevToolsResult { view, id, ok, .. } => {
                     tracing::trace!(?view, id, ok, "engine: DevTools result");
@@ -5338,7 +5346,9 @@ impl Browser {
                 EngineEvent::ScreenshotReady { view, id, png } => self.screenshot_ready(view, id, &png),
                 EngineEvent::ScreenshotFailed { view, id } => self.screenshot_failed(view, id),
                 EngineEvent::DevToolsResult { view, id, ok, result } => {
-                    self.passkeys_devtools_result(view, id, ok, result);
+                    if !self.page_access_devtools_result(view, id, ok, &result) {
+                        self.passkeys_devtools_result(view, id, ok, result);
+                    }
                 }
                 EngineEvent::FaviconFailed { view, url } if self.playlist_thumbnail_failed(view, &url) => {}
                 EngineEvent::FaviconReady { view, url, width, height, rgba }
@@ -5411,7 +5421,15 @@ impl Browser {
                 EngineEvent::ClipboardWrite { view, text, html } => {
                     self.page_clipboard_write(view, text, html)
                 }
+                EngineEvent::PageAccessibility { view, kind, data } => {
+                    if let Some(page) = self.page_access.as_mut().filter(|p| p.view == view) {
+                        page.apply(kind, &data);
+                    }
+                }
                 EngineEvent::Closed { view } => {
+                    if self.page_access.as_ref().is_some_and(|p| p.view == view) {
+                        self.page_access = None;
+                    }
                     self.page_fullscreen_event(page_fullscreen::Event::Gone(view));
                     self.popup_closed(view);
                     self.permissions_closed(view);
@@ -9399,6 +9417,10 @@ impl Browser {
             }
             if let Some(at) = self.now_tick_at {
                 // The Now Playing card's clock runs while its track plays.
+                next = next.min(at.max(now));
+            }
+            if let Some(at) = self.page_access_wake_at() {
+                // A screen reader's page: its scroll position is read again.
                 next = next.min(at.max(now));
             }
             if let Some(at) = self.player.hide_at(&self.config) {

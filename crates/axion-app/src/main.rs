@@ -81,6 +81,7 @@ mod network;
 mod now_playing;
 mod nwtrace;
 mod onboarding;
+mod page_access;
 mod page_color;
 mod page_ime;
 mod page_menu;

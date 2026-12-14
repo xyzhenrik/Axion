@@ -143,6 +143,12 @@ pub fn pane() -> Pane {
                         "Lets screen readers such as Orca read and operate Axion's own controls. Automatic costs nothing until one is running. Applies to new windows.",
                     ))
                     .words("orca screen reader at-spi accessibility bildschirmleser vorlesen"),
+                    switch(tr_mark("Read web pages"), bind!(preferences.accessibility.page_content))
+                        .help(tr_mark(
+                            "Screen readers read and operate the page of the visible tab. It is only prepared while a screen reader is running.",
+                        ))
+                        .when(|c, _| c.preferences.accessibility.enabled != AssistiveTech::Off)
+                        .words("orca screen reader web page content webseite inhalt vorlesen"),
                     switch(tr_mark("Announce downloads"), bind!(preferences.accessibility.announce_downloads))
                         .help(tr_mark("Screen readers say when a download finishes or fails."))
                         .when(|c, _| c.preferences.accessibility.enabled != AssistiveTech::Off)
