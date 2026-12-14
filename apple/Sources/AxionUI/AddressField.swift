@@ -7,9 +7,12 @@ public struct AddressField: View {
     @Bindable var model: BrowserModel
     @Environment(\.localizer) private var t
     @FocusState private var focused: Bool
+    /// The capsule's height (30 in the Mac toolbar; taller on touch screens).
+    let height: CGFloat
 
-    public init(model: BrowserModel) {
+    public init(model: BrowserModel, height: CGFloat = 30) {
         self.model = model
+        self.height = height
     }
 
     public var body: some View {
@@ -21,6 +24,12 @@ public struct AddressField: View {
             TextField(t("Search or enter website name"), text: $model.addressText)
                 .textFieldStyle(.plain)
                 .focused($focused)
+                #if os(iOS)
+                    .keyboardType(.webSearch)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                #endif
                 .onSubmit {
                     model.submitAddress()
                     focused = false
@@ -34,7 +43,7 @@ public struct AddressField: View {
                 .accessibilityLabel(t("Search or enter website name"))
         }
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: height)
         .background(Color.primary.opacity(0.07), in: Capsule())
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)

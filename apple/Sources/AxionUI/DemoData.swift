@@ -2,9 +2,10 @@ import AxionKit
 
 /// `--seed-demo`: bookmarks (the start page's Favourites and the sidebar's Bookmarks) and
 /// history (Recently Visited, the sidebar's History) for an empty profile, so screenshots show
-/// real-looking content. A profile that has bookmarks already is left alone.
-enum DemoData {
-    static let bookmarks = [
+/// real-looking content. A profile that has bookmarks already is left alone. Shared by the
+/// macOS and iOS/iPadOS apps.
+public enum DemoData {
+    public static let bookmarks = [
         ("https://www.apple.com/", "Apple"),
         ("https://www.rust-lang.org/", "Rust"),
         ("https://developer.apple.com/documentation/swiftui", "SwiftUI"),
@@ -20,7 +21,7 @@ enum DemoData {
     ]
 
     /// Pages and how often they were visited; the last one is the newest visit.
-    static let visits = [
+    public static let visits = [
         ("https://docs.rs/", "Docs.rs", 3),
         ("https://crates.io/", "crates.io: Rust Package Registry", 2),
         ("https://www.swift.org/documentation/", "Swift Documentation", 1),
@@ -33,7 +34,7 @@ enum DemoData {
         ("https://en.wikipedia.org/wiki/Web_browser", "Web browser - Wikipedia", 1),
     ]
 
-    static func seed(_ profile: AxionProfile) throws {
+    public static func seed(_ profile: AxionProfile) throws {
         guard try profile.bookmarks().isEmpty else { return }
         for (url, title) in bookmarks {
             try profile.addBookmark(url: url, title: title)

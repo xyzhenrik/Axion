@@ -8,6 +8,23 @@ import SwiftUI
     public typealias PlatformView = UIView
 #endif
 
+/// The selected tab's content: the start page, or the page host's view.
+public struct BrowserPageView: View {
+    let model: BrowserModel
+
+    public init(model: BrowserModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
+            PageHostView(host: host)
+        } else {
+            StartPage(model: model)
+        }
+    }
+}
+
 /// What the page's state looks like to the chrome.
 public struct PageState: Hashable, Sendable {
     public var url: URL?

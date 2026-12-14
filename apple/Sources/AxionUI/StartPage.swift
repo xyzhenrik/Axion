@@ -85,11 +85,16 @@ private struct FavoriteTile: View {
 }
 
 /// A letter tile standing in for a site icon (favicons come with the engine decision).
-struct Monogram: View {
+public struct Monogram: View {
     let text: String
     let size: CGFloat
 
-    var body: some View {
+    public init(text: String, size: CGFloat) {
+        self.text = text
+        self.size = size
+    }
+
+    public var body: some View {
         let cleaned = text.hasPrefix("www.") ? String(text.dropFirst(4)) : text
         let letter = cleaned.first.map { String($0).uppercased() } ?? "?"
         RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)

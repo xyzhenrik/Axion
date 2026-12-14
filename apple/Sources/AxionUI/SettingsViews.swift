@@ -36,19 +36,27 @@ public struct SettingsRootView: View {
                 ContentUnavailableView(t("Settings"), systemImage: "gearshape")
             }
         }
-        .frame(minWidth: 760, minHeight: 520)
+        #if os(macOS)
+            .frame(minWidth: 760, minHeight: 520)
+        #endif
         .onAppear { model.reloadFromDisk() }
     }
 }
 
 /// One pane: its boxes, the keyboard shortcuts on Keyboard, and on Advanced the keys without a
-/// written label behind "Show All Keys".
-struct SettingsPane: View {
+/// written label behind "Show All Keys". Shared by the macOS Settings window and the iOS/iPadOS
+/// Settings sheet.
+public struct SettingsPane: View {
     @Bindable var model: SettingsModel
     let section: SettingSection
     @Environment(\.localizer) private var t
 
-    var body: some View {
+    public init(model: SettingsModel, section: SettingSection) {
+        self.model = model
+        self.section = section
+    }
+
+    public var body: some View {
         Form {
             if let error = model.storeError {
                 Section {
@@ -347,10 +355,14 @@ private struct TextRow: View {
 }
 
 /// A coloured squircle with a system symbol, as in System Settings' sidebar.
-struct SectionIcon: View {
+public struct SectionIcon: View {
     let section: String
 
-    var body: some View {
+    public init(section: String) {
+        self.section = section
+    }
+
+    public var body: some View {
         let style = Self.style(section)
         Image(systemName: style.symbol)
             .font(.system(size: 11, weight: .semibold))
