@@ -64,6 +64,13 @@
 
 ### Fixed
 
+- Windows: downloads were cancelled because the file chooser only existed for Linux's desktop
+  portal. Save dialogs, `<input type=file>` (one file, several files, folders) and Axion's own
+  pickers now use the native Windows file dialogs. On any system without a file dialog, a
+  download that should ask saves under its suggested name in the download folder and opens the
+  downloads list instead of being cancelled (Settings › General › "Save to the download folder
+  when there is no file dialog", `downloads.save_without_dialog`).
+
 - Ctrl+scroll (and a touchpad pinch) over a chart, map or editor that zooms itself (TradingView,
   maps, design tools) zoomed the whole page instead. The page now gets the wheel event first, as in
   Chromium, and Axion zooms the page only when the page did not use the event, per event: over

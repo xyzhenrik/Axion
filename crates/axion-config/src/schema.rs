@@ -1371,6 +1371,10 @@ pub struct Downloads {
     pub directory: String,
     /// Ask where to save each file instead of saving it straight to `directory`.
     pub ask_where_to_save: bool,
+    /// Without a file dialog (no desktop portal, no native dialog) a download that should ask
+    /// is saved under its suggested name in the download folder instead of being cancelled; the
+    /// downloads list opens so the user sees where it went.
+    pub save_without_dialog: bool,
     /// Open "safe" files (images, PDFs, text, audio, video) once they finished downloading.
     pub open_safe_files: bool,
     pub remove_list_items: RemoveDownloads,
@@ -1388,6 +1392,7 @@ impl Default for Downloads {
         Self {
             directory: String::new(),
             ask_where_to_save: true,
+            save_without_dialog: true,
             open_safe_files: false,
             remove_list_items: RemoveDownloads::Manually,
             list_limit: 500,

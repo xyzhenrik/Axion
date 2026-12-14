@@ -13,7 +13,9 @@ use axion_store::{Store, StoredDownload};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+#[cfg(not(windows))]
 use zbus::blocking::{Connection, MessageIterator};
+#[cfg(not(windows))]
 use zbus::zvariant::{OwnedValue, Value};
 
 use axion_i18n::{tr, tr_fmt};
@@ -23,7 +25,9 @@ use crate::history::{day_label, local_date};
 use crate::url::display_host;
 
 const DAY_SECONDS: i64 = 24 * 60 * 60;
+#[cfg_attr(windows, allow(dead_code))]
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
+#[cfg_attr(windows, allow(dead_code))]
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 #[cfg(all(not(test), target_os = "linux"))]
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
@@ -950,6 +954,7 @@ pub(crate) fn file_uri(path: &Path) -> String {
 }
 
 /// The path of a `file://` URI.
+#[cfg_attr(windows, allow(dead_code))]
 fn uri_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
@@ -991,6 +996,7 @@ pub enum Choose {
 
 /// The XDG desktop portal's file chooser (`FileChooser.OpenFile`, for a folder with
 /// `directory`). Blocks until the user picks one (`Some`) or cancels (`None`).
+#[cfg(not(windows))]
 pub fn choose_portal(title: &str, what: Choose) -> zbus::Result<Option<PathBuf>> {
     let connection = Connection::session()?;
     let token = format!("axion_choose_{}", std::process::id());
@@ -1106,6 +1112,7 @@ pub fn choose_portal(title: &str, what: Choose) -> zbus::Result<Option<PathBuf>>
 
 /// The XDG desktop portal's save dialog (`FileChooser.SaveFile`) for a file called `name`,
 /// starting in `folder`. Blocks until the user picks a path (`Some`) or cancels (`None`).
+#[cfg(not(windows))]
 pub fn choose_save_portal(title: &str, name: &str, folder: &Path) -> zbus::Result<Option<PathBuf>> {
     let connection = Connection::session()?;
     let token = format!("axion_save_{}", std::process::id());
@@ -1145,6 +1152,69 @@ pub fn choose_save_portal(title: &str, name: &str, folder: &Path) -> zbus::Resul
         Value::Str(uri) => uri_path(uri.as_str()),
         _ => None,
     }))
+}
+
+/// Windows: the same pickers as the native Common Item Dialog (`platform::filedialog`).
+#[cfg(windows)]
+pub fn choose_portal(title: &str, what: Choose) -> zbus::Result<Option<PathBuf>> {
+    use crate::platform::filedialog::{Filter, Kind, Spec, run};
+    let (kind, filters): (Kind, Vec<(&str, &[&str])>) = match what {
+        Choose::Folder => (Kind::Folder, Vec::new()),
+        Choose::Image => (
+            Kind::Open,
+            vec![(
+                tr("Images and videos"),
+                &["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.avif", "*.bmp", "*.mp4", "*.webm"][..],
+            )],
+        ),
+        Choose::Photo => (
+            Kind::Open,
+            vec![(tr("Images"), &["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.avif", "*.bmp"][..])],
+        ),
+        Choose::Bookmarks => (Kind::Open, vec![(tr("Bookmark files"), &["*.html", "*.htm", "*.json"][..])]),
+        Choose::History => (Kind::Open, vec![(tr("History files"), &["*.json", "*.csv"][..])]),
+        Choose::PasswordFile => (Kind::Open, vec![(tr("Password exports"), &["*.csv", "*.json"][..])]),
+        Choose::ExtensionPackage => (Kind::Open, vec![(tr("Extension packages"), &["*.crx", "*.zip"][..])]),
+        Choose::WireGuardConfig => (Kind::Open, vec![(tr("WireGuard configs"), &["*.conf", "*.txt"][..])]),
+    };
+    let spec = Spec {
+        kind,
+        title: title.to_owned(),
+        name: String::new(),
+        folder: None,
+        filters: filters
+            .into_iter()
+            .map(|(label, globs)| Filter {
+                label: label.to_owned(),
+                globs: globs.iter().map(|g| (*g).to_owned()).collect(),
+            })
+            .collect(),
+        all_files: if kind == Kind::Folder { String::new() } else { tr("All files").to_owned() },
+    };
+    run(&spec).map(|paths| paths.into_iter().next()).map_err(zbus::Error::Failure)
+}
+
+/// Windows: the native save dialog for a file called `name`, starting in `folder`.
+#[cfg(windows)]
+pub fn choose_save_portal(title: &str, name: &str, folder: &Path) -> zbus::Result<Option<PathBuf>> {
+    use crate::platform::filedialog::{Filter, Kind, Spec, extension_of, run};
+    let filters = extension_of(name)
+        .map(|ext| {
+            vec![Filter {
+                label: tr_fmt!("{ext} file", ext = ext.to_ascii_uppercase()),
+                globs: vec![format!("*.{ext}")],
+            }]
+        })
+        .unwrap_or_default();
+    let spec = Spec {
+        kind: Kind::Save,
+        title: title.to_owned(),
+        name: name.to_owned(),
+        folder: folder.is_dir().then(|| folder.to_path_buf()),
+        filters,
+        all_files: tr("All files").to_owned(),
+    };
+    run(&spec).map(|paths| paths.into_iter().next()).map_err(zbus::Error::Failure)
 }
 
 /// Total size of the files under `dir` (0 if it doesn't exist).

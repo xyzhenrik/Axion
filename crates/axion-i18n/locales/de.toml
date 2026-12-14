@@ -1130,6 +1130,8 @@
 "Choose Folder" = "Ordner wählen"
 "Save File" = "Datei speichern"
 "Supported files" = "Unterstützte Dateien"
+"All files" = "Alle Dateien"
+"{ext} file" = "{ext}-Datei"
 
 # crates/axion-app/src/interstitial.rs
 "The authority that issued the certificate of {host} has revoked it. Do not trust this site." = "Die Stelle, die das Zertifikat von {host} ausgestellt hat, hat es widerrufen. Vertraue dieser Website nicht."
@@ -2476,3 +2478,6 @@
 "{title} - Axion" = "{title} - Axion"
 "Move focus between page and controls" = "Fokus zwischen Seite und Bedienelementen wechseln"
 "Minimize" = "Minimieren"
+
+# crates/axion-app/src/settings/general.rs
+"Save to the download folder when there is no file dialog" = "Im Download-Ordner speichern, wenn es keinen Dateidialog gibt"

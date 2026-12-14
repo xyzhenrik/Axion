@@ -17,7 +17,7 @@ use crate::dialogs::{
     ButtonSpec, ChoiceSpec, DialogQueue, FieldSpec, FloodGuard, SheetAction, SheetView, Tone, cut_message,
     origin_host,
 };
-use crate::filechooser::{self, Chosen};
+use crate::filechooser::{self, Answer};
 use crate::interstitial::{HttpsState, certificate_texts};
 
 /// Questions the browser asks itself (HTTPS-only's "no HTTPS" page) have ids of their own.
@@ -51,7 +51,7 @@ pub(super) struct DialogsUi {
     queue: DialogQueue<Pending>,
     shown: Option<(ViewId, DialogId)>,
     flood: HashMap<ViewId, FloodGuard>,
-    choosers: Vec<(ViewId, DialogId, Receiver<Chosen>)>,
+    choosers: Vec<(ViewId, DialogId, Receiver<Answer>)>,
     waker: Option<axion_engine::cef::Waker>,
     /// Failed logins per (view, host, realm): (window start, asks).
     auth_asks: HashMap<(ViewId, String, String), (Instant, u32)>,
@@ -493,7 +493,11 @@ impl Browser {
 
     fn open_file_chooser(&mut self, view: ViewId, id: DialogId, request: FileChooserRequest) {
         tracing::info!(?view, mode = ?request.mode, "file chooser");
-        let receiver = filechooser::spawn(request, self.dialogs.waker.clone());
+        let receiver = filechooser::spawn(
+            request,
+            self.config.downloads.save_without_dialog,
+            self.dialogs.waker.clone(),
+        );
         self.dialogs.choosers.push((view, id, receiver));
     }
 
@@ -633,12 +637,17 @@ impl Browser {
             }
             Err(TryRecvError::Empty) => true,
             Err(TryRecvError::Disconnected) => {
-                done.push((*view, *id, None));
+                done.push((*view, *id, Answer { chosen: None, fallback: false }));
                 false
             }
         });
-        for (view, id, chosen) in done {
-            self.engine.answer_dialog(view, id, DialogAnswer::Files(chosen));
+        for (view, id, answer) in done {
+            self.engine.answer_dialog(view, id, DialogAnswer::Files(answer.chosen));
+            // No file dialog here: the file goes to the suggested path, and the downloads list
+            // opens so the user sees where it went.
+            if answer.fallback && !self.downloads_ui.popover && !self.downloads_ui.sheet {
+                self.toggle_downloads_popover();
+            }
         }
     }
 

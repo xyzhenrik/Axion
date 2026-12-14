@@ -1041,6 +1041,8 @@
 "Choose Folder" = ""
 "Save File" = ""
 "Supported files" = ""
+"All files" = "すべてのファイル"
+"{ext} file" = "{ext} ファイル"
 
 # crates/axion-app/src/interstitial.rs
 "The authority that issued the certificate of {host} has revoked it. Do not trust this site." = ""
@@ -1277,3 +1279,6 @@
 
 # crates/axion-app/src/session_guard.rs
 "Session: not restored yet (database busy), saving paused" = ""
+
+# crates/axion-app/src/settings/general.rs
+"Save to the download folder when there is no file dialog" = "ファイルダイアログがない場合はダウンロードフォルダに保存"

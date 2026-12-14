@@ -76,6 +76,10 @@ pub fn pane() -> Pane {
                         .rows()
                         .words("folder"),
                     switch(tr_mark("Ask where to save each file"), bind!(downloads.ask_where_to_save)),
+                    switch(
+                        tr_mark("Save to the download folder when there is no file dialog"),
+                        bind!(downloads.save_without_dialog),
+                    ),
                     popup(
                         tr_mark("Remove download list items"),
                         bind!(downloads.remove_list_items),

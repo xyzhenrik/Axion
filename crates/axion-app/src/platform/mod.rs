@@ -6,6 +6,8 @@
 pub mod activation;
 pub mod clipboard;
 pub mod dragout;
+#[cfg(windows)]
+pub mod filedialog;
 #[cfg(target_os = "linux")]
 pub mod gestures;
 #[cfg(target_os = "linux")]
