@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::memory::{kilobytes, parent_of};
+#[cfg(not(windows))]
+use crate::memory::kilobytes;
+use crate::memory::parent_of;
 
 /// What a process is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +90,7 @@ pub fn classify(cmdline: &str, is_root: bool) -> (ProcessKind, String) {
 
 /// What a process that was forked from a zygote is: the GPU process (it has a Viz compositor
 /// or GPU main thread), a utility when its zygote is the unsandboxed one, else a renderer.
+#[cfg_attr(windows, allow(dead_code, reason = "Linux (/proc) only"))]
 pub fn classify_forked(thread_names: &[String], zygote_unsandboxed: bool) -> ProcessKind {
     if thread_names.iter().any(|n| n.starts_with("VizCompositorTh") || n.starts_with("CrGpuMain")) {
         ProcessKind::Gpu
@@ -109,6 +112,7 @@ pub struct Stat {
 
 /// Parses `pid (comm) state ppid ... utime stime ... num_threads`; comm may contain anything,
 /// so the fields start after the last `)`.
+#[cfg_attr(windows, allow(dead_code, reason = "Linux (/proc) only"))]
 pub fn parse_stat(stat: &str) -> Option<Stat> {
     let parent = parent_of(stat)?;
     let rest = &stat[stat.rfind(')')? + 1..];
@@ -138,6 +142,7 @@ pub struct ProcessSampler {
     at: Option<Instant>,
 }
 
+#[cfg(not(windows))]
 struct Raw {
     stat: Stat,
     cmdline: String,
@@ -146,6 +151,44 @@ struct Raw {
 }
 
 impl ProcessSampler {
+    /// Windows: the tree from `crate::win`; memory is the private working set, the kind comes
+    /// from the command line (no zygotes on Windows), `comm` stays empty (renderers mark their
+    /// tab by thread name only on Linux).
+    #[cfg(windows)]
+    pub fn sample(&mut self, root: u32) -> Vec<ProcessInfo> {
+        let now = Instant::now();
+        let elapsed = self.at.map(|t| now.duration_since(t));
+        let processes = crate::win::tree(root);
+        let mut out: Vec<ProcessInfo> = processes
+            .iter()
+            .map(|p| {
+                let (kind, detail) = classify(&crate::win::command_line(p.pid), p.pid == root);
+                // Kept in hundredths of a second, as `/proc`'s ticks.
+                let ticks = (p.cpu_seconds * f64::from(TICKS_PER_SECOND)) as u64;
+                let cpu = match (elapsed, self.last.get(&p.pid)) {
+                    (Some(elapsed), Some(&before)) => cpu_percent(before, ticks, elapsed),
+                    _ => 0.0,
+                };
+                ProcessInfo {
+                    pid: p.pid,
+                    parent: p.parent,
+                    kind,
+                    detail,
+                    comm: String::new(),
+                    pss: p.memory,
+                    cpu_percent: cpu,
+                    threads: p.threads,
+                }
+            })
+            .collect();
+        self.last =
+            processes.iter().map(|p| (p.pid, (p.cpu_seconds * f64::from(TICKS_PER_SECOND)) as u64)).collect();
+        self.at = Some(now);
+        out.sort_by_key(|p| p.pid);
+        out
+    }
+
+    #[cfg(not(windows))]
     pub fn sample(&mut self, root: u32) -> Vec<ProcessInfo> {
         let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
         let now = Instant::now();
@@ -205,6 +248,7 @@ impl ProcessSampler {
     }
 }
 
+#[cfg(not(windows))]
 fn thread_names(pid: u32) -> Vec<String> {
     let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
     dir.flatten()
@@ -213,6 +257,7 @@ fn thread_names(pid: u32) -> Vec<String> {
         .collect()
 }
 
+#[cfg_attr(windows, allow(dead_code, reason = "Linux (/proc) only"))]
 fn in_tree(stats: &HashMap<u32, Stat>, mut pid: u32, root: u32) -> bool {
     // Bounded in case a racy snapshot has a cycle.
     for _ in 0..64 {
@@ -299,8 +344,19 @@ impl ProcessMonitor {
     }
 }
 
+/// Windows: the child whose command line says `--type=gpu-process` (`crate::win`).
+#[cfg(windows)]
+pub fn gpu_process(root: u32) -> Option<u32> {
+    crate::win::tree(root)
+        .iter()
+        .filter(|p| p.pid != root)
+        .find(|p| classify(&crate::win::command_line(p.pid), false).0 == ProcessKind::Gpu)
+        .map(|p| p.pid)
+}
+
 /// The process id of Chromium's GPU process below `root`, read from `/proc` without the
 /// memory counters (`None` where there is none, or no `/proc`).
+#[cfg(not(windows))]
 pub fn gpu_process(root: u32) -> Option<u32> {
     let dir = std::fs::read_dir("/proc").ok()?;
     let mut stats: HashMap<u32, Stat> = HashMap::new();

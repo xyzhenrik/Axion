@@ -11,6 +11,10 @@
 //! another device to every vault); a key file moves into the TPM, same secret, once the TPM
 //! becomes usable (see [`SystemDeviceKey`]).
 //!
+//! On Windows the sealer is DPAPI instead of the TPM (user scope, see `platform::tpm`): the
+//! blob is `device.dpapi` in `%LOCALAPPDATA%\axion` (machine-local, never roamed), and a key
+//! file there moves into DPAPI the same way.
+//!
 //! The secret is never logged; only the backend is.
 
 use std::io;
@@ -28,7 +32,13 @@ pub type DeviceSecret = Zeroizing<[u8; KEY_LEN]>;
 /// The environment variable that moves the device key's directory (tests, throwaway runs).
 pub const DIR_ENV: &str = "AXION_DEVICE_KEY_DIR";
 /// The file holding a TPM-sealed device key.
+#[cfg(not(windows))]
 pub const SEALED_FILE: &str = "device.tpm";
+/// The file holding a DPAPI-sealed device key (Windows).
+#[cfg(windows)]
+pub const SEALED_FILE: &str = "device.dpapi";
+/// What seals the key, for the log.
+const SEALER: &str = if cfg!(windows) { "DPAPI" } else { "the TPM" };
 /// The file holding a device key without a TPM.
 pub const PLAIN_FILE: &str = "device.key";
 
@@ -89,6 +99,7 @@ impl DeviceKey for NoDeviceKey {
 /// Which store a [`SystemDeviceKey`] uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
+    /// Sealed: by the TPM (Linux), by DPAPI (Windows).
     Tpm,
     File,
 }
@@ -172,12 +183,12 @@ impl SystemDeviceKey {
             if self.use_tpm {
                 match self.move_into_tpm(&secret, &sealed, &plain) {
                     Ok(()) => {
-                        tracing::info!("device key: moved from the key file into the TPM");
+                        tracing::info!("device key: moved from the key file into {SEALER}");
                         return Ok((secret, Backend::Tpm));
                     }
                     Err(e) => tracing::warn!(
-                        "device key: can't move the key file into the TPM ({e}); keeping the file, \
-                         trying again next start"
+                        "device key: can't move the key file into {SEALER} ({e}); keeping the \
+                         file, trying again next start"
                     ),
                 }
             }
@@ -187,7 +198,7 @@ impl SystemDeviceKey {
         if self.use_tpm {
             match self.create_sealed(&sealed) {
                 Ok(secret) => return Ok((secret, Backend::Tpm)),
-                Err(e) => tracing::info!("device key: no usable TPM ({e}); using a key file"),
+                Err(e) => tracing::info!("device key: {SEALER} unusable ({e}); using a key file"),
             }
             // Another process may have sealed one meanwhile.
             if sealed.exists() {
@@ -260,8 +271,8 @@ impl DeviceKey for SystemDeviceKey {
         }
         let (secret, backend) = self.load()?;
         match backend {
-            Backend::Tpm => tracing::info!("device key: sealed by the TPM"),
-            Backend::File => tracing::info!("device key: key file (no TPM)"),
+            Backend::Tpm => tracing::info!("device key: sealed by {SEALER}"),
+            Backend::File => tracing::info!("device key: key file (no {SEALER})"),
         }
         *loaded = Some((secret.clone(), backend));
         Ok(secret)
@@ -280,13 +291,15 @@ fn read_plain(path: &Path) -> Result<DeviceSecret, DeviceKeyError> {
     Ok(Zeroizing::new(array))
 }
 
-/// `AXION_DEVICE_KEY_DIR`, else `axion` in the user's data directory (`~/.local/share/axion`).
+/// `AXION_DEVICE_KEY_DIR`, else `axion` in the user's data directory (`~/.local/share/axion`;
+/// on Windows the local, non-roaming one: `%LOCALAPPDATA%\axion`).
 pub fn default_dir() -> Result<PathBuf, DeviceKeyError> {
     if let Some(dir) = std::env::var_os(DIR_ENV) {
         return Ok(PathBuf::from(dir));
     }
     let dirs = directories::BaseDirs::new().ok_or(DeviceKeyError::NoHome)?;
-    Ok(dirs.data_dir().join("axion"))
+    let data = if cfg!(windows) { dirs.data_local_dir() } else { dirs.data_dir() };
+    Ok(data.join("axion"))
 }
 
 #[cfg(test)]

@@ -109,6 +109,8 @@ mod session_guard;
 mod settings;
 mod shields;
 mod shutdown;
+#[cfg(windows)]
+mod smtc;
 mod spellcheck;
 mod stall;
 mod start_wallpaper;

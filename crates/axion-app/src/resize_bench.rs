@@ -351,6 +351,12 @@ fn sweep_size(step: u32) -> Vec2 {
 }
 
 /// CPU seconds used so far by this process and by all its descendants (Chromium's processes).
+#[cfg(windows)]
+pub fn cpu_seconds() -> Option<(f64, f64)> {
+    axion_tabs::win::cpu_seconds(std::process::id())
+}
+
+#[cfg(not(windows))]
 pub fn cpu_seconds() -> Option<(f64, f64)> {
     let me = std::process::id();
     let ticks = 100.0; // USER_HZ on Linux.
@@ -387,7 +393,14 @@ pub fn cpu_seconds() -> Option<(f64, f64)> {
     Some((main, children))
 }
 
+/// Resident memory of this process (MB). Windows: its private working set (no RSS there).
+#[cfg(windows)]
+pub fn rss_mb() -> Option<u64> {
+    axion_tabs::win::process_memory(std::process::id()).map(|bytes| bytes / (1024 * 1024))
+}
+
 /// Resident memory of this process (MB).
+#[cfg(not(windows))]
 pub fn rss_mb() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;

@@ -308,8 +308,18 @@ impl Process {
             use winit::platform::wayland::WindowAttributesExtWayland as _;
             attributes.with_name("axion", "axion")
         };
+        #[cfg(windows)]
+        let attributes = crate::platform::windows::frame_attributes(
+            attributes,
+            config.window.decorations == axion_config::WindowDecorations::Custom,
+        );
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("new.window_created");
+        #[cfg(windows)]
+        crate::platform::windows::install_frame_hook(
+            &window,
+            config.window.decorations == axion_config::WindowDecorations::Custom,
+        );
 
         match options.position {
             Some((x, y)) => window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y)),
@@ -583,7 +593,7 @@ impl Process {
             .then(|| Instant::now() + Duration::from_secs(u64::from(config.updates.startup_delay_seconds)));
         // (Moved here from the `Browser` literal, in its order: the services built there.)
         let updater = Updater::new();
-        let mpris = if config.media.desktop_integration { Mpris::start() } else { None };
+        let mpris = if config.media.desktop_integration { Mpris::start(&window) } else { None };
         let memory =
             MemoryMonitor::start(Duration::from_secs_f32(config.tabs.check_interval_seconds.max(0.5)));
         let gpu_watch = axion_tabs::GpuWatch::start(Duration::from_millis(u64::from(
@@ -736,8 +746,12 @@ impl Process {
             attributes =
                 attributes.with_activation_token(winit::window::ActivationToken::from_raw(token.to_owned()));
         }
+        #[cfg(windows)]
+        let attributes = crate::platform::windows::frame_attributes(attributes, custom);
         let window = Arc::new(event_loop.create_window(attributes)?);
         crate::nwtrace::mark("inproc.window_created");
+        #[cfg(windows)]
+        crate::platform::windows::install_frame_hook(&window, custom);
         if position.is_none() {
             place_on_monitor(event_loop, &window);
             #[cfg(windows)]

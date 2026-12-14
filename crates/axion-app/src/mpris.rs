@@ -1,19 +1,29 @@
 //! MPRIS: tells the desktop what plays in Axion (media widgets, lock screen) and receives its
-//! commands - which is also how media keys reach a Linux app.
+//! commands - which is also how media keys reach a Linux app. On Windows the same `Mpris` type
+//! is backed by the System Media Transport Controls instead (`crate::smtc`).
 
+#[cfg(not(windows))]
 use std::collections::HashMap;
+#[cfg(not(windows))]
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+#[cfg(not(windows))]
 use zbus::blocking::connection;
+#[cfg(not(windows))]
 use zbus::object_server::SignalEmitter;
+#[cfg(not(windows))]
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+#[cfg(not(windows))]
 use zbus::{block_on, interface};
 
+#[cfg(not(windows))]
 const PATH: &str = "/org/mpris/MediaPlayer2";
+#[cfg(not(windows))]
 const TRACK_ID: &str = "/org/axion/Track";
 
 /// What the desktop asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(windows, allow(dead_code, reason = "SMTC has no raise, toggle or volume command"))]
 pub enum MprisCommand {
     Raise,
     Play,
@@ -49,10 +59,12 @@ pub struct Track {
     pub can_previous: bool,
 }
 
+#[cfg(not(windows))]
 struct Root {
     commands: Sender<MprisCommand>,
 }
 
+#[cfg(not(windows))]
 #[interface(name = "org.mpris.MediaPlayer2")]
 impl Root {
     fn raise(&self) {
@@ -97,22 +109,27 @@ impl Root {
     }
 }
 
+#[cfg(not(windows))]
 struct PlayerIface {
     commands: Sender<MprisCommand>,
     track: Option<Track>,
 }
 
+#[cfg(not(windows))]
 impl PlayerIface {
     fn send(&self, command: MprisCommand) {
         let _ = self.commands.send(command);
     }
 }
 
+#[cfg(not(windows))]
 fn micros(seconds: f64) -> i64 {
     (seconds * 1_000_000.0) as i64
 }
 
+#[cfg(not(windows))]
 #[interface(name = "org.mpris.MediaPlayer2.Player")]
+#[cfg(not(windows))]
 impl PlayerIface {
     fn play(&self) {
         self.send(MprisCommand::Play);
@@ -257,6 +274,7 @@ impl PlayerIface {
     }
 }
 
+#[cfg(not(windows))]
 pub struct Mpris {
     connection: zbus::blocking::Connection,
     commands: Receiver<MprisCommand>,
@@ -264,11 +282,14 @@ pub struct Mpris {
 }
 
 /// Position jumps bigger than this between two updates are reported as seeks.
+#[cfg(not(windows))]
 const SEEK_TOLERANCE: f64 = 1.5;
 
+#[cfg(not(windows))]
 impl Mpris {
-    /// Registers on the session bus; `None` without one.
-    pub fn start() -> Option<Self> {
+    /// Registers on the session bus; `None` without one. (`window`: the Windows backend's
+    /// controls belong to a window; MPRIS is per process.)
+    pub fn start(_window: &winit::window::Window) -> Option<Self> {
         let (tx, rx) = channel();
         let name = format!("org.mpris.MediaPlayer2.axion.instance{}", std::process::id());
         let connection = connection::Builder::session()
@@ -332,3 +353,6 @@ impl Mpris {
         }
     }
 }
+
+#[cfg(windows)]
+pub use crate::smtc::Mpris;

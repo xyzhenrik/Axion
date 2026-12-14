@@ -739,6 +739,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wgpu",
+ "windows",
  "windows-sys 0.61.2",
  "winit",
  "wl-clipboard-rs",
@@ -1007,6 +1008,7 @@ name = "axion-tabs"
 version = "0.4.1"
 dependencies = [
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1077,6 +1079,7 @@ dependencies = [
  "tracing",
  "tss-esapi",
  "url",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

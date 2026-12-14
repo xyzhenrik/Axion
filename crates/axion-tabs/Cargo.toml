@@ -9,5 +9,16 @@ publish.workspace = true
 [dependencies]
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# The process tree, CPU times and working sets (`win`): Windows has no `/proc`.
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
 [lints]
 workspace = true
