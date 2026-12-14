@@ -50,7 +50,7 @@ impl<M> Ui<M> {
         labels: &'a [&'a str],
     ) -> Builder<'_, M, Segmented<'a>> {
         let node = self.add_node(&key);
-        self.node_mut(node).role = Role::Custom;
+        self.node_mut(node).role = Role::RadioGroup;
         self.node_mut(node).sense |= Sense::DRAG | Sense::FOCUS;
         let tokens = &self.theme().theme.controls.segmented;
         let (height, radius) = (tokens.height, tokens.radius);
@@ -121,6 +121,9 @@ impl<M> Widget<M> for Segmented<'_> {
             return;
         }
         *self.value = (*self.value).min(count - 1);
+        if let Some(label) = self.labels.get(*self.value) {
+            ui.set_a11y_value(node, label);
+        }
         let theme = ui.theme();
         let tokens = theme.theme.controls.segmented.clone();
         let body = theme.text_style(TextRole::Body);

@@ -6,7 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The AccessKit tree builder and action mapping (`a11y::accesskit`). The app turns it on; the
+# metadata (roles, names, states) is always recorded, it costs no allocation.
+accesskit = ["dep:accesskit"]
+
 [dependencies]
+accesskit = { workspace = true, optional = true }
 axion-anim.workspace = true
 axion-config.workspace = true
 axion-glass.workspace = true

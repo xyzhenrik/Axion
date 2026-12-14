@@ -38,7 +38,7 @@ impl<M> Ui<M> {
     pub fn progress(&mut self, key: impl IntoKey, value: Option<f32>) -> Builder<'_, M, Progress> {
         let node = self.add_node(&key);
         let n = self.node_mut(node);
-        n.role = Role::Custom;
+        n.role = Role::Progress;
         n.corner = Corner::Capsule;
         n.clip = true;
         Builder::new(self, node, Progress { value })
@@ -47,7 +47,7 @@ impl<M> Ui<M> {
     /// An indeterminate spinner (`controls.progress.spinner_size`).
     pub fn spinner(&mut self, key: impl IntoKey) -> Builder<'_, M, Spinner> {
         let node = self.add_node(&key);
-        self.node_mut(node).role = Role::Custom;
+        self.node_mut(node).role = Role::Progress;
         Builder::new(self, node, Spinner)
     }
 }
@@ -62,6 +62,10 @@ impl<M> Builder<'_, M, Progress> {
 
 impl<M> Widget<M> for Progress {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
+        if let Some(value) = self.value {
+            let numeric = crate::a11y::Numeric { value: f64::from(value), min: 0.0, max: 1.0, step: 0.0 };
+            ui.set_a11y_numeric(node, numeric);
+        }
         let tokens = ui.theme().theme.controls.progress.clone();
         let style = ui.style_mut(node);
         style.size.height = Dimension::length(tokens.bar_height);

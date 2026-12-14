@@ -186,6 +186,7 @@ impl<M> Builder<'_, M, SidebarItem> {
 
 impl<M> Widget<M> for SidebarItem {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, _response: &mut Response) {
+        ui.set_a11y_selected(node, self.selected);
         let tokens = ui.theme().theme.controls.sidebar.clone();
         let colors = ui.theme().theme.colors;
         let (row, role) = match self.size {

@@ -46,6 +46,12 @@ pub enum InputEvent {
     Modifiers(Modifiers),
     /// The window became active or inactive.
     WindowFocused(bool),
+    /// An assistive technology clicked this widget (as the activate keys would).
+    Activate(KeyId),
+    /// An assistive technology replaced the whole text of this text field.
+    SetText(KeyId, String),
+    /// An assistive technology typed this text into this text field (at its selection).
+    InsertText(KeyId, String),
 }
 
 /// A drag of a pressed widget (pt, window coordinates).
@@ -90,6 +96,8 @@ pub struct Events {
     pub focus_lost: bool,
     /// Activated from the keyboard (counts as a click too).
     pub activated: bool,
+    /// An assistive technology set the whole text of this text field.
+    pub set_value: Option<String>,
 }
 
 /// A node that takes input, as it was drawn in the previous frame.
@@ -274,6 +282,13 @@ impl InputState {
                     }
                 }
                 InputEvent::ScrollEnd => self.scroll_end(),
+                InputEvent::Activate(key) => {
+                    let events = self.events_mut(key);
+                    events.clicks = events.clicks.saturating_add(1);
+                    events.activated = true;
+                }
+                InputEvent::SetText(key, text) => self.events_mut(key).set_value = Some(text),
+                InputEvent::InsertText(key, text) => self.events_mut(key).text.push_str(&text),
                 InputEvent::Modifiers(m) => self.modifiers = m,
                 InputEvent::WindowFocused(active) => {
                     self.window_active = active;

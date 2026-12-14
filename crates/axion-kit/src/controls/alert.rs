@@ -84,7 +84,7 @@ impl<M> Ui<M> {
         self.set_transition(panel, Transition::Scale);
         {
             let n = self.node_mut(panel);
-            n.role = Role::Dialog;
+            n.role = Role::Alert;
             n.sense |= Sense::HOVER;
             n.dismissable = true;
         }

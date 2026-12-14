@@ -87,6 +87,9 @@ impl<M> Widget<M> for Popup<'_> {
             return;
         }
         *self.value = (*self.value).min(count - 1);
+        if let Some(label) = self.options.get(*self.value) {
+            ui.set_a11y_value(node, label);
+        }
         let theme = ui.theme();
         let body = theme.text_style(TextRole::Body);
         let medium = theme.size(ControlSize::Medium);

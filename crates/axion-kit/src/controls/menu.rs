@@ -1122,7 +1122,13 @@ impl<'m, M> Widget<M> for MenuItem<'m, M> {
 
         // The row: 24 pt with the 22 pt highlight in it.
         ui.node_mut(node).sense = Sense::CLICK;
-        ui.node_mut(node).role = Role::Button;
+        ui.node_mut(node).role = Role::MenuItem;
+        // Screen readers follow the highlight (menus keep the keyboard focus on themselves).
+        let a = &mut ui.node_mut(node).a11y;
+        a.active = highlighted;
+        if self.check {
+            a.toggled = Some(true);
+        }
         let style = ui.style_mut(node);
         style.size.height = Dimension::length(m.row);
         style.flex_shrink = 0.0;

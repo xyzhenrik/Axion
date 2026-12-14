@@ -82,6 +82,7 @@ fn track_size(tokens: &axion_config::Switch, size: ControlSize) -> SwitchSize {
 
 impl<M> Widget<M> for Switch<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
+        ui.set_a11y_toggled(node, *self.value);
         let tokens = ui.theme().theme.controls.switch.clone();
         let size = if self.compact { tokens.compact } else { track_size(&tokens, self.size) };
         let style = ui.style_mut(node);

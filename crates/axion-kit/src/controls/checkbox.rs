@@ -81,6 +81,8 @@ pub(crate) fn toggle_row<M>(ui: &mut Ui<M>, key: &impl IntoKey) -> NodeId {
     let n = ui.node_mut(node);
     n.sense |= Sense::CLICK;
     n.role = Role::Toggle;
+    // Its box is what assistive technologies see.
+    n.a11y.transparent = true;
     let style = ui.style_mut(node);
     style.flex_direction = FlexDirection::Row;
     style.align_items = AlignItems::CENTER;
@@ -119,6 +121,15 @@ pub(crate) fn toggle_box<M>(
         let node = ui.add_node(&"box");
         let n = ui.node_mut(node);
         n.sense |= Sense::CLICK | Sense::FOCUS;
+        // The box is the control for assistive technologies, named by the row's label.
+        n.role = match shape {
+            BoxShape::Check(_) => Role::CheckBox,
+            BoxShape::Radio => Role::Radio,
+        };
+        n.a11y.toggled = Some(on);
+        if label.1 > label.0 {
+            n.a11y.name = Some(label);
+        }
         n.corner = match shape {
             BoxShape::Check(_) => Corner::Radius(tokens.radius),
             BoxShape::Radio => Corner::Circle,
@@ -187,6 +198,8 @@ pub(crate) fn toggle_box<M>(
                 hash: hash.value(),
             };
             n.role = Role::Label;
+            // The box's name already.
+            n.a11y.hidden = true;
             ui.paint(
                 node,
                 PaintOp::Text {

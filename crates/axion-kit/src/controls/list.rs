@@ -57,6 +57,7 @@ impl<M> Ui<M> {
     /// A list of rows; see [`crate::controls::list`].
     pub fn list(&mut self, key: impl IntoKey, rows: impl FnOnce(&mut Ui<M>)) -> Builder<'_, M, List> {
         let node = self.add_node(&key);
+        self.node_mut(node).role = Role::List;
         let inset = self.theme().theme.controls.list.row_inset;
         let style = self.style_mut(node);
         style.flex_direction = FlexDirection::Column;
@@ -77,7 +78,7 @@ impl<M> Ui<M> {
         let tokens = self.theme().theme.controls.list.clone();
         let n = self.node_mut(node);
         n.sense |= Sense::CLICK | Sense::FOCUS;
-        n.role = Role::Button;
+        n.role = Role::ListItem;
         n.corner = Corner::Radius(tokens.row_radius);
         let style = self.style_mut(node);
         style.flex_direction = FlexDirection::Row;
@@ -146,6 +147,9 @@ impl<M> Builder<'_, M, ListRow<M>> {
 
 impl<M> Widget<M> for ListRow<M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
+        if self.selected {
+            ui.set_a11y_selected(node, true);
+        }
         let tokens = ui.theme().theme.controls.list.clone();
 
         // Drag source: one message per gesture, the row dimmed while it lasts.

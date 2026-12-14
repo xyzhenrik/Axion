@@ -38,6 +38,9 @@ axion-ui = { path = "crates/axion-ui" }
 axion-update = { path = "crates/axion-update" }
 axion-vault = { path = "crates/axion-vault", default-features = false }
 
+accesskit = "0.25"
+# The AccessKit adapter for winit (AT-SPI on Linux, UIA on Windows); see axion-app `a11y`.
+accesskit_winit = { version = "0.34", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
 cef = { version = "156.2", features = ["accelerated_osr"] }

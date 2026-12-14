@@ -21,6 +21,7 @@
 //!   compositor through [`SharedText`]); icons are rasterised into a mask atlas ([`IconCache`]).
 //!   `axion-compositor`'s `kit` module draws the list.
 
+pub mod a11y;
 pub mod atlas;
 pub mod controls;
 pub mod draw;
@@ -37,6 +38,9 @@ mod theme;
 mod transition;
 mod ui;
 
+#[cfg(feature = "accesskit")]
+pub use a11y::accesskit_tree::WindowA11y;
+pub use a11y::{Live, Numeric};
 pub use atlas::{AtlasSlot, MaskAtlas};
 pub use axion_anim::{Motion, MotionToken};
 pub use axion_config::{Chord, Modifiers, Scheme};

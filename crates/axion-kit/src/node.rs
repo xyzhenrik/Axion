@@ -206,21 +206,39 @@ pub(crate) enum Measure {
     },
 }
 
-/// Accessibility role, kept for AccessKit later.
+/// Accessibility role (see [`crate::a11y`]: the tree for screen readers is built from it).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Role {
+    /// A layout box: left out of the accessibility tree unless it is named, takes input or is
+    /// a dismissable layer (then a button or a dialog).
     #[default]
     Group,
     Button,
     Label,
     Image,
+    /// A switch (on or off).
     Toggle,
-    /// One choice of a group (a picture card): chosen or not.
+    CheckBox,
+    /// One choice of a group (a picture card, a segment): chosen or not.
     Radio,
+    RadioGroup,
     Slider,
     TextInput,
     Menu,
+    MenuItem,
     Dialog,
+    /// A dialog that asks for a decision (alerts).
+    Alert,
+    Toolbar,
+    TabList,
+    Tab,
+    List,
+    ListItem,
+    Link,
+    Heading,
+    /// A live status line (see [`crate::Ui::announcement`]).
+    Status,
+    Progress,
     Custom,
 }
 
@@ -236,6 +254,8 @@ pub(crate) struct Node {
     /// Running number for auto keys among the children.
     pub auto_count: u32,
     pub role: Role,
+    /// Name, value and states for assistive technologies.
+    pub a11y: crate::a11y::A11y,
     pub style: taffy::Style,
     pub sense: Sense,
     pub enabled: bool,
@@ -307,6 +327,7 @@ impl Node {
             next_sibling: NIL,
             auto_count: 0,
             role: Role::Group,
+            a11y: crate::a11y::A11y::default(),
             style: taffy::Style::DEFAULT,
             sense: Sense::NONE,
             enabled: true,

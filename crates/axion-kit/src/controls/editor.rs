@@ -574,6 +574,19 @@ pub(crate) fn field<M>(
 ) -> FieldEvents {
     let key = response.key;
     let focused = ui.focused() == Some(key) && response.enabled;
+    // For assistive technologies: the text (never a password's) and the placeholder.
+    if cfg.secure {
+        ui.a11y_mut(field).secure = true;
+    } else {
+        ui.set_a11y_value(field, text);
+    }
+    if let Some(range) = cfg.placeholder {
+        let a = ui.a11y_mut(field);
+        a.placeholder = Some(range);
+        if a.name.is_none() {
+            a.name = Some(range);
+        }
+    }
     let state = ui.node_state(field);
     let was = state.slots[EDITING] > 0.0;
     state.slots[EDITING] = f32::from(u8::from(focused));
@@ -780,6 +793,13 @@ pub(crate) fn field<M>(
         }
     }
 
+    if let Some(value) = &events.set_value {
+        // An assistive technology replaced the text.
+        s.preedit = None;
+        let prev = s.editor.clone();
+        s.editor.set_text(value);
+        s.history.record(&prev, EditKind::Other, now, tokens.undo_group_pause, tokens.undo_limit as usize);
+    }
     let typed: String = events.text.chars().filter(|c| !c.is_control()).collect();
     if !typed.is_empty() {
         s.preedit = None;
@@ -798,6 +818,9 @@ pub(crate) fn field<M>(
         text.push_str(s.editor.text());
         ui.mark_changed();
         out.changed = true;
+        if !cfg.secure {
+            ui.set_a11y_value(field, text);
+        }
     }
     if out.changed || before != (s.editor.cursor(), s.editor.anchor()) || events.preedit.is_some() {
         s.blink_from = now;

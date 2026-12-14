@@ -155,6 +155,13 @@ impl<M> Slider<'_, M> {
 
 impl<M> Widget<M> for Slider<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
+        let numeric = crate::a11y::Numeric {
+            value: f64::from(*self.value),
+            min: f64::from(self.min),
+            max: f64::from(self.max),
+            step: f64::from(self.step.unwrap_or(0.0)),
+        };
+        ui.set_a11y_numeric(node, numeric);
         let tokens = ui.theme().theme.controls.slider.clone();
         let switch = ui.theme().theme.controls.switch.clone();
         let (kw, kh) = (switch.regular.knob_width, switch.regular.knob_height);

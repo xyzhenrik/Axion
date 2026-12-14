@@ -73,6 +73,11 @@ fn tooltip_role(theme: &KitTheme) -> TextRole {
 }
 
 fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
+    // Screen readers: the tooltip names an icon-only widget and describes any other.
+    if !text.is_empty() {
+        let range = ui.push_text(text);
+        ui.a11y_mut(owner).description = Some(range);
+    }
     let now = ui.time();
     let timing = ui.theme().theme.motion.tooltip.clone();
     let t = ui.theme().theme.controls.tooltip.clone();
@@ -179,6 +184,8 @@ fn tooltip<M>(ui: &mut Ui<M>, owner: NodeId, key: KeyId, text: &str) {
             n.opacity = shown.clamp(0.0, 1.0);
             n.corner = if liquid { Corner::Capsule } else { Corner::Radius(t.radius) };
             n.role = Role::Label;
+            // Its text is the widget's description already.
+            n.a11y.hidden = true;
             // Glass above everything floating (a tooltip in a popover too); Flat mode draws
             // the glass's solid card.
             let mut spec = GlassSpec::new(Level::TOOLTIP.index() as u8);

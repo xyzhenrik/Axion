@@ -68,6 +68,13 @@ const NEXT_REPEAT: usize = 0;
 
 impl<M> Widget<M> for Stepper<'_, M> {
     fn finish(&mut self, ui: &mut Ui<M>, node: NodeId, response: &mut Response) {
+        let numeric = crate::a11y::Numeric {
+            value: f64::from(*self.value),
+            min: f64::from(self.min),
+            max: f64::from(self.max),
+            step: f64::from(self.step),
+        };
+        ui.set_a11y_numeric(node, numeric);
         let tokens = ui.theme().theme.controls.stepper.clone();
         let radius = tokens.radius;
         let n = ui.node_mut(node);

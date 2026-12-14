@@ -597,6 +597,27 @@ impl<M> Ui<M> {
         self.invalidated = true;
     }
 
+    /// Moves keyboard focus to `key` with the focus ring showing, as Tab would (`None`: the
+    /// first focusable widget of the window, or of the topmost layer). Returns the widget
+    /// that has the focus now.
+    pub fn focus_with_ring(&mut self, key: Option<KeyId>) -> Option<KeyId> {
+        let key = key.or_else(|| {
+            let top = self.input.layers.last().map(|&(k, _)| k);
+            self.input.focus_chain.iter().find(|f| top.is_none_or(|t| f.layer == t)).map(|f| f.key)
+        });
+        if key.is_some() {
+            self.input.focus_visible = true;
+            self.set_focus(key);
+        }
+        key
+    }
+
+    /// Clicks `key` as the activate keys would (an assistive technology's click): the next
+    /// frame's build sees it.
+    pub fn a11y_click(&mut self, key: KeyId) {
+        self.push_input(InputEvent::Activate(key));
+    }
+
     pub fn state(&self, key: KeyId) -> Option<&WidgetState> {
         self.store.get(key)
     }
