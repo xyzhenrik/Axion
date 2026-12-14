@@ -3,7 +3,9 @@
 #   1. libaxion_ffi.a (release) for every requested platform,
 #   2. the UniFFI Swift bindings,
 #   3. Frameworks/AxionCore.xcframework (one static library slice per platform + header + module map),
-#   4. Sources/AxionFFI/axion_ffi.swift.
+#   4. Sources/AxionFFI/axion_ffi.swift,
+#   5. AxionIOS/Settings.bundle (the iOS/iPadOS app's page in the system Settings app, generated
+#      from the settings schema by `gen-settings-bundle`).
 # Usage: apple/scripts/build-core.sh   (from anywhere; paths are relative to the repository)
 #
 # AXION_APPLE_PLATFORMS picks the slices (space-separated, default "macos"):
@@ -92,4 +94,8 @@ xcodebuild -create-xcframework "${args[@]}" -output "$xcframework"
 ls "$xcframework"
 
 cp "$gen/axion_ffi.swift" "$apple/Sources/AxionFFI/axion_ffi.swift"
-echo "== done: $xcframework and Sources/AxionFFI/axion_ffi.swift"
+
+echo "== Settings.bundle"
+cargo run --release -p axion-ffi --target "$host" --bin gen-settings-bundle -- "$apple/AxionIOS/Settings.bundle"
+ls "$apple/AxionIOS/Settings.bundle"
+echo "== done: $xcframework, Sources/AxionFFI/axion_ffi.swift and AxionIOS/Settings.bundle"

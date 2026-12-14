@@ -1,10 +1,12 @@
 name: Apple iOS
 
 # Builds the SwiftUI iOS/iPadOS app (apple/AxionIOS, an XcodeGen project over the apple/ Swift
-# package) for the simulator, runs the AxionKit tests on an iOS Simulator, installs the app on an
-# iPhone and an iPad simulator and uploads screenshots (light/dark, Settings, tab switcher,
-# library). There is no Mac in development: this workflow is the only place the iOS code is
-# compiled and looked at. See apple/README.md (iOS and iPadOS) for the iteration loop.
+# package, with the generated Settings.bundle) for the simulator, runs the AxionKit tests on an
+# iOS Simulator, installs the app on an iPhone and an iPad simulator and uploads screenshots
+# (light/dark, German/English: start page, pages with four demo tabs, tab overview, Quick Access
+# sheets, the in-app Settings screen, a scrolled page with the minimized bar). There is no Mac in
+# development: this workflow is the only place the iOS code is compiled and looked at. See
+# apple/README.md (iOS and iPadOS) for the iteration loop.
 
 on:
   push:
@@ -100,6 +102,14 @@ jobs:
             -derivedDataPath build/ios ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build-logs/xcodebuild-ios-sim.log
           ls -l "$APP"
+          # The generated Settings.bundle must be inside the app (the system Settings app's page).
+          if [ ! -f "$APP/Settings.bundle/Root.plist" ]; then
+            echo "::error::Settings.bundle/Root.plist is missing in the built app"
+            exit 1
+          fi
+          plutil -lint "$APP"/Settings.bundle/*.plist
+          ls "$APP/Settings.bundle" "$APP/Settings.bundle/de.lproj"
+          cp -R "$APP/Settings.bundle" build-logs/
           # Ad-hoc signature so the simulator installs the app on every Xcode version.
           codesign --force --sign - --timestamp=none "$APP" || echo "ad-hoc signing failed (optional)"
 
@@ -127,46 +137,58 @@ jobs:
       # ios-capture.sh and uploaded with the shots. The step fails if any shot produced no PNG.
       - name: iPhone screenshots
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           apple/scripts/ios-sim.sh prepare "$IPHONE_UDID" "$APP"
           dir=shots/iphone
-          tabs="--url https://example.org/ --url https://www.rust-lang.org/ --url https://www.wikipedia.org/"
           failed=0
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-main light || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-dark-main dark || failed=1
-          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-page light --url https://example.org/ || failed=1
-          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-tabs light $tabs --show-tabs || failed=1
-          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-dark-tabs dark $tabs --show-tabs || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-library light --show-library || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-history light --show-history || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-settings light --open-settings || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-dark-settings dark --open-settings || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-settings-general light --settings-pane general || failed=1
-          apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir iphone-light-settings-tabs light --settings-pane tabs || failed=1
-          AXION_CAPTURE_LANG=en apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir en-iphone-light-settings light --open-settings || failed=1
-          AXION_CAPTURE_LANG=en apple/scripts/ios-capture.sh "$IPHONE_UDID" $dir en-iphone-light-main light || failed=1
+          shot() { apple/scripts/ios-capture.sh "$IPHONE_UDID" "$dir" "$@" || failed=1; }
+          shot iphone-light-main light
+          shot iphone-dark-main dark
+          AXION_CAPTURE_AFTER=12 shot iphone-light-page light --demo-tabs --select-tab 2
+          AXION_CAPTURE_AFTER=12 shot iphone-dark-page dark --demo-tabs --select-tab 2
+          AXION_CAPTURE_AFTER=12 shot iphone-light-tabs light --demo-tabs --show-tabs --sheet-after 6
+          AXION_CAPTURE_AFTER=12 shot iphone-dark-tabs dark --demo-tabs --show-tabs --sheet-after 6
+          shot iphone-light-bookmarks light --quick-access bookmarks
+          shot iphone-dark-bookmarks dark --quick-access bookmarks
+          shot iphone-light-history light --quick-access history
+          shot iphone-light-reading-list light --quick-access reading-list
+          shot iphone-light-settings light --open-settings
+          shot iphone-dark-settings dark --open-settings
+          AXION_CAPTURE_AFTER=10 shot iphone-light-scrolled light --scroll-demo --sheet-after 3
+          AXION_CAPTURE_AFTER=16 shot iphone-light-page-scrolled light --demo-tabs --select-tab 3 --scroll-demo --sheet-after 10
+          AXION_CAPTURE_LANG=en shot en-iphone-light-main light
+          AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-iphone-light-tabs light --demo-tabs --show-tabs --sheet-after 6
+          AXION_CAPTURE_LANG=en shot en-iphone-light-bookmarks light --quick-access bookmarks
+          AXION_CAPTURE_LANG=en shot en-iphone-light-settings light --open-settings
+          AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=10 shot en-iphone-dark-scrolled dark --scroll-demo --sheet-after 3
           apple/scripts/ios-sim.sh shutdown "$IPHONE_UDID"
-          ls -l $dir
+          ls -l "$dir"
           exit "$failed"
 
       - name: iPad screenshots
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           apple/scripts/ios-sim.sh prepare "$IPAD_UDID" "$APP"
           dir=shots/ipad
-          tabs="--url https://example.org/ --url https://www.rust-lang.org/ --url https://www.wikipedia.org/"
           failed=0
-          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-main light || failed=1
-          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-dark-main dark || failed=1
-          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-page light $tabs || failed=1
-          AXION_CAPTURE_AFTER=12 apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-dark-page dark $tabs || failed=1
-          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-settings light --open-settings || failed=1
-          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-dark-settings-general dark --settings-pane general || failed=1
-          apple/scripts/ios-capture.sh "$IPAD_UDID" $dir ipad-light-library light --show-library || failed=1
+          shot() { apple/scripts/ios-capture.sh "$IPAD_UDID" "$dir" "$@" || failed=1; }
+          AXION_CAPTURE_AFTER=12 shot ipad-light-main light --demo-tabs --select-tab 2
+          AXION_CAPTURE_AFTER=12 shot ipad-dark-main dark --demo-tabs --select-tab 2
+          shot ipad-light-start light
+          shot ipad-dark-start dark
+          AXION_CAPTURE_AFTER=12 shot ipad-light-no-sidebar light --demo-tabs --select-tab 2 --hide-sidebar
+          shot ipad-light-bookmarks light --quick-access bookmarks
+          shot ipad-light-history light --quick-access history
+          shot ipad-light-reading-list light --quick-access reading-list
+          shot ipad-light-settings light --open-settings
+          shot ipad-dark-settings dark --open-settings
+          AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=12 shot en-ipad-light-main light --demo-tabs --select-tab 2
+          AXION_CAPTURE_LANG=en shot en-ipad-dark-start dark
+          AXION_CAPTURE_LANG=en shot en-ipad-light-settings light --open-settings
           apple/scripts/ios-sim.sh shutdown "$IPAD_UDID"
-          ls -l $dir
+          ls -l "$dir"
           exit "$failed"
 
       - name: Zip the simulator app
