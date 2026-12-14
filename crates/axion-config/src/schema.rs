@@ -2533,6 +2533,12 @@ pub struct Hardware {
     /// was replaced after a crash, every page is painted again so no tab stays blank or
     /// frozen (0: do not watch).
     pub gpu_watch_interval_ms: u32,
+    /// Windows: run Chromium's renderer, GPU and utility processes in Chromium's sandbox
+    /// (restricted tokens, job objects, AppContainers). It needs the installed or packaged
+    /// Axion (CEF's bootstrap `axion.exe` with `axion.dll`); a development build's plain
+    /// `axion.exe` always runs without it. Off: no sandbox (`--no-sandbox`), only for
+    /// troubleshooting. Linux always sandboxes; this key is ignored there.
+    pub windows_sandbox: bool,
 }
 
 impl Default for Hardware {
@@ -2544,6 +2550,7 @@ impl Default for Hardware {
             gpu_rasterization: true,
             partial_page_uploads: true,
             gpu_watch_interval_ms: 2000,
+            windows_sandbox: true,
         }
     }
 }

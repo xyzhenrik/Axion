@@ -269,6 +269,28 @@ fn on_x11() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some()
 }
 
+/// The Windows sandbox information CEF's bootstrap handed to `RunWinMain` (null: none, the
+/// program is the plain `axion.exe`, which cannot sandbox Chromium's processes).
+static SANDBOX_INFO: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Windows: the sandbox information CEF's `bootstrap.exe` passed to the client DLL's
+/// `RunWinMain` (see the `axion-winmain` crate). Call it before [`run_subprocess_if_needed`];
+/// the pointer is only handed on to CEF, which owns it for the life of the process.
+pub fn set_sandbox_info(info: *mut std::ffi::c_void) {
+    SANDBOX_INFO.store(info, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether Chromium's processes can run sandboxed: always on Linux (Chromium sets its sandbox up
+/// itself), on Windows only when started through CEF's bootstrap ([`set_sandbox_info`]).
+pub fn sandbox_available() -> bool {
+    cfg!(not(windows)) || !sandbox_info().is_null()
+}
+
+fn sandbox_info() -> *mut std::ffi::c_void {
+    SANDBOX_INFO.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// If this process was launched by Chromium as a helper, runs it and returns its exit code;
 /// the caller must then exit. Returns `None` in the browser process.
 pub fn run_subprocess_if_needed() -> Option<i32> {
@@ -293,7 +315,9 @@ pub fn run_subprocess_if_needed() -> Option<i32> {
         extra_switches: Vec::new(),
         schedule: None,
     });
-    Some(execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut()))
+    // Windows: a sandboxed helper (renderer, GPU, utility) locks itself down in here, with the
+    // target side of the sandbox the bootstrap set up.
+    Some(execute_process(Some(args.as_main_args()), Some(&mut app), sandbox_info().cast()))
 }
 
 /// The Chromium Embedded Framework version this build links (for diagnostics).
@@ -404,12 +428,19 @@ pub struct CefEngine {
 impl CefEngine {
     /// Initializes CEF. Must be called on the main thread, once per process.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, options: CefOptions) -> Result<Self, EngineError> {
-        // Windows: the Chromium sandbox needs `cef_sandbox.lib` and CEF's `bootstrap.exe` (the
-        // browser then runs as a DLL inside it). Until Axion ships that, Chromium must be told
-        // there is no sandbox: with a null sandbox info and `no_sandbox` off it refuses to start
-        // (`ContentMainInitialize` exit code 38, invalid sandbox state).
-        #[cfg(windows)]
-        let options = CefOptions { no_sandbox: true, ..options };
+        // Windows: the Chromium sandbox needs CEF's `bootstrap.exe` (the browser then runs as
+        // `axion.dll` inside it, which hands over the sandbox information). Started as the plain
+        // `axion.exe` there is none, and Chromium must be told: with a null sandbox info and
+        // `no_sandbox` off it refuses to start (`ContentMainInitialize` exit code 38, invalid
+        // sandbox state).
+        let options = CefOptions { no_sandbox: options.no_sandbox || !sandbox_available(), ..options };
+        if cfg!(windows) {
+            tracing::info!(
+                sandbox = !options.no_sandbox,
+                bootstrap = sandbox_available(),
+                "Chromium sandbox"
+            );
+        }
         let args = args::Args::new();
         let schedule = Arc::new(PumpSchedule::default());
         schedule.set_waker(options.waker.clone());
@@ -437,7 +468,8 @@ impl CefEngine {
             persist_session_cookies: 1,
             ..Default::default()
         };
-        if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+        if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox_info().cast()) != 1
+        {
             // Windows: started elevated (as administrator), Chromium relaunches the browser
             // without elevation and leaves this process with exit code 38
             // (`CEF_RESULT_CODE_NORMAL_EXIT_AUTO_DE_ELEVATED`). The new process is the browser:

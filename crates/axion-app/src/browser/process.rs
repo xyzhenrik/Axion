@@ -481,7 +481,8 @@ impl Process {
                 } else {
                     axion_engine::cef::render_node_for(info.vendor, info.device)
                 },
-                no_sandbox: std::env::var_os("AXION_NO_SANDBOX").is_some(),
+                no_sandbox: std::env::var_os("AXION_NO_SANDBOX").is_some()
+                    || (cfg!(windows) && !config.hardware.windows_sandbox),
                 max_frame_rate: page_frame_rate(&config, &window),
                 frame_settle: Duration::from_secs_f32(
                     std::env::var("AXION_FRAME_SETTLE_MS")
