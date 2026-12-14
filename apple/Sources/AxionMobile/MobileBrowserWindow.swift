@@ -15,6 +15,8 @@
         @State private var browser: BrowserModel?
         @State private var sheet: MobileSheet?
         @State private var showsOverview = false
+        /// True while the tab overview cover is on screen (set by its onAppear/onDisappear).
+        @State private var overviewOnScreen = false
         @Namespace private var zoom
         @Environment(\.horizontalSizeClass) private var sizeClass
         @Environment(\.scenePhase) private var scenePhase
@@ -60,6 +62,14 @@
                     .navigationTransition(.zoom(sourceID: TabOverview.zoomSource, in: zoom))
                     .environment(\.localizer, session.localizer)
                     .preferredColorScheme(session.colorScheme)
+                    .onAppear {
+                        overviewOnScreen = true
+                        mobileLog("tab overview on screen")
+                    }
+                    .onDisappear {
+                        overviewOnScreen = false
+                        mobileLog("tab overview closed")
+                    }
             }
             .onChange(of: scenePhase) {
                 if scenePhase == .active { session.syncSystemSettings() }
@@ -79,6 +89,12 @@
                     browser.prepareOverview()
                     showsOverview = true
                     mobileLog("launch: tab overview")
+                    // Wait (at most 5 s) until the cover is really on screen.
+                    var waited = 0.0
+                    while !overviewOnScreen && waited < 5 {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        waited += 0.1
+                    }
                 }
                 if let which = launch.sheet {
                     sheet = which
@@ -92,6 +108,14 @@
                     openWindow(id: MobileCommands.windowID)
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     mobileLog("launch: opened a second window, \(UIApplication.shared.connectedScenes.count) scenes connected")
+                }
+                // The requested state is on screen: after a second for the presentation
+                // animation, tell ios-capture.sh (it screenshots 2 s later).
+                if launch.showTabs && sizeClass != .regular || launch.sheet != nil || launch.scrollDemo {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    let state = launch.showTabs && sizeClass != .regular
+                        ? "tab-overview" : (launch.sheet?.id ?? "scrolled-page")
+                    mobileLog("capture-ready: \(state)")
                 }
             }
         }

@@ -5,7 +5,9 @@
 #
 # The app must be installed (ios-sim.sh prepare). Every launch starts the app fresh with
 # `--lang` (AXION_CAPTURE_LANG, default de), `--appearance MODE` and `--seed-demo`; the
-# simulator's own appearance is switched too. Waits AXION_CAPTURE_AFTER seconds (default 8),
+# simulator's own appearance is switched too. Waits AXION_CAPTURE_AFTER seconds (default 8;
+# with --show-tabs/--quick-access/--open-settings/--scroll-demo it waits for the app's
+# `capture-ready` log line instead, max AXION_CAPTURE_READY_TIMEOUT s, default 60),
 # then `simctl io screenshot` (works headless) writes OUT_DIR/NAME.png.
 # The app's stderr goes to OUT_DIR/NAME-app.log and is printed into the job log.
 # Exits 1 when no PNG was written.
@@ -31,7 +33,33 @@ echo "capture $name: launching $bundle ($mode, $lang) $*"
 xcrun simctl launch --stdout="$out/$name-stdout.log" --stderr="$out/$name-app.log" \
   "$udid" "$bundle" --lang "$lang" --appearance "$mode" --seed-demo "$@"
 
-sleep "$after"
+# Launch-option states (overview, sheets, scrolled page) are event-driven: the app prints
+# `[axion-ios] capture-ready: NAME` once the state is on screen and settled. Everything else
+# (and a missing marker after AXION_CAPTURE_READY_TIMEOUT seconds) uses the fixed delay.
+ready_timeout="${AXION_CAPTURE_READY_TIMEOUT:-60}"
+event_driven=0
+for arg in "$@"; do
+  case "$arg" in
+    --show-tabs|--quick-access|--open-settings|--scroll-demo) event_driven=1 ;;
+  esac
+done
+if [ "$event_driven" = 1 ]; then
+  waited=0
+  until grep -qs "capture-ready:" "$out/$name-app.log" "$out/$name-stdout.log"; do
+    if [ "$waited" -ge "$ready_timeout" ]; then
+      echo "::warning::capture $name: no capture-ready marker after ${ready_timeout}s, taking the screenshot anyway"
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ "$waited" -lt "$ready_timeout" ]; then
+    echo "capture $name: ready after ${waited}s, settling 2s"
+    sleep 2
+  fi
+else
+  sleep "$after"
+fi
 status=0
 xcrun simctl io "$udid" screenshot --type=png "$out/$name.png" || status=1
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
