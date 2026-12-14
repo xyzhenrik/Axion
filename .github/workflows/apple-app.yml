@@ -1,0 +1,123 @@
+name: Apple app
+
+# Builds the SwiftUI macOS app (apple/) on top of the Rust core, runs the AxionKit tests,
+# launches the app and uploads screenshots (main window and Settings, light and dark).
+# There is no Mac in development: this workflow is the only place the Swift code is compiled
+# and looked at. See apple/README.md for the iteration loop.
+
+on:
+  push:
+    paths:
+      - "apple/**"
+      - "crates/axion-ffi/**"
+      - ".github/workflows/apple-app.yml"
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner image (macos-26 shows real Liquid Glass)"
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26]
+      xcode:
+        description: "Xcode app to select (empty: the newest installed)"
+        type: string
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: apple-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        env:
+          XCODE_INPUT: ${{ inputs.xcode }}
+        run: |
+          ls -d /Applications/Xcode*.app
+          if [ -n "$XCODE_INPUT" ]; then
+            xcode="/Applications/$XCODE_INPUT"
+          else
+            xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          swift --version
+          sw_vers
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-app
+
+      - name: Build the Rust core and generate the Swift bindings
+        run: apple/scripts/build-core.sh
+
+      - name: Build the app (SwiftPM) and bundle Axion.app
+        run: |
+          mkdir -p build-logs
+          set -o pipefail
+          apple/scripts/bundle-app.sh debug 2>&1 | tee build-logs/swift-build.log
+
+      - name: Test AxionKit
+        working-directory: apple
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee ../build-logs/swift-test.log
+
+      - name: Build with xcodebuild
+        continue-on-error: true
+        working-directory: apple
+        run: |
+          set -o pipefail
+          xcodebuild -list 2>&1 | tee ../build-logs/xcodebuild-list.log
+          xcodebuild -scheme AxionMac -destination 'platform=macOS' \
+            -derivedDataPath ../build/xcode build 2>&1 | tee ../build-logs/xcodebuild.log
+
+      - name: Screenshots
+        run: |
+          app=apple/build/Axion.app
+          apple/scripts/capture.sh "$app" shots light-main light
+          apple/scripts/capture.sh "$app" shots light-settings light --open-settings
+          apple/scripts/capture.sh "$app" shots dark-main dark
+          apple/scripts/capture.sh "$app" shots dark-settings dark --open-settings
+          apple/scripts/capture.sh "$app" shots light-page light --url https://example.org/
+          AXION_CAPTURE_LANG=en apple/scripts/capture.sh "$app" shots en-light-settings light --open-settings
+
+      - name: Zip the app
+        if: always()
+        run: |
+          mkdir -p dist-app
+          if [ -d apple/build/Axion.app ]; then
+            ditto -c -k --keepParent apple/build/Axion.app dist-app/Axion-debug.zip
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axion-mac-screenshots
+          path: shots
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axion-mac-app
+          path: dist-app
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axion-mac-build-logs
+          path: build-logs
+          if-no-files-found: warn
