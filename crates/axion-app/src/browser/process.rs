@@ -327,7 +327,11 @@ impl Process {
             None => place_on_monitor(event_loop, &window),
         }
         #[cfg(windows)]
-        if options.position.is_none() && placement.is_none() && std::env::var_os("AXION_MONITOR").is_none() {
+        // (A remembered place is already fitted to its monitor's work area.)
+        if options.position.is_none()
+            && placement.as_ref().is_none_or(|p| p.position.is_none())
+            && std::env::var_os("AXION_MONITOR").is_none()
+        {
             crate::platform::windows::fit_to_work_area(&window);
         }
         // Test runs go straight to the taskbar: neither focus nor a visible window for the user.
