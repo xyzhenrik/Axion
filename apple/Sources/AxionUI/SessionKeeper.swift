@@ -87,6 +87,8 @@ public final class SessionKeeper {
         guard !pending.isEmpty else { return false }
         let taken = mergingRest || !restoresWindows ? pending : [pending[0]]
         pending.removeFirst(taken.count)
+        // Before the restore: the shown tab loads during it, from its archived state.
+        model.tabStates = archive
         model.restoreSession(taken.map { $0.window }, tabIDs: taken.map { $0.ids }, replacing: replacing)
         let count = taken.reduce(0) { $0 + $1.window.tabs.count }
         logLine("session: restored \(taken.count) saved windows (\(count) tabs) into a window, \(pending.count) left")
