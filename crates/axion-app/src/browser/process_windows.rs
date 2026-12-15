@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use axion_engine::ViewId;
-use axion_tabs::{Board, TabInfo, Transition};
+use axion_tabs::{Board, Planned, TabInfo};
 
 use super::shared::WindowId;
 
@@ -31,7 +31,7 @@ use super::shared::WindowId;
 pub(crate) struct ProcessWindows {
     sessions: RefCell<BTreeMap<u32, axion_store::SessionWindow>>,
     lifecycle: RefCell<Board<WindowId, ViewId>>,
-    planned: RefCell<HashMap<WindowId, Vec<Transition<ViewId>>>>,
+    planned: RefCell<HashMap<WindowId, Vec<Planned<WindowId, ViewId>>>>,
     pub(crate) mpris: RefCell<MprisRouter>,
     link: RefCell<LinkWindow>,
     link_queue: RefCell<Vec<crate::instance::Request>>,
@@ -62,24 +62,31 @@ impl ProcessWindows {
     }
 
     /// Plans over every window's tabs (the driver, once per check) and queues each window's
-    /// transitions. Returns how many were planned.
+    /// transitions. Returns how many were planned. Each decision is logged once with its
+    /// reason (idle time against the rule, or memory against the budget).
     pub(crate) fn plan_lifecycle(
         &self,
         policy: &axion_tabs::Policy,
         now: std::time::Instant,
         used: Option<u64>,
     ) -> usize {
-        let planned = self.lifecycle.borrow_mut().plan(policy, now, used);
+        let planned = self.lifecycle.borrow_mut().plan_explained(policy, now, used);
         let count = planned.len();
         let mut queues = self.planned.borrow_mut();
-        for (window, transition) in planned {
-            queues.entry(window).or_default().push(transition);
+        for p in planned {
+            tracing::info!(
+                window = p.window.0,
+                transition = ?p.transition,
+                "tab lifecycle planned: {}",
+                p.reason
+            );
+            queues.entry(p.window).or_default().push(p);
         }
         count
     }
 
     /// The transitions planned for `window`'s tabs since it last looked.
-    pub(crate) fn take_planned(&self, window: WindowId) -> Vec<Transition<ViewId>> {
+    pub(crate) fn take_planned(&self, window: WindowId) -> Vec<Planned<WindowId, ViewId>> {
         self.planned.borrow_mut().remove(&window).unwrap_or_default()
     }
 

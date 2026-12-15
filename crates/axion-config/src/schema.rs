@@ -2893,6 +2893,9 @@ pub struct Tabs {
     pub limit_memory: bool,
     /// Memory budget for the whole browser in MB; 0 means 40 % of the computer's memory.
     pub memory_budget_mb: u32,
+    /// Over the memory budget, a tab is unloaded only after it has been in the background
+    /// this many seconds (the tab just left is never unloaded right away).
+    pub min_hidden_seconds_before_discard: f32,
     /// The Memory Saver card chosen in Settings › Tabs. `off`, `balanced` and `maximum` write
     /// their values into `freeze_after_minutes`, `discard_after_minutes` and `limit_memory`
     /// (`balanced`: their defaults); `custom` leaves them as set.
@@ -3072,6 +3075,7 @@ impl Default for Tabs {
             discard_after_minutes: 20.0,
             limit_memory: true,
             memory_budget_mb: 0,
+            min_hidden_seconds_before_discard: 60.0,
             memory_saver: MemorySaver::Balanced,
             memory_saver_maximum: [1.0, 3.0],
             keep_media_awake: true,

@@ -30,6 +30,9 @@ pub fn policy(config: &Config) -> Policy {
         freeze_after: minutes(config.tabs.freeze_after_minutes),
         discard_after: minutes(config.tabs.discard_after_minutes),
         memory_budget: memory_budget(config),
+        // Negative, NaN or out of range: no floor (`from_secs_f32` would panic).
+        min_hidden_before_discard: Duration::try_from_secs_f32(config.tabs.min_hidden_seconds_before_discard)
+            .unwrap_or(Duration::ZERO),
         keep_media_awake: config.tabs.keep_media_awake,
     }
 }
@@ -60,6 +63,7 @@ mod tests {
         assert_eq!(p.freeze_after, None);
         assert_eq!(p.discard_after, Some(Duration::from_secs(20 * 60)));
         assert_eq!(p.memory_budget, Some(2048 * MIB));
+        assert_eq!(p.min_hidden_before_discard, Duration::from_secs(60));
         config.tabs.limit_memory = false;
         assert_eq!(memory_budget(&config), None);
     }
