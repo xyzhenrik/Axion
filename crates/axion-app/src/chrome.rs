@@ -667,20 +667,6 @@ impl Chrome {
             36.0,
         );
         let panel_title = ui.add_label(panel_header, "", TextStyle::Title2, shrinking_label());
-        let panel_clear = ui.add(
-            panel_header,
-            Widget::container().with_action(ChromeAction::ClearPanel.id()).with_radius(CAPSULE),
-            Style {
-                size: Size { width: auto(), height: length(32.0) },
-                padding: padding(12.0, 12.0, 0.0, 0.0),
-                flex_shrink: 0.0,
-                ..row(0.0)
-            },
-        );
-        let panel_clear_label = ui.add_label(panel_clear, "", TextStyle::Callout, Style::default());
-        if let Some(w) = ui.widget_mut(panel_clear_label) {
-            w.set_paint(Paint::Accent);
-        }
         // Filters the list as you type (bookmarks, history, reading list).
         let panel_search = ui.add(
             panel,
@@ -727,6 +713,24 @@ impl Chrome {
             Widget::container(),
             Style { flex_shrink: 0.0, size: Size { width: percent(1.0), height: auto() }, ..column(2.0) },
         );
+        // The clear button sits in a row of its own below the list, so that a long label (German,
+        // "Click Again to Clear") never takes the title's room in the header.
+        let panel_clear = ui.add(
+            panel,
+            Widget::container().with_action(ChromeAction::ClearPanel.id()).with_radius(CAPSULE),
+            Style {
+                size: Size { width: auto(), height: length(32.0) },
+                padding: padding(12.0, 12.0, 0.0, 0.0),
+                flex_shrink: 0.0,
+                align_self: Some(AlignItems::CENTER),
+                margin: Rect { left: length(0.0), right: length(0.0), top: length(4.0), bottom: length(4.0) },
+                ..row(0.0)
+            },
+        );
+        let panel_clear_label = ui.add_label(panel_clear, "", TextStyle::Callout, Style::default());
+        if let Some(w) = ui.widget_mut(panel_clear_label) {
+            w.set_paint(Paint::Accent);
+        }
         ui.set_visible(panel, false);
         // Now Playing (while a tab plays media), above the account row.
         let footer = ui.add(
