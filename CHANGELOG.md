@@ -4,6 +4,21 @@
 
 ### Added
 
+- The Reading List is real (Linux, macOS, iPhone and iPad share it through the profile's
+  database). Save the shown page with "Add to Reading List" in the tab and address menus, the
+  page menu, the page's context menu ("Add Page to Reading List", and "Add Link to Reading List"
+  on a link), the Share button's menu, the Reading List entry's menu or the new keymap action
+  `add_to_reading_list` (no default chord: Ctrl+Shift+D stays Add to Playlist). The sidebar's
+  Reading List lists the unread pages first, each with a dot, the site's icon, title and host;
+  a row opens its page and marks it read (`sidebar.reading_list_mark_read_on_open`), its button
+  marks it read or unread, its × removes it, "Clear Read Items" removes the read ones, and its
+  menu has Open, Open in New / Private Tab, Mark as Read / Unread, Copy Link and Remove.
+  `sidebar.reading_list_show_read` hides the read pages, `sidebar.reading_list_rows` caps the
+  list. A page is kept once, by its address without the `#section`; saving it again brings it
+  back to the top as unread. Search Everything finds reading list pages. Axion's JSON bookmark
+  export carries the reading list and importing such a file brings it back. On the Apple apps
+  the Quick Access sheet lists the same pages (swipe to mark read or remove).
+
 - Function-key shortcuts as in other browsers, all remappable in Settings › Keyboard: F1 opens
   Help (the About page), F2 renames the open tab group, F3 / Shift+F3 find next / previous,
   F5 reloads, Ctrl+F5 and Shift+F5 reload without the cache, F6 / Shift+F6 move the focus between

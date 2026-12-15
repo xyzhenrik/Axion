@@ -1282,3 +1282,17 @@
 
 # crates/axion-app/src/settings/general.rs
 "Save to the download folder when there is no file dialog" = "Salvar na pasta de downloads quando não houver caixa de diálogo de arquivo"
+
+# Reading List
+"Add to Reading List" = "Adicionar à Lista de Leitura"
+"Add Link to Reading List" = "Adicionar link à Lista de Leitura"
+"Add Page to Reading List" = "Adicionar página à Lista de Leitura"
+"Add to reading list" = "Adicionar à lista de leitura"
+"Clear Read Items" = "Limpar itens lidos"
+"Mark as Read" = "Marcar como lido"
+"Mark as Unread" = "Marcar como não lido"
+"Remove from Reading List" = "Remover da Lista de Leitura"
+"Read" = "Lidos"
+"Unread" = "Não lidos"
+"{n} reading list page" = "{n} página da Lista de Leitura"
+"{n} reading list pages" = "{n} páginas da Lista de Leitura"

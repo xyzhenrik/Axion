@@ -1282,3 +1282,17 @@
 
 # crates/axion-app/src/settings/general.rs
 "Save to the download folder when there is no file dialog" = "Dosya penceresi yoksa indirilenler klasörüne kaydet"
+
+# Reading List
+"Add to Reading List" = "Okuma Listesine Ekle"
+"Add Link to Reading List" = "Bağlantıyı Okuma Listesine Ekle"
+"Add Page to Reading List" = "Sayfayı Okuma Listesine Ekle"
+"Add to reading list" = "Okuma listesine ekle"
+"Clear Read Items" = "Okunanları Temizle"
+"Mark as Read" = "Okundu Olarak İşaretle"
+"Mark as Unread" = "Okunmadı Olarak İşaretle"
+"Remove from Reading List" = "Okuma Listesinden Kaldır"
+"Read" = "Okunanlar"
+"Unread" = "Okunmayanlar"
+"{n} reading list page" = "{n} okuma listesi sayfası"
+"{n} reading list pages" = "{n} okuma listesi sayfası"

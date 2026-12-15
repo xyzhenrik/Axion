@@ -1282,3 +1282,17 @@
 
 # crates/axion-app/src/settings/general.rs
 "Save to the download folder when there is no file dialog" = "ファイルダイアログがない場合はダウンロードフォルダに保存"
+
+# Reading List
+"Add to Reading List" = "リーディングリストに追加"
+"Add Link to Reading List" = "リンクをリーディングリストに追加"
+"Add Page to Reading List" = "ページをリーディングリストに追加"
+"Add to reading list" = "リーディングリストに追加"
+"Clear Read Items" = "既読項目を消去"
+"Mark as Read" = "既読にする"
+"Mark as Unread" = "未読にする"
+"Remove from Reading List" = "リーディングリストから削除"
+"Read" = "既読"
+"Unread" = "未読"
+"{n} reading list page" = "リーディングリストのページ {n} 件"
+"{n} reading list pages" = "リーディングリストのページ {n} 件"

@@ -1282,3 +1282,17 @@
 
 # crates/axion-app/src/settings/general.rs
 "Save to the download folder when there is no file dialog" = "파일 대화상자가 없으면 다운로드 폴더에 저장"
+
+# Reading List
+"Add to Reading List" = "읽기 목록에 추가"
+"Add Link to Reading List" = "링크를 읽기 목록에 추가"
+"Add Page to Reading List" = "페이지를 읽기 목록에 추가"
+"Add to reading list" = "읽기 목록에 추가"
+"Clear Read Items" = "읽은 항목 지우기"
+"Mark as Read" = "읽음으로 표시"
+"Mark as Unread" = "읽지 않음으로 표시"
+"Remove from Reading List" = "읽기 목록에서 제거"
+"Read" = "읽음"
+"Unread" = "읽지 않음"
+"{n} reading list page" = "읽기 목록 페이지 {n}개"
+"{n} reading list pages" = "읽기 목록 페이지 {n}개"
