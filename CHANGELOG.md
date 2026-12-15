@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+
+The first release since 0.4.1. Axion now runs on Linux, Windows (experimental) and, as an unsigned
+test download, macOS; native SwiftUI apps for macOS and iOS/iPadOS 26 share the Rust core. The
+details are below under Added, Changed and Fixed.
 
 ### Added
 

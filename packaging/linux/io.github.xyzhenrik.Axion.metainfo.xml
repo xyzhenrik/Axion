@@ -92,6 +92,13 @@
   </requires>
 
   <releases>
+    <release version="0.9.0" date="2026-12-15">
+      <description>
+        <p>One process per account with fast new windows, a Responsive Design Mode, a Reading List,
+        signed updates with rollback, crash pages, screen reader support and F-key shortcuts. Windows
+        and macOS builds are new and experimental.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-11-04">
       <description>
         <p>The welcome tour's language step uses the glass dropdown of Settings.</p>
