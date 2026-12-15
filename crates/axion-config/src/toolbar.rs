@@ -66,6 +66,8 @@ pub enum ToolbarItem {
     PrivateWindow,
     PageMenu,
     DevTools,
+    /// Responsive Design Mode on or off for the tab.
+    ResponsiveMode,
     Passwords,
     Settings,
     Fullscreen,
@@ -75,7 +77,7 @@ pub enum ToolbarItem {
 }
 
 impl ToolbarItem {
-    pub const ALL: [ToolbarItem; 35] = [
+    pub const ALL: [ToolbarItem; 36] = [
         ToolbarItem::Sidebar,
         ToolbarItem::TabGroups,
         ToolbarItem::Back,
@@ -105,6 +107,7 @@ impl ToolbarItem {
         ToolbarItem::PrivateWindow,
         ToolbarItem::PageMenu,
         ToolbarItem::DevTools,
+        ToolbarItem::ResponsiveMode,
         ToolbarItem::Passwords,
         ToolbarItem::Settings,
         ToolbarItem::Fullscreen,
@@ -145,6 +148,7 @@ impl ToolbarItem {
             ToolbarItem::PrivateWindow => "private_window",
             ToolbarItem::PageMenu => "page_menu",
             ToolbarItem::DevTools => "devtools",
+            ToolbarItem::ResponsiveMode => "responsive_mode",
             ToolbarItem::Passwords => "passwords",
             ToolbarItem::Settings => "settings",
             ToolbarItem::Fullscreen => "fullscreen",

@@ -22,6 +22,8 @@ pub enum MenuAction {
     HardReload,
     /// Chromium's developer tools for the page.
     DevTools,
+    /// Responsive Design Mode on or off for the tab.
+    ResponsiveMode,
     FindOnPage,
     /// Reader view on or off for the page.
     Reader,

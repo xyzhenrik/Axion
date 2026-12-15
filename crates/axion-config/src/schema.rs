@@ -392,6 +392,19 @@ mod devtools_tests {
         let config: Config = toml::from_str("[devtools]\nenabled = false\n").unwrap();
         assert!(!config.devtools.enabled);
     }
+
+    #[test]
+    fn responsive_mode_keys_have_defaults_and_load() {
+        let d = Config::default().devtools;
+        assert_eq!(d.responsive_mode_default_preset, "iphone-15");
+        assert!(d.responsive_mode_show_frame && d.responsive_mode_remember);
+        let text =
+            "[devtools]\nresponsive_mode_default_preset = \"pixel-8\"\nresponsive_mode_show_frame = false\n";
+        let config: Config = toml::from_str(text).unwrap();
+        assert_eq!(config.devtools.responsive_mode_default_preset, "pixel-8");
+        assert!(!config.devtools.responsive_mode_show_frame);
+        assert!(config.devtools.enabled);
+    }
 }
 
 #[cfg(test)]
@@ -1124,6 +1137,19 @@ pub struct Layout {
     pub fullscreen_reveal_delay: f32,
     /// How close to the top edge (logical px) the pointer counts as at it.
     pub fullscreen_reveal_edge: f32,
+    /// Responsive Design Mode: height of its toolbar above the page area.
+    pub responsive_bar_height: f32,
+    /// Responsive Design Mode: the least room between the device (with its frame) and the
+    /// edges of the page area; a device that does not fit is scaled down (Fit).
+    pub responsive_margin: f32,
+    /// Responsive Design Mode: width of the device frame's bezel around the screen.
+    pub responsive_bezel: f32,
+    /// Responsive Design Mode: the device frame's outer corner radius for phones (tablets get
+    /// `responsive_tablet_radius`); the screen's corners follow inside the bezel.
+    pub responsive_phone_radius: f32,
+    pub responsive_tablet_radius: f32,
+    /// Responsive Design Mode: gap between the device and the size label under it.
+    pub responsive_label_gap: f32,
     /// Removed (the bars no longer hide while scrolling); still accepted in old files.
     #[serde(skip_serializing)]
     hide_bar_on_scroll: Option<bool>,
@@ -1184,6 +1210,12 @@ impl Default for Layout {
             fullscreen_reveal_chrome: true,
             fullscreen_reveal_delay: 0.35,
             fullscreen_reveal_edge: 3.0,
+            responsive_bar_height: 52.0,
+            responsive_margin: 24.0,
+            responsive_bezel: 12.0,
+            responsive_phone_radius: 52.0,
+            responsive_tablet_radius: 30.0,
+            responsive_label_gap: 8.0,
             hide_bar_on_scroll: None,
         }
     }
@@ -2010,13 +2042,30 @@ impl Default for Address {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DevTools {
-    /// Allows the developer tools (F12, Inspect, View Source). Off, none of it is reachable.
+    /// Allows the developer tools (F12, Inspect, View Source, Responsive Design Mode). Off,
+    /// none of it is reachable.
     pub enabled: bool,
+    /// Responsive Design Mode: the device a tab shows when the mode is turned on (an id of
+    /// the device table, e.g. `iphone-15`, `pixel-8`, `ipad-mini`, `desktop-1920`).
+    pub responsive_mode_default_preset: String,
+    /// Responsive Design Mode: the device that was chosen last becomes the default for the
+    /// next tab (`responsive_mode_default_preset`).
+    pub responsive_mode_remember: bool,
+    /// Responsive Design Mode: draws a device frame (bezel) around phones and tablets.
+    pub responsive_mode_show_frame: bool,
+    /// Responsive Design Mode: the device frame's colour.
+    pub responsive_mode_frame_color: Color,
 }
 
 impl Default for DevTools {
     fn default() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            responsive_mode_default_preset: "iphone-15".into(),
+            responsive_mode_remember: true,
+            responsive_mode_show_frame: true,
+            responsive_mode_frame_color: Color::rgb(0x0B0B0C),
+        }
     }
 }
 

@@ -4,6 +4,21 @@
 
 ### Added
 
+- Responsive Design Mode, like Safari's (page menu, the toolbar item of the same name, the
+  command palette or Ctrl+Shift+M, keymap action `toggle_responsive_mode`): the tab shows its
+  page at the size of a phone, tablet or desktop screen, centred on a neutral canvas under a
+  toolbar of its own, inside a device frame (`devtools.responsive_mode_show_frame`) with its
+  size and scale under it. The toolbar picks the device (iPhone SE, 15, 15 Pro Max, Pixel 8,
+  Galaxy S23, iPad mini, iPad Pro 11, Desktop 1366 × 768 and 1920 × 1080) or takes a typed
+  width and height, rotates it, scales it (Fit, 100, 75, 50 %; a device that does not fit is
+  scaled down), sets the pixel ratio, touch events, the user agent (the device's, the desktop's
+  or a typed one), network throttling (Fast 4G, Slow 4G, 3G, Offline) and CPU throttling (4×,
+  6×). The page is told through the DevTools protocol, so media queries, `devicePixelRatio`,
+  `pointer: coarse` and touch events behave as on the device; clicks and drags become touches
+  while touch is on (`ontouchstart` shows up after a reload, as in Chrome). Every tab keeps its own settings while the mode is on; the last device
+  chosen becomes the default (`devtools.responsive_mode_default_preset`,
+  `devtools.responsive_mode_remember`). Sizes are `layout.responsive_*`.
+
 - The Reading List is real (Linux, macOS, iPhone and iPad share it through the profile's
   database). Save the shown page with "Add to Reading List" in the tab and address menus, the
   page menu, the page's context menu ("Add Page to Reading List", and "Add Link to Reading List"

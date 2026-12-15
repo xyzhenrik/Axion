@@ -1515,7 +1515,7 @@ mod tests {
                 assert!(headings <= 1, "{group:?}");
             }
         }
-        assert!(tray_lines(&choices, 40).len() == 1, "a wide tray: one line");
+        assert!(tray_lines(&choices, choices.len() + Group::ALL.len()).len() == 1, "a wide tray: one line");
     }
 
     // ---- the built view, driven with the pointer ----

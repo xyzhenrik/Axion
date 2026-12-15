@@ -74,6 +74,7 @@ impl Action {
             DevTools,
             DevToolsConsole,
             ViewSource,
+            ToggleResponsiveMode,
             TaskManager,
             MediaPlayPause,
             MediaSeekBack,
@@ -107,7 +108,9 @@ impl Action {
             | ToggleFullscreen | ToggleSidebar | OpenSettings | OpenHelp | RenameGroup | CommandPalette
             | SearchEverything | ContextMenu | Quit => tr_mark("Windows"),
             OpenPasswords | Lock | ToggleNetwork => tr_mark("Privacy"),
-            DevTools | DevToolsConsole | ViewSource | TaskManager => tr_mark("Developer"),
+            DevTools | DevToolsConsole | ViewSource | ToggleResponsiveMode | TaskManager => {
+                tr_mark("Developer")
+            }
             MediaPlayPause
             | MediaSeekBack
             | MediaSeekForward
@@ -186,6 +189,7 @@ impl Action {
             DevTools => tr_mark("Developer tools"),
             DevToolsConsole => tr_mark("Developer console"),
             ViewSource => tr_mark("View source"),
+            ToggleResponsiveMode => tr_mark("Responsive design mode"),
             TaskManager => tr_mark("Task manager"),
             Print => tr_mark("Print or save as PDF"),
             Screenshot => tr_mark("Screenshot"),
