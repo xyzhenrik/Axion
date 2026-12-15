@@ -3930,6 +3930,8 @@ impl Browser {
         self.lifecycle_checked = now;
         let pip_view = self.pip_view();
         let doc_pip_opener = self.doc_pip.as_ref().map(|d| d.opener);
+        // The tab in front is never planned, whatever its bookkeeping says.
+        let shown = self.active_view();
         // Tabs of tab sets that are not shown too (they still hold memory).
         let infos: Vec<TabInfo<ViewId>> = self
             .tabs
@@ -3937,8 +3939,8 @@ impl Browser {
             .chain(self.parked.every())
             .map(|t| TabInfo {
                 key: t.view,
-                lifecycle: t.lifecycle,
-                hidden_since: t.hidden_since,
+                lifecycle: if Some(t.view) == shown { Lifecycle::Active } else { t.lifecycle },
+                hidden_since: t.hidden_since.filter(|_| Some(t.view) != shown),
                 // A tab whose player floats in a page-made window keeps playing there.
                 playing_media: t.playing_media || Some(t.view) == pip_view || Some(t.view) == doc_pip_opener,
                 // A background tab still waiting for its overview snapshot counts as loading.
@@ -3973,12 +3975,18 @@ impl Browser {
         }
         let keep_media = self.config.tabs.keep_media_awake;
         let used = self.memory.used();
-        for transition in planned {
+        let shown = self.active_view();
+        for planned in planned {
+            let transition = planned.transition;
             let view = match transition {
                 Transition::Freeze(view) | Transition::Discard(view) => view,
             };
             let Some(tab) = find_tab(&self.tabs, &self.parked, view) else { continue };
+            // Hidden since the moment the plan saw: a tab shown (and maybe hidden again) since
+            // the window last published keeps running, its background time starts anew.
             let still = tab.hidden_since.is_some()
+                && tab.hidden_since == planned.hidden_since
+                && Some(view) != shown
                 && !matches!(tab.lifecycle, Lifecycle::Active | Lifecycle::Discarded)
                 && !(keep_media && tab.playing_media)
                 && (matches!(transition, Transition::Discard(_)) || tab.lifecycle == Lifecycle::Background);
@@ -4001,6 +4009,7 @@ impl Browser {
                 ?state,
                 window = self.window_id().0,
                 memory_mb = used.map(|b| b / (1024 * 1024)),
+                reason = %planned.reason,
                 "tab lifecycle"
             );
             if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
