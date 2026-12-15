@@ -106,6 +106,7 @@ mod press_test;
 mod print_dialog;
 mod private;
 mod resize_bench;
+mod responsive;
 mod safe_browsing;
 mod screenshot;
 mod search_panel;

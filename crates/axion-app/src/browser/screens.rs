@@ -86,6 +86,7 @@ pub(crate) mod player;
 pub(crate) mod playlist_page;
 pub(crate) mod popovers;
 pub(crate) mod print;
+pub(crate) mod responsive;
 pub(crate) mod results;
 pub(crate) mod settings;
 pub(crate) mod sheet_list;
@@ -127,6 +128,7 @@ pub(crate) enum Msg {
     Overview(overview::Msg),
     Menu(menus::Msg),
     Find(find::Msg),
+    Responsive(responsive::Msg),
     Circuit(circuit::Msg),
     Palette(palette::Msg),
     Everything(everything::Msg),
@@ -176,6 +178,7 @@ pub(crate) struct View {
     pub downloads: downloads::State,
     pub menus: menus::State,
     pub find: find::State,
+    pub responsive: responsive::State,
     pub circuit: circuit::State,
     pub palette: palette::State,
     pub everything: everything::State,
@@ -217,6 +220,7 @@ impl View {
             downloads: downloads::state(b),
             menus: menus::state(b),
             find: find::state(b),
+            responsive: responsive::state(b),
             circuit: circuit::state(b),
             palette: palette::state(b),
             everything: everything::state(b),
@@ -264,6 +268,8 @@ fn build(ui: &mut Ui<Msg>, view: &mut View, modals: Option<Modals<'_>>) {
     player::view(ui, &view.player, &view.window);
     // The Playlist page under the toolbar's window and sidebar buttons and the sidebar.
     playlist_page::view(ui, &mut view.playlist, &view.window);
+    // Responsive Design Mode's toolbar in the page area, under the bars' popovers and menus.
+    responsive::view(ui, &mut view.responsive, &view.window);
     toolbar::view(ui, &mut view.toolbar, &view.tab_bar, &view.window);
     tab_bar::view(ui, &view.tab_bar, &view.window);
     let modal_panel = view.settings.open || view.passwords.open || view.onboarding.open;
@@ -489,6 +495,7 @@ impl Browser {
             self.palette_after_kit(&view.palette);
             self.everything_after_kit(&view.everything);
             self.find_after_kit(&view.find);
+            self.responsive_after_kit(&view.responsive);
             self.start_after_kit(&view.start);
             self.kit_view = Some(view);
             let typed = text != self.toolbar_ui.address;
@@ -609,6 +616,7 @@ impl Browser {
             Msg::Downloads(m) => self.downloads_message(m),
             Msg::Menu(m) => self.menus_message(m),
             Msg::Find(m) => self.find_message(m),
+            Msg::Responsive(m) => self.responsive_message(m),
             Msg::Circuit(m) => self.circuit_message(m),
             Msg::Palette(m) => self.palette_message(m),
             Msg::Everything(m) => self.everything_message(m),
@@ -1151,6 +1159,7 @@ mod tests {
                 downloads: downloads::State::default(),
                 menus: menus::State::default(),
                 find: find::State::default(),
+                responsive: responsive::State::default(),
                 circuit: circuit::State::default(),
                 palette: palette::State::default(),
                 everything: everything::State::default(),

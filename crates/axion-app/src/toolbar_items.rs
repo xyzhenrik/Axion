@@ -128,6 +128,12 @@ pub fn info(item: ToolbarItem) -> Info {
         I::PageMenu => {
             (Icon::PageMenu, tr_mark("Page Menu"), tr_mark("Reader, zoom, translation and more."), G::Page)
         }
+        I::ResponsiveMode => (
+            Icon::DevicePhone,
+            tr_mark("Responsive Design Mode"),
+            tr_mark("Shows the page at the size of a phone, tablet or desktop."),
+            G::Tools,
+        ),
         I::DevTools => (
             Icon::Code,
             tr_mark("Developer Tools"),

@@ -116,6 +116,7 @@ mod reading;
 mod reading_list;
 pub(crate) use reading_list::can_save as reading_list_can_save;
 mod registry;
+mod responsive;
 mod safe_browsing;
 pub(crate) mod screens;
 mod search;
@@ -481,6 +482,12 @@ pub struct Browser {
     /// What the sidebar panel's search field held when the list was last built.
     panel_query: String,
     find: FindBar,
+    /// Responsive Design Mode's settings of each tab it is on for (`browser/responsive.rs`).
+    responsive: std::collections::HashMap<ViewId, crate::responsive::Responsive>,
+    /// Its toolbar's width, height and user agent fields while they are edited.
+    responsive_edits: responsive::Edits,
+    /// The scale the shown tab's device was last emulated at.
+    responsive_scale_sent: Option<f32>,
     palette: CommandPalette,
     /// Search Everything (Ctrl+K).
     search_panel: SearchPanel,
@@ -1057,6 +1064,9 @@ impl Browser {
             link_preview,
             panel_query: String::new(),
             find,
+            responsive: Default::default(),
+            responsive_edits: Default::default(),
+            responsive_scale_sent: None,
             palette,
             search_panel: SearchPanel::default(),
             panel_generation: 0,
@@ -1367,7 +1377,11 @@ impl Browser {
     }
 
     fn page_rect(&self) -> Rect {
-        self.chrome.page_rect(&self.config, self.logical_size())
+        // Responsive Design Mode: the page is the device's screen, inside the page area.
+        match self.responsive_placement() {
+            Some(p) => p.screen,
+            None => self.chrome.page_rect(&self.config, self.logical_size()),
+        }
     }
 
     /// The size pages are given: that of the page rectangle once the tab row has finished
@@ -1389,9 +1403,10 @@ impl Browser {
         let view_size = self.view_size();
         let shown = self.display_view();
         if let Some(view) = shown
-            && self.shown_size.changed(view, view_size)
+            && let shown_size = self.view_size_for(view)
+            && self.shown_size.changed(view, shown_size)
         {
-            self.resize_shown_view(view, view_size);
+            self.resize_shown_view(view, shown_size);
         }
         // The overview shows every tab: they follow at once there. Elsewhere the tabs in the
         // background follow once the window is still (see `pace_page_resizes`).
@@ -1399,13 +1414,16 @@ impl Browser {
             self.tabs.all().iter().map(|t| t.view).filter(|v| Some(*v) != shown).collect();
         if self.overview.is_open() {
             for view in background {
-                self.engine.resize(view, view_size);
+                let size =
+                    if self.responsive.contains_key(&view) { self.view_size_for(view) } else { view_size };
+                self.engine.resize(view, size);
             }
         } else if !background.is_empty() {
             let delay = Duration::from_secs_f32(self.config.layout.background_resize_delay.max(0.0));
             self.background_resize.touch(Instant::now(), delay);
         }
         self.layout_size = size;
+        self.responsive_layout_changed();
     }
 
     // ---- tabs ----
@@ -1622,7 +1640,7 @@ impl Browser {
                 self.overview.defer_show(view);
             } else {
                 self.engine.set_hidden(view, false);
-                self.engine.resize(view, self.view_size());
+                self.engine.resize(view, self.view_size_for(view));
                 self.engine.set_focus(view, true);
             }
         }
@@ -1886,6 +1904,7 @@ impl Browser {
             Action::DevTools => self.toggle_devtools(DevToolsPanel::Default),
             Action::DevToolsConsole => self.toggle_devtools(DevToolsPanel::Console),
             Action::ViewSource => self.view_source(),
+            Action::ToggleResponsiveMode => self.toggle_responsive_mode(),
             Action::Print => self.open_print(),
             Action::Screenshot => self.start_screenshot(),
             // The native start page has no text to search (its web view is hidden).
@@ -3253,7 +3272,7 @@ impl Browser {
             self.media_command(view, &axion_media::Command::new(&id, axion_media::Action::Takeover(true)));
             self.engine.set_hidden(view, false);
             // A hidden-then-shown view only renders again after a resize.
-            self.engine.resize(view, self.view_size());
+            self.engine.resize(view, self.view_size_for(view));
         }
         if !shown && !own_view {
             self.engine.request_frame(view);
@@ -4468,6 +4487,10 @@ impl Browser {
                 self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::DevTools);
             }
+            MenuAction::ResponsiveMode => {
+                self.close_popover(PopoverKind::PageMenu);
+                self.run(Action::ToggleResponsiveMode);
+            }
             MenuAction::FindOnPage => {
                 self.close_popover(PopoverKind::PageMenu);
                 self.run(Action::Find);
@@ -5269,6 +5292,7 @@ impl Browser {
                     self.sync_view_force_dark(view);
                     self.apply_site_mute(view);
                     self.refresh_tab_history(view);
+                    self.responsive_navigated(view);
                 }
                 EngineEvent::TitleChanged { view, title } => {
                     if let (Some(store), Some(tab)) = (
@@ -5558,6 +5582,7 @@ impl Browser {
                         self.page_access = None;
                     }
                     self.page_fullscreen_event(page_fullscreen::Event::Gone(view));
+                    self.responsive_view_closed(view);
                     self.popup_closed(view);
                     self.permissions_closed(view);
                     self.dialogs_closed(view);
@@ -7918,6 +7943,8 @@ impl Browser {
             let views: Vec<ViewId> = self.tabs.all().iter().map(|t| t.view).collect();
             for view in views {
                 if Some(view) != self.paced_view {
+                    let size =
+                        if self.responsive.contains_key(&view) { self.view_size_for(view) } else { size };
                     self.engine.resize(view, size);
                 }
             }
@@ -8080,7 +8107,15 @@ impl Browser {
                 "devtools" => self.run(Action::DevTools),
                 "devtools-console" => self.run(Action::DevToolsConsole),
                 "view-source" => self.run(Action::ViewSource),
+                // Capture aid: Responsive Design Mode for the shown tab
+                // (`responsive:preset=pixel-8+scale=50+rotate`, see `responsive_open_aid`).
+                "responsive" => self.run(Action::ToggleResponsiveMode),
+                spec if spec.starts_with("responsive:") => {
+                    self.responsive_open_aid(&spec["responsive:".len()..])
+                }
                 "close-tab" => self.run(Action::CloseTab),
+                // Capture aid: reload the shown page (emulation that only applies to a new document).
+                "reload" => self.run(Action::Reload),
                 // Capture aids for the close animation: close tab N (0-based) without the
                 // active-tab rules, close the shown tab N times on consecutive frames, put the
                 // pointer at X:Y (on a tab: the widths stay held), and close card N of the
@@ -9363,6 +9398,8 @@ impl Browser {
         let grow = self.grow_frame(now);
         let theme = self.ui.theme();
         let mut layers = Vec::new();
+        // Responsive Design Mode: the device frame lies under the page (its screen's corners).
+        let device_radius = if native { None } else { self.responsive_frame_layers(&mut layers, s) };
         let page_layers_from = layers.len();
         // The page ends where its rectangle ends (below the bar, beside a docked sidebar), with
         // rounded corners; square in page fullscreen (video).
@@ -9373,7 +9410,7 @@ impl Browser {
             let tex = Vec2::new(frame.texture.width() as f32, frame.texture.height() as f32);
             tracing::trace!(serial = frame.serial, ?tex, page = ?page_px.size, "page frame composited");
             let shown = page_px.size.min(tex);
-            let radius = self.chrome.page_corner_radius(&self.config) * s;
+            let radius = device_radius.unwrap_or(self.chrome.page_corner_radius(&self.config) * s);
             let texel = Vec2::ONE / tex.max(Vec2::ONE);
             // The rectangle grew faster than Chromium's frames (the first frame of a new size
             // takes a moment; F11 grows it in both directions): the frame's right column and

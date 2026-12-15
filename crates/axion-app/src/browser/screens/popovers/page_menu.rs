@@ -31,6 +31,8 @@ pub(crate) struct State {
     pub darken: Option<bool>,
     pub playlist: bool,
     pub devtools: bool,
+    /// Responsive Design Mode is on for the tab.
+    pub responsive: bool,
     /// Page info has something to say (a page from the web or a file).
     pub page_info: bool,
     /// The keymap's chords of the items' actions.
@@ -63,6 +65,7 @@ pub(super) fn state(b: &Browser) -> State {
         KeyAction::Print,
         KeyAction::Screenshot,
         KeyAction::DevTools,
+        KeyAction::ToggleResponsiveMode,
         KeyAction::NewWindow,
         KeyAction::ZoomIn,
         KeyAction::ZoomOut,
@@ -86,6 +89,7 @@ pub(super) fn state(b: &Browser) -> State {
         darken: darken_state(b, &tab.url),
         playlist: !b.playlist_ui.candidates.is_empty(),
         devtools: b.config.devtools.enabled,
+        responsive: b.responsive_of(tab.view).is_some(),
         page_info: !crate::home::is_home_url(&tab.url) && tab.url != "about:blank",
         chords,
     }
@@ -162,6 +166,15 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
             shortcut(
                 m.item(tr("Developer Tools")).on_click(menu(MenuAction::DevTools)),
                 chord(KeyAction::DevTools),
+            );
+            let text = if s.responsive {
+                tr("Exit Responsive Design Mode")
+            } else {
+                tr("Enter Responsive Design Mode")
+            };
+            shortcut(
+                m.item(text).on_click(menu(MenuAction::ResponsiveMode)),
+                chord(KeyAction::ToggleResponsiveMode),
             );
         }
         m.separator();
