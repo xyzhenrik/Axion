@@ -53,6 +53,10 @@ pub enum DeviceKeyError {
     /// The TPM is unusable, or can't open the sealed key.
     #[error("TPM: {0}")]
     Tpm(String),
+    /// A vault unlocked by a system-held secret (see [`crate::Vault::open_with_secret`]) is
+    /// locked: its index key went with the secret.
+    #[error("the system-held vault secret is not loaded")]
+    SystemSecretLocked,
 }
 
 /// Where the vault gets the device secret from.
@@ -79,11 +83,26 @@ impl MemoryDeviceKey {
     pub fn random() -> Self {
         Self::new(crypto::random_bytes())
     }
+
+    /// Takes a secret that is already in wiped-on-drop memory (no extra copy on the stack).
+    pub(crate) fn from_secret(secret: DeviceSecret) -> Self {
+        Self(secret)
+    }
 }
 
 impl DeviceKey for MemoryDeviceKey {
     fn secret(&self) -> Result<DeviceSecret, DeviceKeyError> {
         Ok(self.0.clone())
+    }
+}
+
+/// What a system-secret vault (see [`crate::Vault::open_with_secret`]) holds while locked: no
+/// key at all, so nothing derived from the secret stays in memory.
+pub(crate) struct SystemSecretLocked;
+
+impl DeviceKey for SystemSecretLocked {
+    fn secret(&self) -> Result<DeviceSecret, DeviceKeyError> {
+        Err(DeviceKeyError::SystemSecretLocked)
     }
 }
 

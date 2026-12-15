@@ -26,6 +26,30 @@
 //! upgraded on their next successful unlock, in one transaction; if that fails they stay as
 //! they were and still open. `meta.format` holds the version.
 //!
+//! # System-held secret (Apple)
+//!
+//! On macOS, iOS and iPadOS there is no master password: the vault unlocks with Touch ID,
+//! Face ID or the device passcode, like other apps. The app generates a random 256-bit secret
+//! on first use and keeps it in the Keychain (an item only this device can read, released by
+//! the system after biometrics or the passcode); [`Vault::create_with_secret`] and
+//! [`Vault::open_with_secret`] take that secret instead of a password and a device key:
+//!
+//! ```text
+//! vault_key  = HKDF-SHA256(salt, secret, "axion-vault/v3/system-secret/vault-key")
+//! index_key  = HKDF-SHA256(-, secret, "axion-vault/v3/system-secret/index-key")
+//! ```
+//!
+//! No Argon2id: the secret is 256 random bits, nothing to stretch. The secret already is
+//! device-bound (the Keychain item never leaves the device and is not synced), so there is no
+//! second factor to mix in. The file format is the same SQLite file, items and envelopes as
+//! formats 1 and 2 (`meta.format` = 3, a sealed `check` value proves the secret; no `kdf` and
+//! no `device_check`); the site index uses `index_key` where format 2 uses the device secret.
+//! A format 3 vault never opens with a password ([`VaultError::NeedsSystemSecret`]) and a
+//! password vault never with a secret ([`VaultError::NeedsPassword`]): the desktop paths are
+//! unchanged, and existing vaults keep their format. Locking wipes the vault key, the items and
+//! the index key; unlocking again needs the secret again (the system asks the user).
+//! [`Vault::import_export`] reads a desktop export (with its password) into such a vault.
+//!
 //! [`Vault::export_encrypted`] writes a portable copy encrypted with the password alone (see
 //! [`export`]), the only way to move the passwords to another device.
 //!
@@ -74,10 +98,19 @@ const SCHEMA: &str = "
 const FORMAT_PASSWORD_ONLY: u32 = 1;
 /// Format 2: the key needs the password and the device secret.
 const FORMAT_DEVICE_BOUND: u32 = 2;
+/// Format 3: the key comes from a random secret the operating system holds (Apple Keychain).
+const FORMAT_SYSTEM_SECRET: u32 = 3;
 /// Encrypted at setup; decrypting it proves the password (format 1).
 const CHECK_PLAINTEXT_V1: &[u8] = b"axion-vault-v1";
 /// The same for format 2.
 const CHECK_PLAINTEXT_V2: &[u8] = b"axion-vault-v2";
+/// The same for format 3 (proves the system-held secret).
+const CHECK_PLAINTEXT_V3: &[u8] = b"axion-vault-v3";
+
+/// The length of a system-held vault secret (see [`Vault::open_with_secret`]).
+pub const SYSTEM_SECRET_LEN: usize = crypto::KEY_LEN;
+/// A system-held vault secret, wiped from memory when dropped.
+pub type SystemSecret = Zeroizing<[u8; SYSTEM_SECRET_LEN]>;
 const CHECK_AAD: &[u8] = b"check";
 
 #[derive(Debug, thiserror::Error)]
@@ -110,6 +143,16 @@ pub enum VaultError {
     NotAnExport,
     #[error("this export was made by a newer Axion (version {0})")]
     UnsupportedExport(u32),
+    /// The secret given to [`Vault::open_with_secret`] does not open this vault (another
+    /// device's, or a Keychain item that was replaced).
+    #[error("the system's key does not open these passwords")]
+    WrongSecret,
+    /// A system-secret call on a vault that unlocks with a master password.
+    #[error("these passwords unlock with a master password")]
+    NeedsPassword,
+    /// A password call on a vault that unlocks with a system-held secret (Apple).
+    #[error("these passwords unlock with Touch ID, Face ID or the device passcode")]
+    NeedsSystemSecret,
 }
 
 pub type Result<T> = std::result::Result<T, VaultError>;
@@ -139,6 +182,8 @@ pub struct Vault {
     index: RefCell<Option<Vec<[u8; crypto::SITE_TAG_LEN]>>>,
     /// A background load of the device key is running (see [`Vault::load_device_key_in_background`]).
     loading_device_key: Arc<AtomicBool>,
+    /// Unlocked by a system-held secret (format 3): locking also drops the index key.
+    system_secret: bool,
     /// Tests: make the format upgrade fail just before it commits.
     #[cfg(test)]
     fail_upgrade: bool,
@@ -186,6 +231,7 @@ impl Vault {
             related: site::Related::default(),
             index: RefCell::new(None),
             loading_device_key: Arc::new(AtomicBool::new(false)),
+            system_secret: false,
             #[cfg(test)]
             fail_upgrade: false,
         })
@@ -299,6 +345,7 @@ impl Vault {
                     .map_err(|_| VaultError::Corrupt("key derivation"))?;
                 (key, CHECK_PLAINTEXT_V2)
             }
+            FORMAT_SYSTEM_SECRET => return Err(VaultError::NeedsSystemSecret),
             _ => return Err(VaultError::Corrupt("made by a newer Axion")),
         };
         let nonce = self.meta("check_nonce")?.ok_or(VaultError::Corrupt("check"))?;
@@ -399,12 +446,115 @@ impl Vault {
         self.rewrite_passkeys(key)
     }
 
-    /// Wipes the key and the decrypted items from memory.
+    /// Wipes the key and the decrypted items from memory (with a system-held secret, the index
+    /// key too).
     pub fn lock(&mut self) {
         self.key = None;
         self.items.clear();
         self.secrets.clear();
         self.passkeys.clear();
+        if self.system_secret {
+            self.device = Arc::new(device::SystemSecretLocked);
+        }
+    }
+
+    /// Creates a new vault at `path` that unlocks with a secret the operating system holds
+    /// (Apple: a Keychain item released by Touch ID, Face ID or the passcode; see the crate
+    /// docs, "System-held secret"). The secret must be 256 random bits. Returns it unlocked;
+    /// fails with [`VaultError::AlreadySetUp`] if the file is a vault already.
+    pub fn create_with_secret(path: &Path, secret: &SystemSecret) -> Result<Self> {
+        let mut vault = Self::open(path, Arc::new(device::SystemSecretLocked))?;
+        vault.setup_with_secret(secret)?;
+        Ok(vault)
+    }
+
+    /// Opens the system-secret vault at `path` and unlocks it with `secret`.
+    /// [`VaultError::NotSetUp`] if there is none yet (then [`Vault::create_with_secret`]),
+    /// [`VaultError::WrongSecret`] if the secret does not open it, [`VaultError::NeedsPassword`]
+    /// if it is a desktop vault with a master password.
+    pub fn open_with_secret(path: &Path, secret: &SystemSecret) -> Result<Self> {
+        let mut vault = Self::open(path, Arc::new(device::SystemSecretLocked))?;
+        if !vault.is_set_up() {
+            return Err(VaultError::NotSetUp);
+        }
+        vault.unlock_with_secret(secret)?;
+        Ok(vault)
+    }
+
+    /// An in-memory system-secret vault (tests and demos), unlocked.
+    pub fn in_memory_with_secret(secret: &SystemSecret) -> Result<Self> {
+        let mut vault = Self::in_memory(Arc::new(device::SystemSecretLocked))?;
+        vault.setup_with_secret(secret)?;
+        Ok(vault)
+    }
+
+    /// Sets up this new vault for a system-held secret and unlocks it (one transaction).
+    fn setup_with_secret(&mut self, secret: &SystemSecret) -> Result<()> {
+        if self.is_set_up() {
+            return Err(VaultError::AlreadySetUp);
+        }
+        let salt = crypto::random_bytes::<SALT_LEN>();
+        let key =
+            crypto::system_vault_key(secret, &salt).map_err(|_| VaultError::Corrupt("key derivation"))?;
+        let (nonce, check) = crypto::seal(&key, CHECK_PLAINTEXT_V3, CHECK_AAD)
+            .map_err(|_| VaultError::Corrupt("encryption"))?;
+        let tx = self.conn.unchecked_transaction()?;
+        self.set_meta("salt", &salt)?;
+        self.set_meta("check_nonce", &nonce)?;
+        self.set_meta("check", &check)?;
+        self.set_meta("format", FORMAT_SYSTEM_SECRET.to_string().as_bytes())?;
+        tx.commit()?;
+        self.use_system_secret(secret)?;
+        self.key = Some(key);
+        self.items.clear();
+        self.secrets.clear();
+        self.passkeys.clear();
+        self.reindex();
+        self.touch();
+        Ok(())
+    }
+
+    /// Unlocks a system-secret vault (after [`Vault::lock`], or one opened with [`Vault::open`]).
+    pub fn unlock_with_secret(&mut self, secret: &SystemSecret) -> Result<()> {
+        let key = self.system_key_for(secret)?;
+        self.load_items(&key)?;
+        self.sort();
+        self.use_system_secret(secret)?;
+        self.key = Some(key);
+        self.last_activity = Instant::now();
+        self.reindex();
+        Ok(())
+    }
+
+    /// Whether this vault unlocks with a system-held secret (format 3) rather than a password.
+    pub fn uses_system_secret(&self) -> bool {
+        self.format().ok() == Some(FORMAT_SYSTEM_SECRET)
+    }
+
+    /// The index key from the secret takes the device key's place.
+    fn use_system_secret(&mut self, secret: &SystemSecret) -> Result<()> {
+        let index = crypto::system_index_secret(secret).map_err(|_| VaultError::Corrupt("key derivation"))?;
+        self.device = Arc::new(MemoryDeviceKey::from_secret(index));
+        self.system_secret = true;
+        Ok(())
+    }
+
+    /// Derives the vault key from a system-held secret and checks it, without unlocking.
+    fn system_key_for(&self, secret: &SystemSecret) -> Result<Key> {
+        let salt = self.meta("salt")?.ok_or(VaultError::NotSetUp)?;
+        match self.format()? {
+            FORMAT_SYSTEM_SECRET => {}
+            FORMAT_PASSWORD_ONLY | FORMAT_DEVICE_BOUND => return Err(VaultError::NeedsPassword),
+            _ => return Err(VaultError::Corrupt("made by a newer Axion")),
+        }
+        let key =
+            crypto::system_vault_key(secret, &salt).map_err(|_| VaultError::Corrupt("key derivation"))?;
+        let nonce = self.meta("check_nonce")?.ok_or(VaultError::Corrupt("check"))?;
+        let check = self.meta("check")?.ok_or(VaultError::Corrupt("check"))?;
+        match crypto::open(&key, &nonce, &check, CHECK_AAD) {
+            Ok(plain) if plain.as_slice() == CHECK_PLAINTEXT_V3 => Ok(key),
+            _ => Err(VaultError::WrongSecret),
+        }
     }
 
     /// Something was done with the vault (resets the auto-lock timer).
@@ -1151,6 +1301,81 @@ mod tests {
         v.unlock("test-only-pass").unwrap();
         assert_eq!(v.items().len(), 1);
         assert_eq!(v.format().unwrap(), FORMAT_PASSWORD_ONLY);
+    }
+
+    fn system_secret(byte: u8) -> SystemSecret {
+        Zeroizing::new([byte; SYSTEM_SECRET_LEN])
+    }
+
+    #[test]
+    fn a_system_secret_vault_round_trips_through_the_file() {
+        let path = scratch_file("system-secret.sqlite");
+        let secret = system_secret(0x5e);
+        assert!(matches!(Vault::open_with_secret(&path, &secret), Err(VaultError::NotSetUp)));
+        {
+            let mut v = Vault::create_with_secret(&path, &secret).unwrap();
+            assert!(v.is_unlocked() && v.uses_system_secret());
+            v.add(login("https://example.com", "me", "test-only-secret")).unwrap();
+            assert!(matches!(Vault::create_with_secret(&path, &secret), Err(VaultError::AlreadySetUp)));
+        }
+        let raw = std::fs::read(&path).unwrap();
+        let raw = String::from_utf8_lossy(&raw);
+        assert!(!raw.contains("test-only-secret") && !raw.contains("example.com"));
+
+        let mut v = Vault::open_with_secret(&path, &secret).unwrap();
+        assert_eq!(v.items().len(), 1);
+        assert_eq!(v.site_known("https://www.example.com/login"), Some(true));
+        v.lock();
+        assert!(v.items().is_empty() && !v.is_unlocked());
+        assert_eq!(v.site_known("https://www.example.com/"), None, "the index key went with the lock");
+        assert!(matches!(v.unlock_with_secret(&system_secret(1)), Err(VaultError::WrongSecret)));
+        assert!(!v.is_unlocked());
+        v.unlock_with_secret(&secret).unwrap();
+        assert_eq!(v.items().len(), 1);
+        // Never with a password, whatever the device.
+        assert!(matches!(v.verify("test-only-pass"), Err(VaultError::NeedsSystemSecret)));
+        assert!(matches!(v.change_password("a", "b"), Err(VaultError::NeedsSystemSecret)));
+        let mut desktop = Vault::open(&path, device_a()).unwrap();
+        assert!(desktop.is_set_up());
+        assert!(matches!(desktop.unlock("test-only-pass"), Err(VaultError::NeedsSystemSecret)));
+        assert!(matches!(desktop.setup("x"), Err(VaultError::AlreadySetUp)));
+        drop((v, desktop));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_password_vault_never_opens_with_a_secret() {
+        let path = scratch_file("password-not-secret.sqlite");
+        {
+            let mut v = Vault::open(&path, device_a()).unwrap();
+            v.setup_with("test-only-pass", KdfParams::TEST).unwrap();
+            v.add(login("a.com", "u", "pw")).unwrap();
+        }
+        assert!(matches!(
+            Vault::open_with_secret(&path, &system_secret(0xa1)),
+            Err(VaultError::NeedsPassword)
+        ));
+        // The desktop vault is untouched.
+        let mut v = Vault::open(&path, device_a()).unwrap();
+        v.unlock("test-only-pass").unwrap();
+        assert_eq!(v.items().len(), 1);
+        assert_eq!(v.format().unwrap(), FORMAT_DEVICE_BOUND);
+        drop(v);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_desktop_export_imports_into_a_system_secret_vault() {
+        let mut a = vault();
+        a.add(login("https://a.com", "u", "test-only-secret")).unwrap();
+        let path = scratch_file("export-to-apple.json");
+        a.export_encrypted(&path, "test-only-pass").unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut apple = Vault::in_memory_with_secret(&system_secret(7)).unwrap();
+        assert!(matches!(apple.import_export(&bytes, "wrong"), Err(VaultError::WrongPassword)));
+        assert_eq!(apple.import_export(&bytes, "test-only-pass").unwrap(), 1);
+        assert_eq!(apple.items(), a.items());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

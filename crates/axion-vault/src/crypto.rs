@@ -87,6 +87,33 @@ pub fn device_check(device_secret: &[u8; KEY_LEN], salt: &[u8]) -> Result<[u8; K
     Ok(check)
 }
 
+/// HKDF `info` for the vault key of a vault unlocked by a system-held secret (format 3).
+const SYSTEM_VAULT_KEY_INFO: &[u8] = b"axion-vault/v3/system-secret/vault-key";
+/// HKDF `info` for the site-index key of such a vault (it stands in for the device secret).
+const SYSTEM_INDEX_INFO: &[u8] = b"axion-vault/v3/system-secret/index-key";
+
+/// The vault key of a vault whose secret the operating system holds (Apple: a Keychain item
+/// released by Touch ID / Face ID or the device passcode). The secret is 256 random bits, so no
+/// password stretching is needed: HKDF-SHA256 with the vault's salt, under its own context
+/// string, so it can never collide with a device-bound (format 2) key.
+pub fn system_vault_key(secret: &[u8; KEY_LEN], salt: &[u8]) -> Result<Key, CryptoError> {
+    let mut key = Zeroizing::new([0; KEY_LEN]);
+    Hkdf::<Sha256>::new(Some(salt), secret)
+        .expand(SYSTEM_VAULT_KEY_INFO, key.as_mut())
+        .map_err(|_| CryptoError::Kdf)?;
+    Ok(key)
+}
+
+/// The secret a system-secret vault uses where a device-bound one uses the device secret (the
+/// locked-state site index): derived, so the index key differs from the vault key.
+pub fn system_index_secret(secret: &[u8; KEY_LEN]) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
+    let mut out = Zeroizing::new([0; KEY_LEN]);
+    Hkdf::<Sha256>::new(None, secret)
+        .expand(SYSTEM_INDEX_INFO, out.as_mut())
+        .map_err(|_| CryptoError::Kdf)?;
+    Ok(out)
+}
+
 /// HKDF `info` for the key of the locked-state site index.
 const SITE_INDEX_INFO: &[u8] = b"axion-vault/v2/site-index";
 
@@ -166,6 +193,23 @@ mod tests {
         assert_ne!(check, device_check(&[8; KEY_LEN], &salt).unwrap());
         assert_ne!(check, device_check(&[9; KEY_LEN], &[2; SALT_LEN]).unwrap());
         assert_ne!(check, *k);
+    }
+
+    #[test]
+    fn system_secret_keys_are_separate_from_device_bound_ones() {
+        let secret = [4; KEY_LEN];
+        let salt = [5; SALT_LEN];
+        let key = system_vault_key(&secret, &salt).unwrap();
+        assert_eq!(*key, *system_vault_key(&secret, &salt).unwrap());
+        assert_ne!(*key, *system_vault_key(&secret, &[6; SALT_LEN]).unwrap());
+        assert_ne!(*key, *system_vault_key(&[3; KEY_LEN], &salt).unwrap());
+        // Another context than the format 2 key, the device check and the index key.
+        let as_password_key = Zeroizing::new(secret);
+        assert_ne!(*key, *combine(&as_password_key, &secret, &salt).unwrap());
+        assert_ne!(*key, device_check(&secret, &salt).unwrap());
+        let index = system_index_secret(&secret).unwrap();
+        assert_ne!(*index, *key);
+        assert_ne!(*index, secret);
     }
 
     #[test]
