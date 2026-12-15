@@ -2155,11 +2155,24 @@ pub struct Sidebar {
     /// more, see `history.sheet_max_entries`). Every row is a set of widgets, so a long list
     /// makes the panel slow to open.
     pub history_rows: u32,
+    /// The Reading List panel lists the pages already read too (under the unread ones); off:
+    /// only the unread.
+    pub reading_list_show_read: bool,
+    /// Opening a page from the Reading List marks it read.
+    pub reading_list_mark_read_on_open: bool,
+    /// How many pages the Reading List panel lists at most (the newest first).
+    pub reading_list_rows: u32,
 }
 
 impl Default for Sidebar {
     fn default() -> Self {
-        Self { history_collapse_older: true, history_rows: 300 }
+        Self {
+            history_collapse_older: true,
+            history_rows: 300,
+            reading_list_show_read: true,
+            reading_list_mark_read_on_open: true,
+            reading_list_rows: 500,
+        }
     }
 }
 

@@ -24,6 +24,10 @@ pub enum PageCommand {
     OpenLinkInPrivate,
     CopyLink,
     SaveLink,
+    /// Saves the clicked link to the Reading List.
+    AddLinkToReadingList,
+    /// Saves the page to the Reading List.
+    AddPageToReadingList,
     OpenImage,
     SaveImage,
     CopyImage,
@@ -85,6 +89,8 @@ pub struct PageMenuInfo {
     pub private_ok: bool,
     /// Videos can be added to the Playlist (a normal tab, and the profile's database is open).
     pub playlist_ok: bool,
+    /// Pages can be saved to the Reading List (the profile's database is open).
+    pub reading_list_ok: bool,
     /// The media bridge knows the clicked player (`None`: it isn't tracked, its rows are dimmed).
     pub media: Option<MediaInfo>,
     /// The engine reaches the desktop clipboard by itself (otherwise Chromium can't tell
@@ -133,6 +139,11 @@ pub fn is_web_address(url: &str) -> bool {
 fn is_downloadable(url: &str) -> bool {
     let url = url.trim().to_ascii_lowercase();
     url.starts_with("http://") || url.starts_with("https://")
+}
+
+/// Addresses the Reading List keeps (web pages).
+pub fn is_reading_list_address(url: &str) -> bool {
+    is_downloadable(url)
 }
 
 /// Addresses an image can be fetched from for a copy.
@@ -206,6 +217,9 @@ pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -
             }
         }
         group.push(row(Icon::Copy, tr("Copy Link Address"), PageCommand::CopyLink));
+        if info.reading_list_ok && is_reading_list_address(link) {
+            group.push(row(Icon::Glasses, tr("Add Link to Reading List"), PageCommand::AddLinkToReadingList));
+        }
         if is_downloadable(link) {
             group.push(row(Icon::Download, tr("Save Link As…"), PageCommand::SaveLink));
         }
@@ -341,13 +355,23 @@ pub fn items(params: &ContextMenuParams, info: &PageMenuInfo, keymap: &Keymap) -
                 .enabled(info.can_go_forward),
             keyed(Icon::Reload, tr("Reload"), PageCommand::Reload, Action::Reload),
         ]);
-        groups.push(vec![
+        let mut group = Vec::new();
+        if info.reading_list_ok && is_reading_list_address(page) {
+            group.push(keyed(
+                Icon::Glasses,
+                tr("Add Page to Reading List"),
+                PageCommand::AddPageToReadingList,
+                Action::AddToReadingList,
+            ));
+        }
+        group.extend([
             row(Icon::Download, tr("Save Page As…"), PageCommand::SavePage).enabled(is_downloadable(page)),
             keyed(Icon::File, tr("Print…"), PageCommand::Print, Action::Print),
             keyed(Icon::Screen, tr("Screenshot…"), PageCommand::Screenshot, Action::Screenshot),
             row(Icon::Eye, tr("View Page Source"), PageCommand::ViewSource)
                 .enabled(is_document(page) && !page.starts_with("view-source:")),
         ]);
+        groups.push(group);
         groups.push(vec![row(Icon::Overview, tr("Select All"), PageCommand::SelectAll)]);
     }
 
@@ -552,6 +576,23 @@ mod tests {
         // A mail link can only be copied.
         let mail = ContextMenuParams { link_url: "mailto:a@example.com".into(), ..page() };
         assert_eq!(labels(&mail, &info()), ["Copy Link Address"]);
+    }
+
+    #[test]
+    fn pages_and_links_go_on_the_reading_list() {
+        let on = PageMenuInfo { reading_list_ok: true, ..info() };
+        let names = labels(&page(), &on);
+        assert_eq!(&names[3..5], ["Add Page to Reading List", "Save Page As…"]);
+        let link = ContextMenuParams { link_url: "https://example.com/x".into(), ..page() };
+        let names = labels(&link, &on);
+        let at = names.iter().position(|l| l == "Copy Link Address").expect("copy");
+        assert_eq!(names[at + 1], "Add Link to Reading List");
+        // Only web pages, and only with the database open.
+        let mail = ContextMenuParams { link_url: "mailto:a@example.com".into(), ..page() };
+        assert!(!labels(&mail, &on).iter().any(|l| l.contains("Reading List")));
+        let home = ContextMenuParams { page_url: "axion://home/".into(), ..Default::default() };
+        assert!(!labels(&home, &on).iter().any(|l| l.contains("Reading List")));
+        assert!(!labels(&page(), &info()).iter().any(|l| l.contains("Reading List")));
     }
 
     #[test]

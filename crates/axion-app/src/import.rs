@@ -285,6 +285,10 @@ pub fn history_text(n: usize) -> String {
     counted(tr_mark("{n} history entry"), tr_mark("{n} history entries"), n)
 }
 
+pub fn reading_text(n: usize) -> String {
+    counted(tr_mark("{n} reading list page"), tr_mark("{n} reading list pages"), n)
+}
+
 pub fn icons_text(n: usize) -> String {
     counted(tr_mark("{n} site icon"), tr_mark("{n} site icons"), n)
 }
@@ -294,17 +298,20 @@ pub fn icons_text(n: usize) -> String {
 pub fn summary(report: &Report, wanted: Wanted) -> String {
     let mut parts: Vec<String> = Vec::new();
     // Zero counts are only named when nothing else is: with icons they would be noise.
-    let named = |n: usize| n > 0 || report.icons_added == 0;
+    let named = |n: usize| n > 0 || report.icons_added + report.reading_added == 0;
     if wanted.bookmarks && named(report.bookmarks_added) {
         parts.push(bookmarks_text(report.bookmarks_added));
     }
     if wanted.history && named(report.history_added) {
         parts.push(history_text(report.history_added));
     }
+    if wanted.bookmarks && report.reading_added > 0 {
+        parts.push(reading_text(report.reading_added));
+    }
     if report.icons_added > 0 {
         parts.push(icons_text(report.icons_added));
     }
-    let nothing_new = (!wanted.bookmarks || report.bookmarks_added == 0)
+    let nothing_new = (!wanted.bookmarks || report.bookmarks_added + report.reading_added == 0)
         && (!wanted.history || report.history_added == 0)
         && report.icons_added == 0;
     let existing = report.existing();
@@ -382,6 +389,16 @@ mod tests {
         assert_eq!(
             summary(&with_icons(report(0, 0, 7), 2), bookmarks_only),
             "Imported 2 site icons; 7 already existed"
+        );
+        // An Axion bookmark file brings its reading list along.
+        let with_reading = |r: Report, n| Report { reading_added: n, ..r };
+        assert_eq!(
+            summary(&with_reading(report(2, 0, 0), 3), bookmarks_only),
+            "Imported 2 bookmarks and 3 reading list pages"
+        );
+        assert_eq!(
+            summary(&with_reading(report(0, 0, 4), 1), bookmarks_only),
+            "Imported 1 reading list page; 4 already existed"
         );
     }
 

@@ -53,6 +53,7 @@ impl Action {
             ShowDownloads,
             OpenPlaylist,
             PlaylistAdd,
+            AddToReadingList,
             NewWindow,
             NewPrivateWindow,
             CloseWindow,
@@ -100,9 +101,8 @@ impl Action {
             | GoHome => tr_mark("Navigation"),
             Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage
             | Paste | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
-            BookmarkPage | ShowBookmarks | ShowHistory | ShowDownloads | OpenPlaylist | PlaylistAdd => {
-                tr_mark("Bookmarks & History")
-            }
+            BookmarkPage | ShowBookmarks | ShowHistory | ShowDownloads | OpenPlaylist | PlaylistAdd
+            | AddToReadingList => tr_mark("Bookmarks & History"),
             NewWindow | NewPrivateWindow | CloseWindow | MinimizeWindow | ToggleMaximize
             | ToggleFullscreen | ToggleSidebar | OpenSettings | OpenHelp | RenameGroup | CommandPalette
             | SearchEverything | ContextMenu | Quit => tr_mark("Windows"),
@@ -166,6 +166,7 @@ impl Action {
             ShowHistory => tr_mark("Show history"),
             OpenPlaylist => tr_mark("Open playlist"),
             PlaylistAdd => tr_mark("Playlist add"),
+            AddToReadingList => tr_mark("Add to reading list"),
             ToggleReader => tr_mark("Toggle reader view"),
             TranslatePage => tr_mark("Translate page"),
             OpenPasswords => tr_mark("Open passwords"),

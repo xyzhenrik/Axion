@@ -113,6 +113,8 @@ mod process;
 mod process_windows;
 mod process_work;
 mod reading;
+mod reading_list;
+pub(crate) use reading_list::can_save as reading_list_can_save;
 mod registry;
 mod safe_browsing;
 pub(crate) mod screens;
@@ -1858,6 +1860,7 @@ impl Browser {
                     self.bookmarks_changed = true;
                 }
             }
+            Action::AddToReadingList => self.add_active_to_reading_list(),
             Action::ShowHistory if self.config.general.list_sheets => {
                 self.show_list(crate::list_sheet::SheetKind::History);
             }
@@ -4199,8 +4202,7 @@ impl Browser {
                 entries.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
                 crate::history::panel_items(entries, now)
             }
-            // Reading list entries arrive with Phase 6.
-            Panel::ReadingList => Vec::new(),
+            Panel::ReadingList => self.reading_panel_items(&query),
         };
         let title = match panel {
             Panel::Bookmarks => tr("Bookmarks"),
@@ -4210,7 +4212,10 @@ impl Browser {
         self.panel_urls = items.iter().map(|i| i.url.clone()).collect();
         let clear = match panel {
             Panel::History => (!items.is_empty() && query.is_empty()).then_some(tr(CLEAR_HISTORY)),
-            _ => None,
+            Panel::ReadingList => {
+                (query.is_empty() && self.reading_has_read()).then_some(tr(reading_list::CLEAR_READ))
+            }
+            Panel::Bookmarks => None,
         };
         self.panel = Some((panel, false));
         self.panel_query = query.clone();
@@ -4227,13 +4232,18 @@ impl Browser {
         self.chrome.show_panel(&mut self.ui, title, &items, &self.favicons, clear, keep_scroll);
     }
 
-    /// The History panel's clear button: the first click asks, the second clears.
+    /// The clear button of the History panel (and the Reading List's Clear Read Items): the
+    /// first click asks, the second clears.
     fn clear_panel(&mut self) {
-        let Some((Panel::History, confirming)) = self.panel else { return };
+        let Some((panel @ (Panel::History | Panel::ReadingList), confirming)) = self.panel else { return };
         if !confirming {
-            self.panel = Some((Panel::History, true));
+            self.panel = Some((panel, true));
             self.chrome.set_panel_clear_label(&mut self.ui, tr(CLEAR_HISTORY_CONFIRM));
             return;
+        }
+        if panel == Panel::ReadingList {
+            self.clear_read_reading_items();
+            return self.show_panel_with(Panel::ReadingList, true);
         }
         if let Some(store) = self.store.as_ref()
             && let Err(e) = store.clear_history_since(0)
@@ -4243,13 +4253,31 @@ impl Browser {
         self.show_panel(Panel::History);
     }
 
+    /// A row's ×: deletes the history entry, removes the reading list page.
     fn delete_panel_item(&mut self, index: usize) {
         let Some((panel, _)) = self.panel else { return };
-        let (Some(store), Some(url)) = (self.store.as_ref(), self.panel_urls.get(index)) else { return };
-        if let Err(e) = store.delete_history_url(url) {
-            tracing::error!("deleting a history entry failed: {e}");
+        let Some(url) = self.panel_urls.get(index).cloned() else { return };
+        match panel {
+            Panel::ReadingList => self.remove_from_reading_list(&url),
+            Panel::History => {
+                if let Some(store) = self.store.as_ref()
+                    && let Err(e) = store.delete_history_url(&url)
+                {
+                    tracing::error!("deleting a history entry failed: {e}");
+                }
+            }
+            Panel::Bookmarks => {}
         }
         self.show_panel_with(panel, true);
+    }
+
+    /// A row of the open panel was chosen: its page opens (a reading list page is read then).
+    fn open_panel_url(&mut self, url: String) {
+        if let Some((Panel::ReadingList, _)) = self.panel {
+            self.open_reading_item(&url);
+        } else {
+            self.navigate_to(url);
+        }
     }
 
     // ---- command palette ----
@@ -4408,6 +4436,7 @@ impl Browser {
                 }
                 self.bookmarks_changed = true;
             }
+            MenuAction::AddToReadingList => self.add_to_reading_list(&url, &title),
             MenuAction::RemoveBookmark => {
                 if let Some(store) = self.store.as_ref()
                     && let Ok(Some(id)) = store.bookmark_for(&url)
@@ -4733,7 +4762,7 @@ impl Browser {
                     if self.panel.is_some()
                         && let Some(url) = self.panel_urls.first().cloned()
                     {
-                        self.navigate_to(url);
+                        self.open_panel_url(url);
                     }
                 }
                 UiEvent::Clicked { action, .. } if self.shot_click(action) => {}
@@ -4775,11 +4804,18 @@ impl Browser {
                             self.open_playlist();
                         }
                     }
-                    // Only the old Downloads panel had row buttons.
+                    // A reading list row's button marks it read or unread.
+                    Some(ChromeAction::PanelButton(i, 0))
+                        if matches!(self.panel, Some((Panel::ReadingList, _))) =>
+                    {
+                        if let Some(url) = self.panel_urls.get(i).cloned() {
+                            self.toggle_reading_read(&url);
+                        }
+                    }
                     Some(ChromeAction::PanelButton(..)) => {}
                     Some(ChromeAction::OpenPanelItem(i)) => {
                         if let Some(url) = self.panel_urls.get(i).cloned() {
-                            self.navigate_to(url);
+                            self.open_panel_url(url);
                         }
                     }
                     // "Private" switches to the private tabs (locked, it asks for the password).
@@ -5232,6 +5268,12 @@ impl Browser {
                     ) && let Err(e) = store.set_title(&tab.url, &title)
                     {
                         tracing::warn!("saving a title failed: {e}");
+                    }
+                    if let Some(tab) = find_tab(&self.tabs, &self.parked, view)
+                        .filter(|t| t.records_history())
+                        .map(|t| t.url.clone())
+                    {
+                        self.reading_title_changed(&tab, &title);
                     }
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                         tab.title = title;

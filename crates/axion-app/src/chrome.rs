@@ -259,7 +259,13 @@ pub struct PanelItem {
     pub progress: Option<f32>,
     /// Trailing buttons, sending [`ChromeAction::PanelButton`] (at most [`PANEL_BUTTONS`]).
     pub buttons: Vec<Icon>,
+    /// A reading list page: `Some(true)` puts the unread dot before the icon, `Some(false)`
+    /// keeps its room empty (so the rows stay aligned); `None`: no room for it.
+    pub unread: Option<bool>,
 }
+
+/// The unread dot of a reading list row (its side, logical px).
+const UNREAD_DOT: f32 = 8.0;
 
 /// The icon at the start of a panel row (sidebar list or sheet): the file's glyph, the site's
 /// favicon, or a favicon that falls back to the glyph. Returns whether it is the site's icon.
@@ -1054,6 +1060,20 @@ impl Chrome {
                     ..row(12.0)
                 },
             );
+            if let Some(unread) = item.unread {
+                let dot = if unread {
+                    Widget::container()
+                        .with_background(Background::Fill(Paint::Accent, 1.0))
+                        .with_radius(CAPSULE)
+                } else {
+                    Widget::container()
+                };
+                ui.add(
+                    row_node,
+                    dot,
+                    Style { size: square(UNREAD_DOT), flex_shrink: 0.0, ..Default::default() },
+                );
+            }
             panel_row_icon(ui, row_node, item, 20.0, favicons);
             let text = ui.add(
                 row_node,

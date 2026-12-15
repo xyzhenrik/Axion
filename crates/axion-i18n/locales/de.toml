@@ -2541,3 +2541,27 @@
 "Keep form contents" = "Formularinhalte behalten"
 "Keep scroll position" = "Scrollposition behalten"
 "Unloaded tabs" = "Entladene Tabs"
+
+# crates/axion-app/src/browser/reading_list.rs
+"Clear Read Items" = "Gelesene entfernen"
+"Read" = "Gelesen"
+"Unread" = "Ungelesen"
+
+# crates/axion-app/src/browser/screens/popovers/page_menu.rs
+"Add to Reading List" = "Zur Leseliste hinzufügen"
+
+# crates/axion-app/src/context_registry.rs
+"Mark as Read" = "Als gelesen markieren"
+"Mark as Unread" = "Als ungelesen markieren"
+"Remove from Reading List" = "Aus der Leseliste entfernen"
+
+# crates/axion-app/src/import.rs
+"{n} reading list page" = "{n} Seite der Leseliste"
+"{n} reading list pages" = "{n} Seiten der Leseliste"
+
+# crates/axion-app/src/page_menu.rs
+"Add Link to Reading List" = "Link zur Leseliste hinzufügen"
+"Add Page to Reading List" = "Seite zur Leseliste hinzufügen"
+
+# crates/axion-config/src/shortcuts.rs
+"Add to reading list" = "Zur Leseliste hinzufügen"

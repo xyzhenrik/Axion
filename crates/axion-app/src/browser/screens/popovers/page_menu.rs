@@ -1,6 +1,6 @@
 //! The page menu (the button at the left of the address field), a menu as in Safari but with
 //! the popover arrow on its button (menu rows, keys, hover and submenus as any menu): Reader,
-//! Translate, Zoom and Find first, then what to do with the page (bookmark, Playlist, copy the
+//! Translate, Zoom and Find first, then what to do with the page (bookmark, Reading List, Playlist, copy the
 //! link, Website Info), then Print, Screenshot and the tools, then the window and app items
 //! Axion has no menu bar for.
 
@@ -18,6 +18,8 @@ use crate::menu::MenuAction;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct State {
     pub bookmarked: bool,
+    /// The page can go on the Reading List (`Some(saved)`: it is on it, unread).
+    pub reading_list: Option<bool>,
     /// "125%".
     pub zoom: String,
     /// Reader view: `None` when the page has no article, else whether it is up.
@@ -65,11 +67,19 @@ pub(super) fn state(b: &Browser) -> State {
         KeyAction::ZoomIn,
         KeyAction::ZoomOut,
         KeyAction::ZoomReset,
+        KeyAction::AddToReadingList,
     ];
     let chords =
         actions.into_iter().filter_map(|a| b.keymap.chords_for(a).first().map(|c| (a, c.clone()))).collect();
+    let reading_list = (b.store.is_some() && crate::browser::reading_list_can_save(&tab.url)).then(|| {
+        b.store
+            .as_ref()
+            .and_then(|s| s.reading_item_for(&tab.url).ok().flatten())
+            .is_some_and(|i| !i.is_read())
+    });
     State {
         bookmarked,
+        reading_list,
         zoom: crate::zoom::label(tab.zoom),
         reader: b.reader_state(),
         translate: b.toolbar_ui.translate,
@@ -122,6 +132,15 @@ pub(super) fn view(ui: &mut Ui<ScreenMsg>, key: &'static str, open: &mut bool, a
             (tr("Add Bookmark"), MenuAction::AddBookmark)
         };
         m.item(text).on_click(menu(action));
+        // Saved and unread already: nothing to add (saving it again would only move it up).
+        if let Some(saved) = s.reading_list {
+            shortcut(
+                m.item(tr("Add to Reading List"))
+                    .enabled(!saved)
+                    .on_click(menu(MenuAction::AddToReadingList)),
+                chord(KeyAction::AddToReadingList),
+            );
+        }
         if s.playlist {
             m.item(tr("Add to Playlist")).on_click(menu(MenuAction::Playlist(crate::playlist::Command::Add)));
         }

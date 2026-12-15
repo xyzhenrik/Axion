@@ -13,6 +13,8 @@ use glam::Vec2;
 pub enum MenuAction {
     AddBookmark,
     RemoveBookmark,
+    /// Saves the page to the Reading List.
+    AddToReadingList,
     CopyLink,
     ZoomIn,
     ZoomOut,

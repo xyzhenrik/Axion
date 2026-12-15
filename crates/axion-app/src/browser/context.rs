@@ -278,6 +278,10 @@ impl Browser {
                 }
                 self.bookmarks_changed = true;
             }
+            TabCommand::AddToReadingList => {
+                let (url, title) = (tab.url.clone(), tab.label());
+                self.add_to_reading_list(&url, &title);
+            }
             TabCommand::BookmarkAll => {
                 let now = unix_now();
                 if let Some(store) = self.store.as_ref() {

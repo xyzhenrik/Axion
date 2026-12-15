@@ -28,6 +28,8 @@ pub enum TabCommand {
     BookmarkAll,
     /// Bookmarks this one tab.
     Bookmark,
+    /// Saves the tab's page to the Reading List.
+    AddToReadingList,
     MoveToPrivate,
     MoveToNormal,
     /// Puts the tab into a new tab group (named afterwards).
@@ -137,6 +139,15 @@ fn tab_rows(info: TabMenuInfo, groups: &[GroupChoice], keymap: &Keymap) -> Vec<M
     }
     if info.can_bookmark {
         items.push(item(Icon::Bookmark, tr("Bookmark"), TabCommand::Bookmark, None));
+        // A web page (the reading list keeps nothing else).
+        if info.has_site {
+            items.push(item(
+                Icon::Glasses,
+                tr("Add to Reading List"),
+                TabCommand::AddToReadingList,
+                Some(Action::AddToReadingList),
+            ));
+        }
     }
     if info.can_group {
         items.push(item(Icon::NewTabGroup, tr("Add to New Group"), TabCommand::NewGroup, None).separated());
@@ -272,6 +283,19 @@ mod tests {
         assert_eq!(
             labels(TabMenuInfo::default()),
             ["Reload", "Duplicate", "Open Tab in New Window", "Mute Tab", "Close Tab"]
+        );
+    }
+
+    #[test]
+    fn web_pages_can_go_on_the_reading_list() {
+        let web = TabMenuInfo { can_bookmark: true, has_site: true, ..Default::default() };
+        let rows = labels(web);
+        let at = rows.iter().position(|l| l == "Bookmark").expect("Bookmark");
+        assert_eq!(rows[at + 1], "Add to Reading List");
+        // No site (the start page) or no database: nothing to save.
+        assert!(!labels(TabMenuInfo { has_site: false, ..web }).contains(&"Add to Reading List".to_owned()));
+        assert!(
+            !labels(TabMenuInfo { can_bookmark: false, ..web }).contains(&"Add to Reading List".to_owned())
         );
     }
 

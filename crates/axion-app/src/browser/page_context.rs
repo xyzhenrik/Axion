@@ -42,6 +42,7 @@ impl Browser {
             can_go_forward: tab.can_go_forward,
             private_ok: !self.private_locked(),
             playlist_ok: !tab.private && self.store.is_some(),
+            reading_list_ok: self.store.is_some(),
             media: player.as_ref().map(|p| MediaInfo {
                 playing: p.is_playing(),
                 muted: p.muted,
@@ -95,6 +96,9 @@ impl Browser {
             PageCommand::OpenLinkInPrivate => self.open_private_tab(&link),
             PageCommand::CopyLink => self.copy_text(&link),
             PageCommand::SaveLink => self.save_to_downloads(view, &link),
+            // The link's page gives its title when it is opened.
+            PageCommand::AddLinkToReadingList => self.add_to_reading_list(&link, ""),
+            PageCommand::AddPageToReadingList => self.add_active_to_reading_list(),
             PageCommand::OpenImage => self.open_page_link(view, &source, true),
             PageCommand::SaveImage | PageCommand::SaveMedia => self.save_to_downloads(view, &source),
             PageCommand::CopyImage => {

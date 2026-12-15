@@ -204,16 +204,21 @@ fn run(
                     progress(tr_fmt!("Importing… {count} bookmarks", count = crate::import::group_digits(n)));
                 })
                 .map_err(|e| e.to_string())?;
+            // An Axion bookmark file (JSON) brings its reading list along.
+            let reading =
+                store.import_reading_list(&data.reading_list, unix_now()).map_err(|e| e.to_string())?;
             let mut report = Report {
                 bookmarks_added: counts.added,
                 bookmarks_existing: counts.existing,
+                reading_added: reading.added,
+                reading_existing: reading.existing,
                 ..Report::default()
             };
             if let Some(dir) = icon_dir {
                 report.icons_added = axion_import::write_icons(dir, &data.icons).added;
             }
             let text = crate::import::summary(&report, Wanted { bookmarks: true, history: false });
-            Ok(Some((text, report.bookmarks_added + report.icons_added > 0)))
+            Ok(Some((text, report.bookmarks_added + report.reading_added + report.icons_added > 0)))
         }
         ExchangeRequest::ImportHistory => {
             let Some(path) = open_from(file, tr("Import History"), Choose::History)? else { return Ok(None) };

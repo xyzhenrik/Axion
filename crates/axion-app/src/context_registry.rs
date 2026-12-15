@@ -23,6 +23,7 @@ use crate::player::Control;
 pub enum ListKind {
     Bookmarks,
     History,
+    ReadingList,
 }
 
 /// The sidebar's entries of the "Saved" section.
@@ -89,13 +90,18 @@ pub enum Verb {
     /// New Private Tab (`Action::NewPrivateTab`).
     NewPrivateTab,
     CopyLink,
-    /// Deletes a history entry, removes a bookmark.
+    /// Deletes a history entry, removes a bookmark or a reading list page.
     Delete,
+    /// Marks a reading list page read, or unread again.
+    ToggleRead,
+    /// Saves the shown page to the Reading List.
+    AddToReadingList,
     /// Selects (or unselects) the row in its sheet.
     Select,
     /// Deletes the rows selected in the sheet.
     DeleteSelected,
-    /// Clears the list of the target (History: asks first in its sheet; Downloads: the finished).
+    /// Clears the list of the target (History: asks first in its sheet; Downloads: the finished;
+    /// Reading List: the pages already read).
     ClearList,
     OpenDownloadsFolder,
     AddToPlaylist,
@@ -157,6 +163,12 @@ pub struct Facts {
     pub has_password: bool,
     /// The page can be added to the Playlist.
     pub playlist_ok: bool,
+    /// The shown page can be saved to the Reading List.
+    pub reading_list_ok: bool,
+    /// The Reading List has pages that were read.
+    pub reading_has_read: bool,
+    /// The row's reading list page is read.
+    pub row_read: bool,
     /// The toolbar differs from the default (`[toolbar]`).
     pub toolbar_customised: bool,
     /// The setting under the pointer already has its default value.
@@ -266,7 +278,24 @@ fn sidebar_items(entry: SidebarEntry, facts: &Facts, keymap: &Keymap) -> Vec<Men
         SidebarEntry::Bookmarks => {
             vec![keyed(keymap, Icon::Book, tr("Open Bookmarks"), Verb::Open, Action::ShowBookmarks)]
         }
-        SidebarEntry::ReadingList => vec![row(Icon::Glasses, tr("Open Reading List"), Verb::Open)],
+        SidebarEntry::ReadingList => {
+            let mut items = vec![row(Icon::Glasses, tr("Open Reading List"), Verb::Open)];
+            if facts.reading_list_ok {
+                items.push(keyed(
+                    keymap,
+                    Icon::Plus,
+                    tr("Add to Reading List"),
+                    Verb::AddToReadingList,
+                    Action::AddToReadingList,
+                ));
+            }
+            if facts.reading_has_read {
+                items.push(
+                    row(Icon::Trash, tr("Clear Read Items"), Verb::ClearList).separated().destructive(),
+                );
+            }
+            items
+        }
         SidebarEntry::History => {
             let mut items =
                 vec![keyed(keymap, Icon::History, tr("Open History"), Verb::Open, Action::ShowHistory)];
@@ -318,6 +347,25 @@ fn sidebar_items(entry: SidebarEntry, facts: &Facts, keymap: &Keymap) -> Vec<Men
 
 fn row_items(list: ListKind, facts: &Facts) -> Vec<MenuItem> {
     match list {
+        ListKind::ReadingList => {
+            let mut items = vec![
+                row(Icon::Globe, tr("Open"), Verb::Open),
+                row(Icon::Plus, tr("Open in New Tab"), Verb::OpenInNewTab),
+            ];
+            if facts.private_ok {
+                items.push(row(Icon::Hand, tr("Open in Private Tab"), Verb::OpenInPrivateTab));
+            }
+            items.push(if facts.row_read {
+                row(Icon::EyeOff, tr("Mark as Unread"), Verb::ToggleRead).separated()
+            } else {
+                row(Icon::Eye, tr("Mark as Read"), Verb::ToggleRead).separated()
+            });
+            items.push(row(Icon::Copy, tr("Copy Link"), Verb::CopyLink));
+            items.push(
+                row(Icon::Trash, tr("Remove from Reading List"), Verb::Delete).separated().destructive(),
+            );
+            items
+        }
         ListKind::Bookmarks | ListKind::History => {
             let mut items = vec![
                 row(Icon::Globe, tr("Open"), Verb::Open),
@@ -343,7 +391,7 @@ fn row_items(list: ListKind, facts: &Facts) -> Vec<MenuItem> {
 
 /// "Select" and "Delete N Selected" of a row in a sheet.
 fn selection_items(list: ListKind, facts: &Facts) -> Vec<MenuItem> {
-    if !facts.in_sheet || list == ListKind::Bookmarks {
+    if !facts.in_sheet || list != ListKind::History {
         return Vec::new();
     }
     let select = if facts.row_selected { tr("Deselect") } else { tr("Select") };
@@ -372,7 +420,12 @@ fn toolbar_items(button: ToolbarButton, facts: &Facts, keymap: &Keymap) -> Vec<M
             items.push(row(Icon::Folder, tr("Open Downloads Folder"), Verb::OpenDownloadsFolder));
         }
         ToolbarButton::Extensions => items.push(row(Icon::Settings, tr("Manage Extensions…"), Verb::Open)),
-        ToolbarButton::Share => items.push(row(Icon::Copy, tr("Copy Link"), Verb::CopyLink)),
+        ToolbarButton::Share => {
+            items.push(row(Icon::Copy, tr("Copy Link"), Verb::CopyLink));
+            if facts.reading_list_ok {
+                items.push(row(Icon::Glasses, tr("Add to Reading List"), Verb::AddToReadingList));
+            }
+        }
         _ => {}
     }
     let separated = !items.is_empty();
@@ -592,6 +645,34 @@ mod tests {
         assert_eq!(labels(&bookmark, &Facts::default()).last().map(String::as_str), Some("Remove Bookmark"));
     }
 
+    #[test]
+    fn reading_list_rows_and_entry() {
+        let page = Target::Row { list: ListKind::ReadingList, index: 0, url: "https://a/".into() };
+        let facts = Facts { private_ok: true, ..Facts::default() };
+        assert_eq!(
+            labels(&page, &facts),
+            [
+                "Open",
+                "Open in New Tab",
+                "Open in Private Tab",
+                "Mark as Read",
+                "Copy Link",
+                "Remove from Reading List"
+            ]
+        );
+        let read = Facts { row_read: true, in_sheet: true, selected_count: 2, ..Facts::default() };
+        let rows = labels(&page, &read);
+        assert!(rows.contains(&"Mark as Unread".to_owned()));
+        assert!(!rows.contains(&"Select".to_owned()), "the reading list selects no rows");
+
+        let entry = Target::Sidebar(SidebarEntry::ReadingList);
+        assert_eq!(labels(&entry, &Facts::default()), ["Open Reading List"]);
+        let full = Facts { reading_list_ok: true, reading_has_read: true, ..Facts::default() };
+        assert_eq!(labels(&entry, &full), ["Open Reading List", "Add to Reading List", "Clear Read Items"]);
+        let share = labels(&Target::Toolbar(ToolbarButton::Share), &full);
+        assert_eq!(&share[..2], ["Copy Link", "Add to Reading List"]);
+    }
+
     /// Every destructive verb is red and nothing else is: deleting, removing, cancelling, clearing.
     #[test]
     fn destructive_rows_are_red_and_only_they() {
@@ -600,6 +681,8 @@ mod tests {
             Target::Sidebar(SidebarEntry::Downloads),
             Target::Row { list: ListKind::History, index: 0, url: String::new() },
             Target::Row { list: ListKind::Bookmarks, index: 0, url: String::new() },
+            Target::Row { list: ListKind::ReadingList, index: 0, url: String::new() },
+            Target::Sidebar(SidebarEntry::ReadingList),
             Target::Extension(0),
             Target::Tile { url: String::new(), pinned: false },
             Target::BookmarkTile { url: String::new() },
@@ -611,7 +694,14 @@ mod tests {
             Verb::RemoveTile,
             Verb::RemoveBookmarkTile,
         ];
-        let facts = Facts { has_store: true, downloads_finished: true, private_ok: true, ..Facts::default() };
+        let facts = Facts {
+            has_store: true,
+            downloads_finished: true,
+            private_ok: true,
+            reading_list_ok: true,
+            reading_has_read: true,
+            ..Facts::default()
+        };
         for target in &targets {
             for item in items(target, &facts, &Keymap::default()) {
                 let MenuAction::Context(verb) = item.action else { panic!("{target:?}: not a context row") };

@@ -60,7 +60,7 @@ impl Browser {
         let list = match panel {
             Panel::Bookmarks => ListKind::Bookmarks,
             Panel::History => ListKind::History,
-            Panel::ReadingList => return None,
+            Panel::ReadingList => ListKind::ReadingList,
         };
         let url = self.panel_urls.get(index).cloned().unwrap_or_default();
         Some(MenuTarget::Row { list, index, url })
@@ -77,15 +77,23 @@ impl Browser {
                 .is_some_and(|s| s.downloads(1).is_ok_and(|d| !d.is_empty())),
             has_password: self.passwords.borrow().has_password(),
             playlist_ok: self.store.is_some() && self.tabs.active().is_some_and(|t| !t.private),
+            reading_list_ok: self.store.is_some()
+                && self.tabs.active().is_some_and(|t| crate::browser::reading_list_can_save(&t.url)),
             toolbar_customised: self.config.toolbar != axion_config::Toolbar::default(),
             playback_speeds: self.config.media.playback_speeds.clone(),
             ..Facts::default()
         };
         match target {
-            MenuTarget::Row { list, index, .. } => {
+            MenuTarget::Sidebar(SidebarEntry::ReadingList) => {
+                facts.reading_has_read = self.reading_has_read()
+            }
+            MenuTarget::Row { list, index, url } => {
+                if *list == ListKind::ReadingList {
+                    facts.row_read = self.reading_is_read(url);
+                }
                 let kind = match list {
                     ListKind::History => Some(SheetKind::History),
-                    ListKind::Bookmarks => None,
+                    ListKind::Bookmarks | ListKind::ReadingList => None,
                 };
                 if let Some(sheet) = kind.map(|k| self.sheet(k)).filter(|s| s.is_open()) {
                     facts.in_sheet = true;
@@ -321,6 +329,8 @@ impl Browser {
         match (entry, verb) {
             (SidebarEntry::Bookmarks, Verb::Open) => self.show_panel(Panel::Bookmarks),
             (SidebarEntry::ReadingList, Verb::Open) => self.show_panel(Panel::ReadingList),
+            (SidebarEntry::ReadingList, Verb::AddToReadingList) => self.add_active_to_reading_list(),
+            (SidebarEntry::ReadingList, Verb::ClearList) => self.clear_read_reading_items(),
             (SidebarEntry::History, Verb::Open) => self.show_list(SheetKind::History),
             (SidebarEntry::History, Verb::ClearList) => {
                 // The list's own clear button asks before it clears: open it armed.
@@ -355,9 +365,12 @@ impl Browser {
 
     fn row_command(&mut self, list: ListKind, index: usize, url: &str, verb: Verb) {
         // Selecting rows is the sheets' own business.
+        if list == ListKind::ReadingList {
+            return self.reading_row_command(url, verb);
+        }
         let sheet_kind = match list {
             ListKind::History => Some(SheetKind::History),
-            ListKind::Bookmarks => None,
+            ListKind::Bookmarks | ListKind::ReadingList => None,
         }
         .filter(|&k| self.sheet(k).is_open());
         if let Some(kind) = sheet_kind {
@@ -404,6 +417,23 @@ impl Browser {
         }
     }
 
+    /// A chosen row of a reading list page's menu.
+    fn reading_row_command(&mut self, url: &str, verb: Verb) {
+        match verb {
+            Verb::Open => self.open_reading_item(url),
+            Verb::OpenInNewTab | Verb::OpenInPrivateTab => {
+                if self.config.sidebar.reading_list_mark_read_on_open {
+                    self.set_reading_read(url, true);
+                }
+                self.open_in_tab(url, verb == Verb::OpenInPrivateTab, false);
+            }
+            Verb::ToggleRead => self.toggle_reading_read(url),
+            Verb::CopyLink => self.copy_text(url),
+            Verb::Delete => self.remove_from_reading_list(url),
+            _ => {}
+        }
+    }
+
     fn toolbar_command(&mut self, button: Option<ToolbarButton>, verb: Verb) {
         match (button, verb) {
             (Some(ToolbarButton::Downloads), Verb::Open) => self.show_all_downloads(),
@@ -412,6 +442,7 @@ impl Browser {
             }
             (Some(ToolbarButton::Extensions), Verb::Open) => self.toggle_extensions_popover(),
             (Some(ToolbarButton::Share), Verb::CopyLink) => self.copy_link(),
+            (Some(ToolbarButton::Share), Verb::AddToReadingList) => self.add_active_to_reading_list(),
             (Some(button), Verb::HideButton) => {
                 self.config.toolbar.remove_item(button);
                 self.settings_outcome(Outcome::Changed);

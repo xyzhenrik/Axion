@@ -76,6 +76,9 @@ pub enum Action {
     OpenPlaylist,
     /// Add the page's video to the Playlist.
     PlaylistAdd,
+    /// Save the current page to the Reading List (no default chord: Safari's ⇧⌘D is
+    /// `playlist_add` here).
+    AddToReadingList,
     /// Show the page's article in Reader view, or the page again.
     ToggleReader,
     /// Translate the page, or show the original again.
@@ -226,6 +229,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::ShowDownloads, "show_downloads"),
     (Action::OpenPlaylist, "open_playlist"),
     (Action::PlaylistAdd, "playlist_add"),
+    (Action::AddToReadingList, "add_to_reading_list"),
     (Action::ToggleReader, "toggle_reader"),
     (Action::TranslatePage, "translate_page"),
     (Action::OpenPasswords, "open_passwords"),
