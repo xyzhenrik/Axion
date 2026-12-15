@@ -809,6 +809,9 @@ pub struct Browser {
     grow_in: Option<windows::GrowIn>,
     /// Activation tokens asked for windows this window opened (they arrive as events).
     activation_for: Vec<(winit::event_loop::AsyncRequestSerial, shared::WindowId)>,
+    /// When this window, raised for another app's link with the launcher's activation token,
+    /// stops waiting for the focus and asks KWin instead (`window.raise_check_ms`).
+    raise_check: Option<Instant>,
     frames_skipped: u64,
     frames_presented: u64,
     /// The engine's page frame count at the last pump.
@@ -1234,6 +1237,7 @@ impl Browser {
             last_frame_at: None,
             acquired_at: None,
             activation_for: Vec::new(),
+            raise_check: None,
             grow_in: None,
             frames_skipped: 0,
             frames_presented: 0,
@@ -4839,6 +4843,7 @@ impl Browser {
         let started = Instant::now();
         self.take_activation();
         self.open_forwarded_launches();
+        self.check_raise();
         if crate::nwtrace::click_due()
             && let Some(view) = self.active_view()
         {
@@ -4901,7 +4906,12 @@ impl Browser {
                 }
             }
         }
-        for request in requests {
+        for mut request in requests {
+            if !self.config.window.raise_on_external_link {
+                // Links still open; the window stays where it is.
+                request.focus = false;
+                request.token = None;
+            }
             let urls: Vec<String> =
                 request.urls.iter().filter(|u| crate::external_links::is_openable(u)).cloned().collect();
             let fullscreen = self.window.fullscreen().is_some()
@@ -4949,9 +4959,40 @@ impl Browser {
                 }
             }
             if request.focus && focus_allowed() {
-                crate::platform::activation::raise(&self.window, request.token.as_deref());
+                self.raise_for_launch(request.token.as_deref());
             }
             self.request_redraw();
+        }
+    }
+
+    /// Brings this window to the front for another app's launch, with the launcher's activation
+    /// token when it sent one. On KDE Plasma (Wayland) a launch without a token asks KWin
+    /// directly, and one with a token does so when the focus has not come `raise_check_ms`
+    /// later (KWin refuses tokens without an input serial, or older than the user's last
+    /// input): see `platform::activation`.
+    fn raise_for_launch(&mut self, token: Option<&str>) {
+        use crate::platform::activation::{self, Raise};
+        let kwin = self.config.window.raise_via_kwin && activation::kwin_available(&self.window);
+        match activation::raise(&self.window, token, !kwin) {
+            Raise::Token if kwin => {
+                let wait = Duration::from_millis(u64::from(self.config.window.raise_check_ms));
+                self.raise_check = Some(Instant::now() + wait);
+            }
+            Raise::NoToken if kwin => activation::raise_via_kwin(&self.window),
+            _ => {}
+        }
+    }
+
+    /// A window raised with a launcher's token that still has no focus when its wait is over
+    /// asks KWin (see [`Self::raise_for_launch`]).
+    fn check_raise(&mut self) {
+        if self.raise_check.is_none_or(|at| Instant::now() < at) {
+            return;
+        }
+        self.raise_check = None;
+        if !self.window.has_focus() {
+            tracing::info!("the window got no focus with the launcher's activation token: asking KWin");
+            crate::platform::activation::raise_via_kwin(&self.window);
         }
     }
 
@@ -7170,6 +7211,8 @@ impl Browser {
             WindowEvent::ActivationTokenDone { serial, token } => self.activation_token_done(serial, token),
             WindowEvent::Focused(focused) => {
                 if focused {
+                    // Raised for a launch: it worked, KWin need not be asked.
+                    self.raise_check = None;
                     self.process.views.set_front(self.window_id());
                     self.recheck_default_browser_on_focus();
                 }
@@ -9725,6 +9768,11 @@ impl Browser {
         };
         // An open file chooser of Passwords is looked at now and then.
         let pump = match (pump, self.passwords_panel.wake_at()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        // A window raised for a launch looks again whether it got the focus.
+        let pump = match (pump, self.raise_check) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };

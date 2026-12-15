@@ -245,7 +245,12 @@ impl Process {
                     Some(inbox)
                 }
                 Ok(crate::instance::Claim::Forwarded) => {
-                    tracing::info!("Axion is already open on this profile; the URLs went to its window");
+                    // Whether the launcher gave a token decides how the window can come to the
+                    // front on Wayland (see `platform::activation`).
+                    tracing::info!(
+                        activation_token = request.token.is_some(),
+                        "Axion is already open on this profile; the URLs went to its window"
+                    );
                     return Err(Forwarded.into());
                 }
                 Err(e) => {

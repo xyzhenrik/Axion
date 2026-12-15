@@ -22,10 +22,27 @@ pub mod windows;
 /// process the user just started; `focus_window` is enough for now).
 #[cfg(not(target_os = "linux"))]
 pub mod activation {
-    pub fn raise(window: &winit::window::Window, _token: Option<&str>) {
+    /// What [`raise`] did (see the Linux module).
+    #[allow(dead_code)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Raise {
+        Token,
+        NoToken,
+        Direct,
+    }
+
+    pub fn raise(window: &winit::window::Window, _token: Option<&str>, _attention: bool) -> Raise {
         window.set_minimized(false);
         window.focus_window();
+        Raise::Direct
     }
+
+    /// KWin exists on Linux only.
+    pub fn kwin_available(_window: &winit::window::Window) -> bool {
+        false
+    }
+
+    pub fn raise_via_kwin(_window: &winit::window::Window) {}
 }
 
 /// Touchpad pinch and swipe: Wayland only for now (Windows precision touchpads need the
