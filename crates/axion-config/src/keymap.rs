@@ -118,6 +118,9 @@ pub enum Action {
     DevToolsConsole,
     /// The page's source in a new tab (`view-source:`).
     ViewSource,
+    /// Responsive Design Mode: the page at the size of a phone, tablet or desktop screen, with
+    /// its toolbar above it (toggles, per tab).
+    ToggleResponsiveMode,
     /// Print / save the page as PDF.
     Print,
     /// The screenshot tool.
@@ -253,6 +256,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::DevTools, "devtools"),
     (Action::DevToolsConsole, "devtools_console"),
     (Action::ViewSource, "view_source"),
+    (Action::ToggleResponsiveMode, "toggle_responsive_mode"),
     (Action::Print, "print"),
     (Action::Screenshot, "screenshot"),
     (Action::TaskManager, "task_manager"),
@@ -876,6 +880,8 @@ pub(crate) fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::DevTools, "Ctrl+Alt+I"); // ⌥⌘I, Web Inspector
     bind(Action::DevToolsConsole, "Ctrl+Alt+C"); // ⌥⌘C, JavaScript Console
     bind(Action::ViewSource, "Ctrl+Alt+U"); // ⌥⌘U, Page Source
+    // Safari's ⌥⌘R is Reload Page From Origin here; Chrome's device toolbar key instead.
+    bind(Action::ToggleResponsiveMode, "Ctrl+Shift+M");
     // The fullscreen video player (Axion's own; Safari: Esc exits full-screen view).
     bind(Action::MediaPlayPause, "Space");
     bind(Action::MediaSeekBack, "Left");

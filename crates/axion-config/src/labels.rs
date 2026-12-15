@@ -522,6 +522,11 @@ fn build() -> Vec<KeyLabel> {
             .desktop_only(),
         row("hardware.enabled", "advanced", "", tr_mark("Use hardware acceleration")).desktop_only(),
         row("devtools.enabled", "advanced", "", tr_mark("Developer tools")),
+        config_only("devtools.responsive_mode_default_preset", tr_mark("Responsive Design Mode device"))
+            .desktop_only(),
+        config_only("devtools.responsive_mode_remember", tr_mark("Remember the last responsive device"))
+            .desktop_only(),
+        config_only("devtools.responsive_mode_show_frame", tr_mark("Show the device frame")).desktop_only(),
         row("preferences.performance.energy_saver", "advanced", "", tr_mark("Energy Saver")).choices(vec![
             choice(EnergySaver::Off, tr_mark("Off")),
             choice(EnergySaver::OnBattery, tr_mark("On Battery")),

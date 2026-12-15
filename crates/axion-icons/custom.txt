@@ -522,6 +522,21 @@ rb line=1.5 M13.4 18.6l2.3-5.4 2.3 5.4M14.3 16.7h2.8
 rbf line M8 7l-5 5 5 5M16 7l5 5-5 5
 rbf line M13.6 4.8l-3.2 14.4
 
+# Responsive Design Mode's device frame toggle: an upright phone with its speaker slot.
+@DevicePhone
+rb line rect 6.6 2.4 10.8 19.2 3
+rb line=1.35 M10.7 5.5h2.6
+f fill rect 5.65 1.45 12.7 21.1 3.95
+f cutline=1.35 M10.7 5.5h2.6
+
+# Rotate the device (Responsive Design Mode): an upright phone and a quarter-turn arrow over
+# its top right corner.
+@DeviceRotate
+rb line rect 2.6 6.6 9.6 14.4 2.6
+f fill rect 1.65 5.65 11.5 16.3 3.55
+rbf line M13.8 3A6 6 0 0 1 19.8 9
+rbf line M17.7 7.1l2.1 2.1 2.1-2.1
+
 # Keyboard: a wide slab with two rows of keys and a space bar (Settings › Keyboard).
 @Keyboard
 rb line rect 2.2 5.8 19.6 12.4 3
