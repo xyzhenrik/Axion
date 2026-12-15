@@ -6,7 +6,10 @@ fn ui() -> Ui {
     ui
 }
 
+// Line breaks depend on the fonts installed on the machine (CI runners have other ones than a
+// desktop), so this runs locally only: `cargo test -p axion-ui -- --ignored`.
 #[test]
+#[ignore = "depends on the installed system fonts"]
 fn long_labels_wrap_and_clipped_ones_are_reported() {
     let mut ui = ui();
     let root = ui.root();
