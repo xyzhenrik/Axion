@@ -1,6 +1,7 @@
 //! Keyboard shortcuts.
 //!
-//! Every action has at most one chord. The defaults are Safari's shortcuts (Apple's Safari User
+//! Every action has one chord of its own (a few defaults have extra ones, the function keys of other
+//! browsers: [`EXTRA_DEFAULTS`]). The defaults are Safari's shortcuts (Apple's Safari User
 //! Guide, "Keyboard and other shortcuts", plus the shortcuts of Safari's menus) moved to Linux:
 //! Command becomes Ctrl, Option becomes Alt, Shift stays; Safari's Control+Command chords become
 //! Ctrl+Alt. A few chords keep their Linux browser form where Safari's has none that works here
@@ -35,6 +36,8 @@ pub enum Action {
     /// Moves the keyboard between the page and the browser's controls (toolbar, tabs, sidebar):
     /// in the controls, Tab and Shift+Tab go from one to the next.
     CycleFocus,
+    /// Puts the keyboard on the toolbar (Chrome's F10); Tab and Shift+Tab then move along it.
+    FocusToolbar,
     NewTab,
     /// A new tab in the window's private tab set (selected; the set is created if needed).
     NewPrivateTab,
@@ -102,6 +105,10 @@ pub enum Action {
     /// commands (Safari's unified search).
     SearchEverything,
     ToggleFullscreen,
+    /// The help: Axion's About page (Chrome's F1).
+    OpenHelp,
+    /// The name sheet of the tab group that is open (F2 renames in many apps).
+    RenameGroup,
     /// Chromium's developer tools for the page (toggles).
     DevTools,
     /// The developer tools, on the Console panel.
@@ -193,6 +200,7 @@ impl crate::GestureAction {
 const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::FocusAddressBar, "focus_address_bar"),
     (Action::CycleFocus, "cycle_focus"),
+    (Action::FocusToolbar, "focus_toolbar"),
     (Action::NewTab, "new_tab"),
     (Action::NewPrivateTab, "new_private_tab"),
     (Action::NewWindow, "new_window"),
@@ -236,6 +244,8 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::CommandPalette, "command_palette"),
     (Action::SearchEverything, "search_everything"),
     (Action::ToggleFullscreen, "toggle_fullscreen"),
+    (Action::OpenHelp, "open_help"),
+    (Action::RenameGroup, "rename_group"),
     (Action::DevTools, "devtools"),
     (Action::DevToolsConsole, "devtools_console"),
     (Action::ViewSource, "view_source"),
@@ -665,7 +675,7 @@ pub struct KeymapConflict {
 /// The effective shortcuts: defaults merged with the user's `[keymap]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keymap {
-    /// Zero or one chord per action.
+    /// Zero or one chord per action, plus the extra defaults.
     bindings: BTreeMap<Action, Vec<Chord>>,
     lookup: HashMap<Chord, Action>,
     conflicts: Vec<KeymapConflict>,
@@ -767,7 +777,7 @@ impl Keymap {
         })
     }
 
-    /// The action's chords: none or one.
+    /// The action's chords: its own first, then any extra defaults (F5 for Reload).
     pub fn chords_for(&self, action: Action) -> &[Chord] {
         self.bindings.get(&action).map_or(&[], Vec::as_slice)
     }
@@ -819,6 +829,7 @@ pub(crate) fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::TabOverview, "Ctrl+Shift+\\"); // ⇧⌘\
     // Navigation
     bind(Action::FocusAddressBar, "Ctrl+L"); // ⌘L
+    bind(Action::FocusToolbar, "F10"); // Chrome and Firefox's Alt / F10 (Safari has none)
     bind(Action::CycleFocus, "F6"); // Safari has none (macOS: Ctrl+F6 / Tab); F6 as in Linux browsers
     bind(Action::Back, "Alt+Left"); // ⌘[ (Linux form: works on every layout)
     bind(Action::Forward, "Alt+Right"); // ⌘]
@@ -852,6 +863,8 @@ pub(crate) fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::ToggleSidebar, "Ctrl+Shift+L"); // ⇧⌘L
     bind(Action::ToggleFullscreen, "F11"); // ⌃⌘F (F11: the Linux key for it)
     bind(Action::OpenSettings, "Ctrl+,"); // ⌘,
+    bind(Action::OpenHelp, "F1"); // Safari: Help menu; F1 as in Linux and Windows browsers
+    bind(Action::RenameGroup, "F2"); // no Safari equivalent; F2 renames in file managers and editors
     bind(Action::SearchEverything, "Ctrl+K"); // no Safari equivalent (Spotlight is ⌘Space)
     bind(Action::Quit, "Ctrl+Q"); // ⌘Q
     bind(Action::ContextMenu, "ContextMenu"); // the PC Menu key (Safari: Control-click)
@@ -872,8 +885,30 @@ pub(crate) fn default_bindings() -> BTreeMap<Action, Vec<Chord>> {
     bind(Action::MediaPictureInPicture, "P");
     bind(Action::MediaSlower, "Shift+,");
     bind(Action::MediaFaster, "Shift+.");
+    // The function keys of other browsers, as extra chords of actions that have their own
+    // (a user's chord for the action replaces them all). Chrome and Firefox: F5 reloads, Ctrl+F5
+    // and Shift+F5 reload without the cache, F3 / Shift+F3 step through the finds, F12 and
+    // Ctrl+Shift+I open the developer tools, F6 moves the focus (Shift+F6 as well). Ctrl+Shift+R
+    // stays the Reader's (Safari's).
+    for (action, extra) in EXTRA_DEFAULTS {
+        if let (Some(chords), Ok(chord)) = (map.get_mut(action), extra.parse::<Chord>()) {
+            chords.push(chord);
+        }
+    }
     map
 }
+
+/// Further default chords of actions that already have one (see [`default_bindings`]).
+pub(crate) const EXTRA_DEFAULTS: &[(Action, &str)] = &[
+    (Action::Reload, "F5"),
+    (Action::HardReload, "Ctrl+F5"),
+    (Action::HardReload, "Shift+F5"),
+    (Action::FindNext, "F3"),
+    (Action::FindPrevious, "Shift+F3"),
+    (Action::CycleFocus, "Shift+F6"),
+    (Action::DevTools, "F12"),
+    (Action::DevTools, "Ctrl+Shift+I"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -914,7 +949,8 @@ mod tests {
         let keymap = Keymap::default();
         assert!(keymap.conflicts().is_empty(), "{:?}", keymap.conflicts());
         for action in Action::every() {
-            assert!(keymap.chords_for(action).len() <= 1, "{action}");
+            let extra = EXTRA_DEFAULTS.iter().filter(|(a, _)| *a == action).count();
+            assert!(keymap.chords_for(action).len() <= 1 + extra, "{action}");
         }
     }
 
@@ -1082,6 +1118,47 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Ctrl+J")), None);
         // A chord that doesn't parse keeps the default.
         assert_eq!(keymap.chord_for(Action::Reload), Some(&chord("Ctrl+R")));
+    }
+
+    #[test]
+    fn function_keys_of_other_browsers_are_bound() {
+        let keymap = Keymap::default();
+        for (keys, action) in [
+            ("F1", Action::OpenHelp),
+            ("F2", Action::RenameGroup),
+            ("F3", Action::FindNext),
+            ("Shift+F3", Action::FindPrevious),
+            ("Ctrl+G", Action::FindNext),
+            ("Ctrl+Shift+G", Action::FindPrevious),
+            ("F5", Action::Reload),
+            ("Ctrl+R", Action::Reload),
+            ("Ctrl+F5", Action::HardReload),
+            ("Shift+F5", Action::HardReload),
+            ("F6", Action::CycleFocus),
+            ("Shift+F6", Action::CycleFocus),
+            ("F10", Action::FocusToolbar),
+            ("F11", Action::ToggleFullscreen),
+            ("F12", Action::DevTools),
+            ("Ctrl+Shift+I", Action::DevTools),
+            ("Ctrl+L", Action::FocusAddressBar),
+        ] {
+            assert_eq!(keymap.action_for(&chord(keys)), Some(action), "{keys}");
+        }
+        // The action's own chord comes first, and every extra can be captured in Settings.
+        assert_eq!(keymap.chord_for(Action::Reload), Some(&chord("Ctrl+R")));
+        assert_eq!(keymap.chord_for(Action::DevTools), Some(&chord("Ctrl+Alt+I")));
+        for (action, text) in EXTRA_DEFAULTS {
+            let c = chord(text);
+            assert!(keymap.chords_for(*action).contains(&c), "{action}: {text}");
+            assert_eq!(check_binding(*action, &c), Ok(()), "{text}");
+        }
+        // A user's chord for the action replaces its extras too.
+        let own = Keymap::with_overrides(&overrides(&[("reload", "Ctrl+Alt+Shift+R")]));
+        assert_eq!(own.action_for(&chord("F5")), None);
+        // Another action's explicit chord wins over an extra default.
+        let taken = Keymap::with_overrides(&overrides(&[("find", "F5")]));
+        assert_eq!(taken.action_for(&chord("F5")), Some(Action::Find));
+        assert!(taken.conflicts().is_empty(), "{:?}", taken.conflicts());
     }
 
     #[test]

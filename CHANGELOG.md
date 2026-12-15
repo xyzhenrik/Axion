@@ -4,6 +4,15 @@
 
 ### Added
 
+- Function-key shortcuts as in other browsers, all remappable in Settings › Keyboard: F1 opens
+  Help (the About page), F2 renames the open tab group, F3 / Shift+F3 find next / previous,
+  F5 reloads, Ctrl+F5 and Shift+F5 reload without the cache, F6 / Shift+F6 move the focus between
+  page and controls, F10 focuses the toolbar, F12 and Ctrl+Shift+I open the developer tools
+  (F11 toggles fullscreen as before). They are extra chords of existing actions (Reload, Hard
+  reload, Find next / previous, Developer tools) or the new actions Open help, Rename tab group
+  and Focus toolbar. A chord you set for an action replaces its extra ones; a chord you give to
+  another action wins over a default.
+
 - All windows of an account now run in one Axion process:
   "Open Tab in New Window" shows the new window in about 75 ms on Wayland (it was about 600 ms)
   with the tab's page as it was: no reload, a playing video keeps playing, forms, scroll position
