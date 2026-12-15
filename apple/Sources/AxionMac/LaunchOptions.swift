@@ -18,6 +18,9 @@ import Foundation
 ///   --hide-sidebar        start with the sidebar hidden
 ///   --quick-access NAME    open a Quick Access sheet from the sidebar: bookmarks, reading-list,
 ///                          history, playlist, downloads or passwords
+///   --vault-test-mode      debug builds only: the Passwords vault lives in memory with an
+///                          in-memory secret (no Keychain, no Touch ID: CI) and four demo logins
+///   --vault-unlocked       with --vault-test-mode: the vault starts unlocked
 ///   --window-size WxH      capture mode: the browser window's content size in points
 ///   --capture-dir DIR      capture mode: draw the windows into PNGs in DIR, log every step to
 ///                          stderr and DIR/PREFIX-capture.log, write PREFIX-windows.txt, quit
@@ -41,6 +44,9 @@ struct LaunchOptions: Sendable {
     var demoAudio = false
     var hideSidebar = false
     var quickAccess: QuickAccessPanel?
+    /// `--vault-test-mode` (debug builds only; a release build never reads the flag).
+    var vaultTestMode = false
+    var vaultUnlocked = false
     var windowSize: CGSize?
     var captureDirectory: URL?
     var captureAfter: Double = 5
@@ -90,6 +96,10 @@ struct LaunchOptions: Sendable {
             case "--capture-linger": captureLinger = next().flatMap(Double.init) ?? captureLinger
             case "--capture-timeout": captureTimeout = next().flatMap(Double.init) ?? captureTimeout
             case "--quit-after-capture": break
+            #if DEBUG
+                case "--vault-test-mode": vaultTestMode = true
+                case "--vault-unlocked": vaultUnlocked = true
+            #endif
             default: break  // AppKit's own arguments (-NSDocumentRevisionsDebugMode ...)
             }
             index += 1

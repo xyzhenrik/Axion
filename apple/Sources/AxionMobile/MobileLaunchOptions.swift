@@ -28,6 +28,10 @@
     ///   --open-second-window   open a second window after launch (iPad; logs the scene count)
     ///   --hide-sidebar         start without the sidebar (iPad)
     ///   --sheet-after SEC      when the launch sheet, overview or scroll happens (default 0.8)
+    ///   --vault-test-mode      debug builds only: the Passwords vault lives in memory with an
+    ///                          in-memory secret (no Keychain, no Face ID: the simulator in CI has
+    ///                          no passcode) and four demo logins
+    ///   --vault-unlocked       with --vault-test-mode: the vault starts unlocked
     ///   AXION_PROFILE_DIR, AXION_CONFIG_DIR   profile and settings directories
     struct MobileLaunchOptions: Sendable {
         var language: String?
@@ -47,6 +51,9 @@
         var hideSidebar = false
         var openSecondWindow = false
         var sheetAfter: Double = 0.8
+        /// `--vault-test-mode` (debug builds only; a release build never reads the flag).
+        var vaultTestMode = false
+        var vaultUnlocked = false
         var profileDirectory: URL
         var configDirectory: URL
 
@@ -85,6 +92,10 @@
                 case "--open-second-window": openSecondWindow = true
                 case "--hide-sidebar": hideSidebar = true
                 case "--sheet-after": sheetAfter = next().flatMap(Double.init) ?? sheetAfter
+                #if DEBUG
+                    case "--vault-test-mode": vaultTestMode = true
+                    case "--vault-unlocked": vaultUnlocked = true
+                #endif
                 default: break  // UIKit's and the system's own arguments
                 }
                 index += 1

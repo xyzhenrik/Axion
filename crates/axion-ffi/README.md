@@ -25,7 +25,15 @@ The crate builds as `lib`, `cdylib` and `staticlib`.
 | `configSchemaJson()` | every settings key as JSON: `key`, `section`, `kind`, `default`, `label`, `labeled`, `category`, `group`, `choices`, `range`, `desktop_only` |
 | `configCategoriesJson()` | the Settings panes `[{id, title}]` in sidebar order |
 | `tr(language:key:)`, `languages()` | interface translations (`key` is the English text; labels, groups, pane titles and shortcut names are catalog keys) |
+| `PasswordVault.open(profileDir:secret:lockAfterSeconds:)` | the profile's `vault.sqlite` (created on first use), unlocked with a 32-byte secret the app keeps in the Keychain (`axion-vault` format 3, see its crate docs); `inMemory(secret:lockAfterSeconds:)` for tests and the CI demo vault |
+| `vault.entries()`, `search(query:)` | the logins (`PasswordEntryRecord`: id, site, host, username, created, updated), never passwords; search covers site and user name only |
+| `vault.reveal(id:)` | one login's `PasswordSecretRecord` (password, notes; its `Debug` hides them), on demand |
+| `vault.add(input:)`, `update(id:input:)`, `delete(id:)` | `PasswordInput` (site, username, password, notes; `Debug` hides the secrets) |
+| `vault.importExport(bytes:password:)`, `importCsv(text:)` | a desktop Axion export (with its account password), another browser's CSV; duplicates skipped |
+| `vault.lock()`, `unlock(secret:)`, `isUnlocked()`, `lockIfIdle()`, `setLockAfterSeconds(secondsValue:)` | lock wipes key, items and index key; every call locks first when `passwords.lock_after_minutes` passed without use |
+| `passwordsVaultExists(profileDir:)`, `deletePasswordsVault(profileDir:)`, `generatePassword(length:symbols:)` | first use vs. a vault whose secret is lost; deleting it (the app asks); the desktop's generator |
 | `FfiError` | `.Store`, `.Config`, `.InvalidInput`, `.UnknownSettings(keys:)` |
+| `PasswordsError` | `.Locked`, `.WrongSecret`, `.NeedsPassword` (a desktop vault), `.WrongExportPassword`, `.NotAnExport`, `.NoSuchEntry`, `.InvalidInput`, `.Storage`; no secret in any message |
 
 ## Generate the Swift bindings (works on Linux)
 

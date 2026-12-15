@@ -70,6 +70,30 @@ public enum DemoData {
         ("lecture-recording.mp4", "https://example.org/lecture-recording.mp4", 0, "video/mp4", .cancelled),
     ]
 
+    /// Logins for the CI's `--vault-test-mode` (debug builds only): real sites, so the
+    /// Passwords rows show their real icons; made-up user names, generated passwords.
+    public static let passwords: [(site: String, username: String)] = [
+        ("https://github.com", "alex.demo"),
+        ("https://en.wikipedia.org", "AlexDemo"),
+        ("https://www.mozilla.org", "alex@example.org"),
+        ("https://www.apple.com", "alex@example.org"),
+    ]
+
+    /// Unlocks the (in-memory, test mode) vault, fills an empty one with `passwords` and locks
+    /// it again unless `staysUnlocked`.
+    @MainActor
+    public static func seedPasswords(_ store: VaultStore, staysUnlocked: Bool) async {
+        await store.unlock(reason: "Axion demo vault")
+        guard store.state == .unlocked else { return }
+        if store.entries.isEmpty {
+            for login in passwords {
+                store.add(
+                    PasswordDraft(site: login.site, username: login.username, password: store.generatePassword()))
+            }
+        }
+        if !staysUnlocked { store.lock() }
+    }
+
     public static func seed(_ profile: AxionProfile) throws {
         guard try profile.bookmarks().isEmpty else { return }
         for video in playlist {

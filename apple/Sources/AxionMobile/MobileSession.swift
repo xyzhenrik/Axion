@@ -30,6 +30,9 @@
         /// Saves and restores the windows' tabs.
         let sessionKeeper: SessionKeeper
         @ObservationIgnored private var terminateObserver: NSObjectProtocol?
+        /// The password vault, shared by every window (Face ID, Touch ID or the passcode).
+        let vault: VaultStore
+        @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
         /// The keys the Settings app shows (the rest is listed in the app's own Settings screen).
         let systemSettingKeys: Set<String>
         /// Values from the Settings app the core refused at the last sync, by key.
@@ -90,6 +93,20 @@
 
             let settingsModel = SettingsModel(configDirectory: options.configDirectory)
             settings = settingsModel
+
+            // The CI's test mode (debug builds only) keeps the vault in memory: the simulator
+            // has no passcode, so the Keychain item could not be protected.
+            let store: VaultStore
+            if options.vaultTestMode {
+                store = VaultStore(inMemoryWith: MemorySecretStore())
+            } else {
+                store = VaultStore.keychain(
+                    profileDirectory: options.profileDirectory,
+                    lockAfterMinutes: settingsModel.value("passwords.lock_after_minutes")?.doubleValue ?? 5)
+            }
+            store.apply(settingsModel)
+            store.log = { mobileLog($0) }
+            vault = store
             // Every stored property is set: an observed property may be assigned now.
             systemSettingsRefused = refused
             // A saved change reaches every window at once.
@@ -102,7 +119,24 @@
             terminateObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.willTerminateNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sessionKeeper.saveNow() }
+                MainActor.assumeIsolated {
+                    self?.sessionKeeper.saveNow()
+                    self?.vault.lock()
+                }
+            }
+            // The app leaves the foreground (every window): the passwords lock, as other apps'
+            // do. Not on `.inactive`: the Face ID prompt itself makes the app inactive.
+            backgroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.vault.lock() }
+            }
+            if options.vaultTestMode {
+                let unlocked = options.vaultUnlocked
+                Task { @MainActor in
+                    await DemoData.seedPasswords(store, staysUnlocked: unlocked)
+                    mobileLog("vault test mode: \(store.state), \(store.entries.count) entries shown")
+                }
             }
         }
 
@@ -142,6 +176,7 @@
         func makeBrowser() -> BrowserModel {
             let model = BrowserModel(profile: profile, searchTemplate: searchTemplate)
             model.errorMessage = openError
+            model.vault = vault
             model.showsAudioIndicator = showsAudioIndicator
             model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
             browsers.removeAll { $0.model == nil }
@@ -222,6 +257,7 @@
                 browser.model?.marksReadingItemsReadOnOpen = marksRead
             }
             applyIconSetting()
+            vault.apply(settings)
         }
     }
 

@@ -16,6 +16,7 @@ on:
       - "crates/axion-ffi/**"
       - "crates/axion-config/**"
       - "crates/axion-i18n/**"
+      - "crates/axion-vault/**"
       - ".github/workflows/apple-ios.yml"
   workflow_dispatch:
     inputs:
@@ -116,6 +117,12 @@ jobs:
             echo "::error::UIApplicationSupportsMultipleScenes is not true in the built Info.plist (got: $multi)"
             exit 1
           fi
+          # Face ID unlocks the passwords: without the purpose string the system kills the app.
+          if ! /usr/libexec/PlistBuddy -c 'Print :NSFaceIDUsageDescription' "$APP/Info.plist"; then
+            echo "::error::NSFaceIDUsageDescription is missing in the built Info.plist"
+            exit 1
+          fi
+          ls "$APP"/*.lproj/InfoPlist.strings || echo "::warning::no localized InfoPlist.strings in the app"
           ls "$APP/Settings.bundle" "$APP/Settings.bundle/de.lproj"
           cp -R "$APP/Settings.bundle" build-logs/
           # Ad-hoc signature so the simulator installs the app on every Xcode version.
@@ -168,6 +175,15 @@ jobs:
           shot iphone-light-playlist light --quick-access playlist
           shot iphone-light-downloads light --quick-access downloads
           shot iphone-dark-downloads dark --quick-access downloads
+          # Passwords (--vault-test-mode, debug builds only: an in-memory vault and secret with
+          # four demo logins; the simulator has no passcode for a protected Keychain item).
+          shot iphone-light-passwords-locked light --quick-access passwords --vault-test-mode
+          shot iphone-light-passwords light --quick-access passwords --vault-test-mode --vault-unlocked
+          shot iphone-dark-passwords dark --quick-access passwords --vault-test-mode --vault-unlocked
+          if ! grep -q "vault test mode: unlocked, 4 entries" "$dir/iphone-light-passwords-app.log"; then
+            echo "::error::the iPhone app's test vault did not unlock with its four demo logins"
+            failed=1
+          fi
           shot iphone-light-settings light --open-settings
           shot iphone-dark-settings dark --open-settings
           AXION_CAPTURE_AFTER=10 shot iphone-light-scrolled light --scroll-demo --sheet-after 3
@@ -175,6 +191,7 @@ jobs:
           AXION_CAPTURE_LANG=en shot en-iphone-light-main light
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=24 shot en-iphone-light-tabs light --demo-tabs --load-all-tabs --show-tabs --sheet-after 4
           AXION_CAPTURE_LANG=en shot en-iphone-light-bookmarks light --quick-access bookmarks
+          AXION_CAPTURE_LANG=en shot en-iphone-light-passwords-locked light --quick-access passwords --vault-test-mode
           AXION_CAPTURE_LANG=en shot en-iphone-light-settings light --open-settings
           AXION_CAPTURE_LANG=en AXION_CAPTURE_AFTER=10 shot en-iphone-dark-scrolled dark --scroll-demo --sheet-after 3
           # Session restore: a first launch opens the demo tabs (tab 3 pinned) and saves them; the
@@ -206,6 +223,8 @@ jobs:
           shot ipad-light-reading-list light --quick-access reading-list
           shot ipad-light-playlist light --quick-access playlist
           shot ipad-light-downloads light --quick-access downloads
+          shot ipad-light-passwords-locked light --quick-access passwords --vault-test-mode
+          shot ipad-light-passwords light --quick-access passwords --vault-test-mode --vault-unlocked
           shot ipad-light-settings light --open-settings
           shot ipad-dark-settings dark --open-settings
           AXION_CAPTURE_AFTER=14 shot ipad-light-two-windows light --demo-tabs --select-tab 2 --open-second-window

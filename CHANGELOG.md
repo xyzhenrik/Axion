@@ -18,6 +18,16 @@
   while touch is on (`ontouchstart` shows up after a reload, as in Chrome). Every tab keeps its own settings while the mode is on; the last device
   chosen becomes the default (`devtools.responsive_mode_default_preset`,
   `devtools.responsive_mode_remember`). Sizes are `layout.responsive_*`.
+- Passwords on the Mac, iPhone and iPad: Quick Access › Passwords is the real password vault,
+  unlocked with Face ID or Touch ID, else the device passcode (the Mac's account password), like
+  other apps; there is no master password on Apple devices. The vault is the desktop's
+  `vault.sqlite` format, keyed by a random 256-bit secret that lives in the Keychain behind
+  biometrics or the passcode (never synced, bound to the device). The sheet lists the saved
+  logins with their sites' icons, searches them, adds, edits and deletes them, shows and copies
+  a password on demand (the clipboard clears itself after `passwords.clear_clipboard_seconds`),
+  generates passwords like the desktop and imports a desktop Axion export or another browser's
+  CSV. It locks when the app leaves the foreground and after the new
+  `passwords.lock_after_minutes` without use (default 5; the desktop ignores it).
 
 - The Reading List is real (Linux, macOS, iPhone and iPad share it through the profile's
   database). Save the shown page with "Add to Reading List" in the tab and address menus, the

@@ -14,6 +14,7 @@ on:
       - "crates/axion-ffi/**"
       - "crates/axion-config/**"
       - "crates/axion-i18n/**"
+      - "crates/axion-vault/**"
       - ".github/workflows/apple-app.yml"
   workflow_dispatch:
     inputs:
@@ -106,6 +107,15 @@ jobs:
             apple/scripts/capture.sh "$app" shots "light-$panel" light --quick-access "$panel" || failed=1
           done
           apple/scripts/capture.sh "$app" shots dark-downloads dark --quick-access downloads || failed=1
+          # Passwords: --vault-test-mode (debug builds only) keeps the vault in memory with an
+          # in-memory secret and four demo logins (the runner has no Touch ID); locked and unlocked.
+          apple/scripts/capture.sh "$app" shots light-passwords-locked light --quick-access passwords --vault-test-mode || failed=1
+          apple/scripts/capture.sh "$app" shots light-passwords light --quick-access passwords --vault-test-mode --vault-unlocked || failed=1
+          apple/scripts/capture.sh "$app" shots dark-passwords dark --quick-access passwords --vault-test-mode --vault-unlocked || failed=1
+          if ! grep -qs "vault test mode: unlocked, 4 entries" shots/light-passwords-capture.log shots/light-passwords-app.log; then
+            echo "::error::the Mac app's test vault did not unlock with its four demo logins"
+            failed=1
+          fi
           ls -l shots
           exit "$failed"
 
