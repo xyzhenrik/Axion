@@ -11,6 +11,7 @@ The crate builds as `lib`, `cdylib` and `staticlib`.
 | `Profile.open(profileDir:configDir:)` | opens `axion.sqlite` in the profile and reads `config.toml` |
 | `profile.bookmarks()`, `addBookmark`, `removeBookmark` | bookmarks |
 | `profile.recordVisit`, `recentHistory`, `searchHistory` | history |
+| `profile.readingList(limit:unreadOnly:)`, `addReadingListItem(url:title:)`, `markReadingRead(id:read:)`, `removeReadingListItem(id:)`, `clearReadReadingList()` | the Reading List (`ReadingListRecord`: id, address, title, added, read, read time, preview), the desktop's `reading_list` table; pages are kept once by normalised address, newest first |
 | `profile.searchEverything(query:)` | ranked hits over bookmarks and history (same index as the desktop panel; limits from `search_everything.*`) |
 | `profile.reloadConfig()` | reads `config.toml` again (after `Settings` saved) |
 | `profile.loadSession()`, `saveSession(windows:)` | the saved session (`SessionWindowRecord`: tabs with address, title, pin, group, selection and back/forward entries; groups; fold) in the desktop's tables (first window in `session_tabs`/`session_groups`, the others in `session_windows`); private tabs are never written; the desktop's write guard: nothing is written before `loadSession` read the session, a failed read pauses saving, blocked or failed writes go to `session-recovery-*.json` |

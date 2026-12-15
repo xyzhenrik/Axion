@@ -22,7 +22,7 @@ mod session;
 mod settings;
 pub mod settings_bundle;
 
-pub use library::{DownloadRecord, PlaylistRecord};
+pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 
 pub use settings::{
@@ -455,6 +455,48 @@ mod tests {
         p.remove_playlist_item(b).unwrap();
         p.remove_playlist_item(9_999).unwrap();
         assert_eq!(p.playlist_items(10).unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reading_list_add_mark_remove_clear() {
+        let dir = temp();
+        let p = profile(&dir);
+        assert!(p.reading_list(10, false).unwrap().is_empty());
+        let a = p.add_reading_list_item("https://e.org/a".into(), " A ".into()).unwrap();
+        let b = p.add_reading_list_item("https://e.org/b".into(), String::new()).unwrap();
+        // The same page again (spelled differently) keeps its entry.
+        assert_eq!(p.add_reading_list_item("HTTPS://E.org/a#intro".into(), String::new()).unwrap(), a);
+        for bad in ["", "  ", "about:blank", "axion:settings", "file:///x.html"] {
+            assert!(
+                matches!(
+                    p.add_reading_list_item(bad.into(), String::new()),
+                    Err(FfiError::InvalidInput { .. })
+                ),
+                "{bad:?}"
+            );
+        }
+        let all = p.reading_list(10, false).unwrap();
+        assert_eq!(all.iter().map(|i| i.id).collect::<Vec<_>>(), [a, b], "newest first");
+        assert_eq!((all[0].title.as_str(), all[0].read, all[0].read_at), ("A", false, None));
+        assert_eq!(all[1].url, "https://e.org/b");
+        assert_eq!(p.reading_list(1, false).unwrap().len(), 1);
+
+        p.mark_reading_read(a, true).unwrap();
+        p.mark_reading_read(9_999, true).unwrap();
+        let read = p.reading_list(10, false).unwrap();
+        let first = read.iter().find(|i| i.id == a).unwrap();
+        assert!(first.read && first.read_at.is_some());
+        assert_eq!(p.reading_list(10, true).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), [b]);
+        p.mark_reading_read(a, false).unwrap();
+        assert_eq!(p.reading_list(10, true).unwrap().len(), 2);
+
+        p.mark_reading_read(b, true).unwrap();
+        assert_eq!(p.clear_read_reading_list().unwrap(), 1);
+        assert_eq!(p.reading_list(10, false).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), [a]);
+        p.remove_reading_list_item(a).unwrap();
+        p.remove_reading_list_item(9_999).unwrap();
+        assert!(p.reading_list(10, false).unwrap().is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
 

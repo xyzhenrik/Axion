@@ -1,11 +1,8 @@
-//! The downloads list and the Playlist of a [`Profile`], for the Quick Access panels of the
-//! Apple apps. The same tables the desktop browser's sheets read (`axion-store`); the schema is
-//! not changed here.
-//!
-//! The reading list has no storage in the core yet (the desktop's panel is empty too), so there
-//! is nothing to expose for it.
+//! The downloads list, the Playlist and the Reading List of a [`Profile`], for the Quick Access
+//! panels of the Apple apps. The same tables the desktop browser's sheets and panels read
+//! (`axion-store`); the schema is not changed here.
 
-use axion_store::{NewPlaylistItem, StoredDownload, dl};
+use axion_store::{NewPlaylistItem, ReadingFilter, StoredDownload, dl};
 
 use crate::{FfiError, Profile, lock, now};
 
@@ -56,6 +53,23 @@ pub struct PlaylistRecord {
     pub download_note: String,
     /// Unix seconds when playback last started, 0 if never.
     pub played_at: i64,
+}
+
+/// A page saved to the Reading List.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReadingListRecord {
+    pub id: i64,
+    /// The saved (normalised) address.
+    pub url: String,
+    /// Empty when the page was saved without one (the address's host stands in).
+    pub title: String,
+    /// Unix seconds.
+    pub added_at: i64,
+    pub read: bool,
+    /// Unix seconds when it was read, `None` while unread.
+    pub read_at: Option<i64>,
+    /// A line of the article, when one was saved.
+    pub preview: Option<String>,
 }
 
 #[uniffi::export]
@@ -182,6 +196,58 @@ impl Profile {
     /// Removes a video from the Playlist (an unknown id is not an error).
     pub fn remove_playlist_item(&self, id: i64) -> Result<(), FfiError> {
         Ok(lock(&self.store).remove_playlist_item(id)?)
+    }
+
+    /// The Reading List, newest first, at most `limit` pages (only the unread with
+    /// `unread_only`).
+    pub fn reading_list(&self, limit: u32, unread_only: bool) -> Result<Vec<ReadingListRecord>, FfiError> {
+        let filter = if unread_only { ReadingFilter::Unread } else { ReadingFilter::All };
+        Ok(lock(&self.store)
+            .reading_list(filter, "", limit as usize)?
+            .into_iter()
+            .map(|i| ReadingListRecord {
+                read: i.is_read(),
+                id: i.id,
+                url: i.url,
+                title: i.title,
+                added_at: i.added_at,
+                read_at: i.read_at,
+                preview: i.preview,
+            })
+            .collect())
+    }
+
+    /// Saves a page to the Reading List and returns its id. A page that is on it already
+    /// (same normalised address) keeps its entry, which comes to the top as unread. Only web
+    /// pages (http, https) can be saved.
+    pub fn add_reading_list_item(&self, url: String, title: String) -> Result<i64, FfiError> {
+        let url = url.trim();
+        let lower = url.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            return Err(FfiError::InvalidInput { message: format!("not a web page: {url}") });
+        }
+        match lock(&self.store).add_reading_item(url, &title, None, now())? {
+            Some((id, _)) => Ok(id),
+            None => Err(FfiError::InvalidInput { message: format!("not a web page: {url}") }),
+        }
+    }
+
+    /// Marks a page read or unread again (an unknown id is not an error).
+    pub fn mark_reading_read(&self, id: i64, read: bool) -> Result<(), FfiError> {
+        lock(&self.store).set_reading_read(id, read, now())?;
+        Ok(())
+    }
+
+    /// Removes a page from the Reading List (an unknown id is not an error).
+    pub fn remove_reading_list_item(&self, id: i64) -> Result<(), FfiError> {
+        lock(&self.store).remove_reading_item(id)?;
+        Ok(())
+    }
+
+    /// Removes every page that was read; returns how many.
+    pub fn clear_read_reading_list(&self) -> Result<u32, FfiError> {
+        let n = lock(&self.store).clear_read_reading_items()?;
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
     }
 
     /// Records where playback of a video stopped and whether it was watched to the end.
