@@ -23,9 +23,10 @@ through the hashes in `SHA256SUMS`. A JSON manifest source signs the manifest te
 
 ## One-time setup (maintainer)
 
-The key currently pinned in `crates/axion-update/src/signature.rs` (`PINNED_PUBLIC_KEYS`) is a
-**PLACEHOLDER** (the ed25519 base point; nobody holds its private half). Releases cannot be
-installed by Axion with default settings until it is replaced:
+The release key was generated on 2026-12-15; its public half is pinned in
+`crates/axion-update/src/signature.rs` (`PINNED_PUBLIC_KEYS`), its private half is
+`~/.config/axion-release.key` on the maintainer's machine (back it up; never commit it). To generate a new one
+(for example when rotating):
 
 1. Generate a private key outside the repository (32 random bytes as hex):
    `head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > ~/.config/axion-release.key; chmod 600 ~/.config/axion-release.key`

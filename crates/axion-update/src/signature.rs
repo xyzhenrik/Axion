@@ -13,12 +13,10 @@ use crate::UpdateError;
 
 /// The public keys whose signatures releases are accepted with, hex (32 bytes each).
 ///
-/// **PLACEHOLDER**: this is the ed25519 base point, a valid key nobody holds the private half
-/// of, so no real release verifies against it. The maintainer must generate the release
-/// keypair (see docs/update-signing.md), put the public half here and keep the private half
-/// outside the repository. A second entry allows a key rotation: ship the new key in one
-/// release, sign with it from the next.
-pub const PINNED_PUBLIC_KEYS: &[&str] = &["5866666666666666666666666666666666666666666666666666666666666666"];
+/// The release key (generated 2026-12-15, see docs/update-signing.md). Its private half lives
+/// only on the maintainer's machine, outside the repository. A second entry allows a key
+/// rotation: ship the new key in one release, sign with it from the next.
+pub const PINNED_PUBLIC_KEYS: &[&str] = &["6ab36d5f357388c78e30ea26428d11a4d350530eb90e1e00b4f55bd1e6a802e0"];
 
 /// What the updater requires of a download, and the keys it trusts.
 #[derive(Clone, Debug)]
@@ -118,7 +116,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_placeholder_key_parses_but_matches_no_signature() {
+    fn the_pinned_key_parses_and_rejects_foreign_signatures() {
         let v = Verification::from_updates(&axion_config::Updates::default());
         assert_eq!(v.keys.len(), PINNED_PUBLIC_KEYS.len());
         assert!(v.verify(b"x", &sign(&test_key(1), b"x")).is_err());
