@@ -155,6 +155,38 @@ impl Browser {
         }
     }
 
+    /// Capture aids (`--open=`): "reading-list" opens the panel, "reading-add-tabs" saves every
+    /// tab of the shown set, "reading-read:N" marks the panel's row N read. Returns whether
+    /// `aid` was one of them.
+    pub(super) fn reading_list_aid(&mut self, aid: &str) -> bool {
+        match aid {
+            "reading-list" => {
+                if !self.chrome.sidebar_open() {
+                    self.chrome.toggle_sidebar();
+                    self.update_layout();
+                }
+                self.show_panel(Panel::ReadingList);
+            }
+            "reading-add-tabs" => {
+                let pages: Vec<(String, String)> =
+                    self.tabs.all().iter().map(|t| (t.url.clone(), t.label())).collect();
+                for (url, title) in pages {
+                    self.add_to_reading_list(&url, &title);
+                }
+            }
+            row if row.starts_with("reading-read:") => {
+                let url =
+                    row["reading-read:".len()..].parse::<usize>().ok().and_then(|i| self.panel_urls.get(i));
+                if let Some(url) = url.cloned() {
+                    self.set_reading_read(&url, true);
+                }
+            }
+            _ => return false,
+        }
+        tracing::info!(aid, "test aid: reading list");
+        true
+    }
+
     /// The reading list changed: the open panel shows it.
     fn reading_list_changed(&mut self) {
         if let Some((Panel::ReadingList, _)) = self.panel {

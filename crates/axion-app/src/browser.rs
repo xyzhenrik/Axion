@@ -9220,6 +9220,7 @@ impl Browser {
                 // Capture aids for touchpad gestures ("swipe:back:0.6", "swipe-end", "pinch:1.5").
                 gesture if self.touch_aid(gesture) => {}
                 aid if aid.starts_with("autofill-") && self.autofill_aid(aid) => {}
+                aid if aid.starts_with("reading-") && self.reading_list_aid(aid) => {}
                 other => tracing::warn!("--open={other} is not a known view"),
             }
         }
