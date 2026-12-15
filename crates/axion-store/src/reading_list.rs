@@ -178,6 +178,21 @@ impl Store {
         Ok(n.max(0) as usize)
     }
 
+    /// Gives the item saved for `url` the page's title, if it was saved without one (a link
+    /// added from a page's menu). Returns whether something changed.
+    pub fn set_reading_title_if_empty(&self, url: &str, title: &str) -> Result<bool> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(false);
+        }
+        let url = normalize_reading_url(url);
+        let changed = self.conn.execute(
+            "UPDATE reading_list SET title = ?2 WHERE url = ?1 AND title = ''",
+            params![url, title],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Marks an item read (at `now`) or unread again. Returns whether it exists.
     pub fn set_reading_read(&self, id: i64, read: bool, now: i64) -> Result<bool> {
         let changed = if read {
@@ -334,6 +349,12 @@ mod tests {
         assert_eq!(urls(&rust), ["https://c.example/", "https://a.example/"]);
         let percent = s.reading_list(ReadingFilter::All, "100%", 10).unwrap();
         assert_eq!(urls(&percent), ["https://c.example/"], "LIKE wildcards are literal");
+
+        let (d, _) = s.add_reading_item("https://d.example/", "", None, NOW + 3).unwrap().unwrap();
+        assert!(s.set_reading_title_if_empty("https://D.example", " Found ").unwrap());
+        assert!(!s.set_reading_title_if_empty("https://d.example/", "Other").unwrap(), "a known title stays");
+        assert_eq!(s.reading_item(d).unwrap().unwrap().title, "Found");
+        s.remove_reading_item(d).unwrap();
 
         assert_eq!(s.clear_read_reading_items().unwrap(), 1);
         assert_eq!(s.reading_item(a).unwrap(), None);

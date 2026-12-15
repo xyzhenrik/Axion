@@ -211,12 +211,18 @@ pub fn write_bookmarks_json(
     out.write_all(b"\n").map_err(|e| ImportError::Format(e.to_string()))
 }
 
-/// Writes every bookmark of `store` to `path`; returns how many.
+/// Writes every bookmark of `store` to `path` (JSON: and the reading list); returns how many
+/// bookmarks.
 pub fn export_bookmarks(store: &Store, path: &Path, format: BookmarkFormat) -> Result<usize> {
     let bookmarks = store.export_bookmarks()?;
+    // Axion's own format carries the reading list too.
+    let reading_list = match format {
+        BookmarkFormat::Html => Vec::new(),
+        BookmarkFormat::Json => store.export_reading_list()?,
+    };
     write_atomically(path, |out| match format {
         BookmarkFormat::Html => write_bookmarks_html(out, &bookmarks).map_err(|e| io_error(path, e)),
-        BookmarkFormat::Json => write_bookmarks_json(out, &bookmarks, &[]),
+        BookmarkFormat::Json => write_bookmarks_json(out, &bookmarks, &reading_list),
     })?;
     Ok(bookmarks.len())
 }
@@ -750,6 +756,25 @@ mod tests {
             assert_eq!(got.iter().find(|x| x.url == "https://one.example/").map(|x| x.created), Some(10));
         }
         assert!(!dir.path().join("b.html.part").exists());
+    }
+
+    /// The JSON export carries the reading list and an import brings it back (the HTML one
+    /// has no place for it).
+    #[test]
+    fn reading_list_round_trips_through_the_json_file() {
+        let a = Store::in_memory().expect("store");
+        a.add_reading_item("https://read.example/later", "Later", None, 30).expect("add");
+        let dir = tempfile::tempdir().expect("dir");
+        for format in [BookmarkFormat::Html, BookmarkFormat::Json] {
+            let path = dir.path().join(format!("r.{}", format.extension()));
+            export_bookmarks(&a, &path, format).expect("export");
+            let data = crate::read_file(&path, &Limits::default()).expect("read");
+            let b = Store::in_memory().expect("store");
+            let counts = b.import_reading_list(&data.reading_list, 99).expect("import");
+            let want = usize::from(format == BookmarkFormat::Json);
+            assert_eq!(counts.added, want, "{format:?}");
+            assert_eq!(b.export_reading_list().expect("list").len(), want);
+        }
     }
 
     fn history_store() -> Store {

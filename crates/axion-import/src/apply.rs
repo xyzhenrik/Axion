@@ -13,6 +13,9 @@ pub struct Report {
     /// Site icons newly written to the icon cache (see [`crate::write_icons`]; the app fills
     /// this in, [`apply`] only writes to the store).
     pub icons_added: usize,
+    /// Reading list pages (only an Axion bookmark file has some).
+    pub reading_added: usize,
+    pub reading_existing: usize,
     /// Parts that could not be read.
     pub warnings: Vec<String>,
 }
@@ -25,12 +28,14 @@ impl Report {
         self.history_added += other.history_added;
         self.history_existing += other.history_existing;
         self.icons_added += other.icons_added;
+        self.reading_added += other.reading_added;
+        self.reading_existing += other.reading_existing;
         self.warnings.extend(other.warnings);
     }
 
     /// Entries that were already there.
     pub fn existing(&self) -> usize {
-        self.bookmarks_existing + self.history_existing
+        self.bookmarks_existing + self.history_existing + self.reading_existing
     }
 }
 
@@ -59,12 +64,15 @@ pub fn apply(store: &Store, data: &Imported, now: i64) -> Result<Report> {
         .collect();
     let b = store.import_bookmarks(&bookmarks, now)?;
     let h = store.merge_history(&history)?;
+    let r = store.import_reading_list(&data.reading_list, now)?;
     Ok(Report {
         bookmarks_added: b.added,
         bookmarks_existing: b.existing,
         history_added: h.added,
         history_existing: h.existing,
         icons_added: 0,
+        reading_added: r.added,
+        reading_existing: r.existing,
         warnings: data.warnings.clone(),
     })
 }

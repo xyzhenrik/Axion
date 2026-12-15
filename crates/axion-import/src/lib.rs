@@ -121,7 +121,8 @@ pub fn read(source: &Source, wanted: Wanted, limits: &Limits) -> Result<Imported
 pub fn read_file(path: &Path, limits: &Limits) -> Result<Imported> {
     let text = text::read_text_file(path, limits.max_text_bytes)?;
     let (bookmarks, icons) = parse_bookmarks_with_icons(&text, limits)?;
-    Ok(Imported { bookmarks, icons, ..Imported::default() })
+    let reading_list = reading_list_of(&text);
+    Ok(Imported { bookmarks, icons, reading_list, ..Imported::default() })
 }
 
 /// Parses the text of a bookmarks file (see [`read_file`]).

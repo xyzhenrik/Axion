@@ -35,6 +35,8 @@ pub struct Imported {
     pub history: Vec<ImportHistory>,
     /// Site icons for the hosts of the bookmarks and history above (see [`crate::write_icons`]).
     pub icons: Vec<crate::ImportIcon>,
+    /// The reading list of an Axion bookmark file, as `(url, title, added)`.
+    pub reading_list: Vec<(String, String, i64)>,
     /// Parts that could not be read while others could.
     pub warnings: Vec<String>,
 }
