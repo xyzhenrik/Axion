@@ -65,3 +65,28 @@ jobs:
       - name: Shell scripts
         run: |
           for f in tools/check-core-deps.sh tools/package.sh tools/install.sh tools/install-desktop.sh tools/package/AppRun; do bash -n "$f"; done
+
+  # The Windows build must keep compiling: a type that is `u32` on Linux and `i32` on Windows
+  # (CEF flags) or a Unix-only call outside `platform/` shows up here, not at the next release.
+  # `cargo check` only: no linking, no CEF download (the `dox` feature uses cef-dll-sys's
+  # pre-generated Windows bindings; never use it for a real build).
+  windows-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-check
+
+      - name: cargo check for Windows
+        run: cargo check --target x86_64-pc-windows-gnu -p axion-app --features dox
