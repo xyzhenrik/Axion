@@ -41,6 +41,18 @@ struct AxionMacApp: App {
         let template = settingsModel.value("general.search_url")?.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
+        // The password vault (Touch ID, else the account password; the CI's test mode keeps it
+        // in memory with demo logins, debug builds only).
+        let vault: VaultStore
+        if options.vaultTestMode {
+            vault = VaultStore(inMemoryWith: MemorySecretStore())
+        } else {
+            vault = VaultStore.keychain(
+                profileDirectory: options.profileDirectory,
+                lockAfterMinutes: settingsModel.value("passwords.lock_after_minutes")?.doubleValue ?? 5)
+        }
+        vault.apply(settingsModel)
+        model.vault = vault
         // Session restore, before the window shows: the saved tabs (`tabs.restore_session` and
         // the desktop's startup plan) replace the start page. The Mac app has one browser
         // window, so every saved window's tabs come back in it.
@@ -68,6 +80,7 @@ struct AxionMacApp: App {
             model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
             model.marksReadingItemsReadOnOpen =
                 settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
+            model.vault?.apply(settingsModel)
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
             }
@@ -125,6 +138,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let number = options.selectTab { browser.selectTab(number: number) }
             if options.demoAudio { browser.applyDemoAudio() }
+            if options.vaultTestMode, let vault = browser.vault {
+                let unlocked = options.vaultUnlocked
+                let logs = options.captureDirectory != nil
+                Task { @MainActor in
+                    await DemoData.seedPasswords(vault, staysUnlocked: unlocked)
+                    if logs { captureLog("vault test mode: \(vault.state), \(vault.entries.count) entries shown") }
+                }
+            }
             browser.requestedPanel = options.quickAccess
         }
         CaptureRunner.start(options)
@@ -133,6 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Back from another app (the desktop browser or an editor may have changed `config.toml`).
     func applicationDidBecomeActive(_ notification: Notification) {
         AppContext.settings?.reloadFromDisk()
+        AppContext.browser?.vault?.lockIfIdle()
+    }
+
+    /// Hidden (Command-H): the passwords lock, as an iPhone app's do in the background.
+    func applicationDidHide(_ notification: Notification) {
+        AppContext.browser?.vault?.lock()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -143,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// without waiting for the delayed save.
     func applicationWillTerminate(_ notification: Notification) {
         AppContext.session?.saveNow()
+        AppContext.browser?.vault?.lock()
     }
 
     /// Another app comes to the front: save now, so a crash or a forced quit loses nothing.

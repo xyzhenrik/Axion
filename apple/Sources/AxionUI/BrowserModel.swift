@@ -120,6 +120,8 @@ public final class BrowserModel {
     /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
     /// the sidebar takes it (sets it to nil) when it opens the panel.
     public var requestedPanel: QuickAccessPanel? = nil
+    /// The password vault (Quick Access › Passwords): one per profile, shared by the windows.
+    public var vault: VaultStore? = nil
     /// The last error from the core, shown in the window (nil when everything worked).
     public var errorMessage: String? = nil
     /// Goes up each time something asks for the address field (the "focus address bar"

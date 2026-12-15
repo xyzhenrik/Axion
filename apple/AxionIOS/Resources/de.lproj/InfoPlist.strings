@@ -1,0 +1,2 @@
+/* The Face ID prompt's purpose string (Info.plist NSFaceIDUsageDescription). */
+"NSFaceIDUsageDescription" = "Axion verwendet Face ID, um deine gesicherten Passwörter zu entsperren.";

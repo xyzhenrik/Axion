@@ -20,8 +20,8 @@ public enum QuickAccessPanel: String, Identifiable, CaseIterable, Sendable {
 }
 
 /// A Quick Access panel as a sheet: Bookmarks, Reading List, History, Playlist and Downloads list
-/// the core's data (the tables the desktop's panels and sheets read); Passwords has no data from
-/// the core yet (the vault is a separate decision) and shows its empty state.
+/// the core's data (the tables the desktop's panels and sheets read); Passwords is the vault
+/// (`PasswordsView`, unlocked with Face ID, Touch ID or the passcode).
 public struct QuickAccessView: View {
     let kind: QuickAccessPanel
     let model: BrowserModel
@@ -140,9 +140,12 @@ public struct QuickAccessView: View {
                 }
             }
         case .passwords:
-            empty(
-                t("No Passwords Saved"), "key",
-                t("Passwords you save when you sign in to websites appear here."))
+            if let vault = model.vault {
+                PasswordsView(store: vault)
+            } else {
+                // Only when the app made no vault (it always does): nothing to unlock.
+                empty(t("Passwords Unavailable"), "key", nil)
+            }
         }
     }
 

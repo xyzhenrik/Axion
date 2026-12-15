@@ -36,6 +36,9 @@ targets:
       - path: Settings.bundle
         buildPhase: resources
         optional: true
+      # en.lproj / de.lproj InfoPlist.strings: the Face ID prompt's purpose string, translated.
+      - path: Resources
+        buildPhase: resources
     # An explicit Info.plist (written by XcodeGen, not committed): with GENERATE_INFOPLIST_FILE
     # the scene manifest's UIApplicationSupportsMultipleScenes is not reliably set, and iPad
     # windows need it. CI prints the built plist's manifest and fails when it is not true.
@@ -49,6 +52,10 @@ targets:
           UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations: {}
         UIApplicationSupportsIndirectInputEvents: true
+        # The passwords unlock with Face ID (else the passcode): the system shows this the first
+        # time. English here; Resources/<lang>.lproj/InfoPlist.strings translates it.
+        NSFaceIDUsageDescription: Axion uses Face ID to unlock your saved passwords.
+        CFBundleAllowMixedLocalizations: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
