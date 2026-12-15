@@ -137,6 +137,9 @@ public final class BrowserModel {
     /// `tabs.show_audio_indicator` (the desktop's key): tabs show a speaker while they play
     /// audio or are muted.
     public var showsAudioIndicator = true
+    /// `sidebar.reading_list_mark_read_on_open` (the desktop's key): opening a page from the
+    /// Reading List marks it read.
+    public var marksReadingItemsReadOnOpen = true
     /// Tabs `--demo-audio` marks as playing audio (CI screenshots; no sound is played).
     @ObservationIgnored private var demoAudibleTabs: Set<UUID> = []
 
@@ -906,9 +909,10 @@ public final class BrowserModel {
         updateReadingList { try profile.addReadingListItem(url: url.absoluteString, title: title) }
     }
 
-    /// Opens a page of the Reading List in the selected tab and marks it read.
+    /// Opens a page of the Reading List in the selected tab; it is marked read unless
+    /// `marksReadingItemsReadOnOpen` is off.
     public func openReadingItem(_ item: ReadingListItem) {
-        if !item.isRead { setRead(item, true) }
+        if marksReadingItemsReadOnOpen, !item.isRead { setRead(item, true) }
         if let url = URL(string: item.url) { open(url) }
     }
 

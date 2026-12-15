@@ -57,12 +57,17 @@ struct AxionMacApp: App {
             settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
         // `tabs.show_audio_indicator`: the speaker on tabs that play audio or are muted.
         model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
+        // `sidebar.reading_list_mark_read_on_open`: opening a Reading List page marks it read.
+        model.marksReadingItemsReadOnOpen =
+            settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
         // A saved change reaches the rest of the app at once.
         settingsModel.onChange = { [weak model, weak settingsModel] in
             guard let model, let settingsModel else { return }
             FaviconStore.shared.fetchesUnvisitedSites =
                 settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
             model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
+            model.marksReadingItemsReadOnOpen =
+                settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
             }

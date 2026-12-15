@@ -128,6 +128,11 @@
             settings.value("tabs.show_audio_indicator")?.boolValue ?? true
         }
 
+        /// `sidebar.reading_list_mark_read_on_open` (the desktop's key).
+        private var marksReadingItemsReadOnOpen: Bool {
+            settings.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
+        }
+
         private var searchTemplate: String {
             let template = settings.value("general.search_url")?.stringValue ?? ""
             return template.isEmpty ? AddressInput.defaultSearchTemplate : template
@@ -138,6 +143,7 @@
             let model = BrowserModel(profile: profile, searchTemplate: searchTemplate)
             model.errorMessage = openError
             model.showsAudioIndicator = showsAudioIndicator
+            model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
             browsers.removeAll { $0.model == nil }
             browsers.append(WeakBrowser(model: model))
             // The next saved window; without windows of their own (iPhone) all of them.
@@ -209,9 +215,11 @@
             }
             let template = searchTemplate
             let indicator = showsAudioIndicator
+            let marksRead = marksReadingItemsReadOnOpen
             for browser in browsers {
                 browser.model?.searchTemplate = template
                 browser.model?.showsAudioIndicator = indicator
+                browser.model?.marksReadingItemsReadOnOpen = marksRead
             }
             applyIconSetting()
         }
