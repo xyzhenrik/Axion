@@ -171,6 +171,12 @@
                     }
                     .disabled(browser.selectedTab?.isStartPage != false)
                     Button {
+                        browser.addSelectedToReadingList()
+                    } label: {
+                        Label(t("Add to Reading List"), systemImage: "eyeglasses")
+                    }
+                    .disabled(!browser.canAddSelectedToReadingList)
+                    Button {
                         browser.showStartPage()
                     } label: {
                         Label(t("Start Page"), systemImage: "star")

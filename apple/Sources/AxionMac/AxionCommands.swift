@@ -38,6 +38,9 @@ struct AxionCommands: Commands {
         }
         CommandMenu(t("Bookmarks")) {
             item(t("Add Bookmark"), "bookmark_page", enabled: browser.canReload) { browser.toggleBookmark() }
+            item(t("Add to Reading List"), "add_to_reading_list", enabled: browser.canAddSelectedToReadingList) {
+                browser.addSelectedToReadingList()
+            }
         }
         CommandMenu(t("Tabs")) {
             item(t("Show Next Tab"), "next_tab", enabled: browser.visibleTabs.count > 1) { browser.selectNextTab() }

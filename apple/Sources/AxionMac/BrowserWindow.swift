@@ -111,6 +111,13 @@ struct BrowserWindow: View {
             .disabled(model.selectedTab?.isStartPage != false)
             .help(t("Add Bookmark"))
             Button {
+                model.addSelectedToReadingList()
+            } label: {
+                Label(t("Add to Reading List"), systemImage: "eyeglasses")
+            }
+            .disabled(!model.canAddSelectedToReadingList)
+            .help(t("Add to Reading List"))
+            Button {
                 model.newTab()
             } label: {
                 Label(t("New Tab"), systemImage: "plus")

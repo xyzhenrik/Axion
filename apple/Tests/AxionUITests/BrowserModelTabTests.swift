@@ -233,3 +233,49 @@ final class BrowserModelTabTests: XCTestCase {
         XCTAssertEqual(tab(model, ids[1])?.page.isPlayingAudio, true)
     }
 }
+
+/// The Reading List through the model (the Quick Access panel's and the menus' actions) on a
+/// real profile in a directory of its own.
+@MainActor
+final class BrowserModelReadingListTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("axion-ui-reading-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testAddOpenMarkAndClear() throws {
+        let profile = try AxionProfile(
+            profileDirectory: directory.appendingPathComponent("profile"),
+            configDirectory: directory.appendingPathComponent("config"))
+        let model = BrowserModel(profile: profile) { FakePageHost() }
+        // The start page cannot be saved.
+        XCTAssertFalse(model.canAddSelectedToReadingList)
+
+        model.newTab(url: URL(string: "https://a.example/page"))
+        XCTAssertTrue(model.canAddSelectedToReadingList)
+        model.addSelectedToReadingList()
+        model.addToReadingList(try XCTUnwrap(URL(string: "https://b.example/")), title: "B")
+        model.addToReadingList(try XCTUnwrap(URL(string: "file:///tmp/x.html")), title: "no")
+        XCTAssertEqual(model.readingList.map(\.url), ["https://b.example/", "https://a.example/page"])
+
+        let b = try XCTUnwrap(model.readingList.first)
+        model.openReadingItem(b)
+        XCTAssertEqual(model.selectedTab?.page.url?.absoluteString, "https://b.example/")
+        XCTAssertTrue(model.readingList.first(where: { $0.id == b.id })?.isRead == true)
+        model.setRead(b, false)
+        XCTAssertFalse(model.readingList.contains(where: \.isRead))
+        model.setRead(b, true)
+        model.clearReadReadingItems()
+        XCTAssertEqual(model.readingList.map(\.url), ["https://a.example/page"])
+        let a = try XCTUnwrap(model.readingList.first)
+        model.removeReadingItem(a)
+        XCTAssertTrue(model.readingList.isEmpty)
+        XCTAssertNil(model.errorMessage)
+    }
+}

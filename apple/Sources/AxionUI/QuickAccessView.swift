@@ -19,10 +19,9 @@ public enum QuickAccessPanel: String, Identifiable, CaseIterable, Sendable {
     public var id: String { rawValue }
 }
 
-/// A Quick Access panel as a sheet: Bookmarks, History, Playlist and Downloads list the core's
-/// data (the tables the desktop's sheets read); Reading List and Passwords have no data from the
-/// core yet (the desktop has no reading list storage either, and the vault is a separate
-/// decision) and show their empty state, with the desktop's texts.
+/// A Quick Access panel as a sheet: Bookmarks, Reading List, History, Playlist and Downloads list
+/// the core's data (the tables the desktop's panels and sheets read); Passwords has no data from
+/// the core yet (the vault is a separate decision) and shows its empty state.
 public struct QuickAccessView: View {
     let kind: QuickAccessPanel
     let model: BrowserModel
@@ -46,6 +45,11 @@ public struct QuickAccessView: View {
                     if kind == .downloads && !model.downloads.isEmpty {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(t("Clear List")) { model.clearDownloads() }
+                        }
+                    }
+                    if kind == .readingList && model.readingList.contains(where: \.isRead) {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(t("Clear Read Items")) { model.clearReadReadingItems() }
                         }
                     }
                 }
@@ -84,9 +88,25 @@ public struct QuickAccessView: View {
                 }
             }
         case .readingList:
-            // The desktop's Reading List panel is empty until reading list entries exist
-            // (browser.rs, Panel::ReadingList).
-            empty(t("Nothing here yet"), "eyeglasses", nil)
+            if model.readingList.isEmpty {
+                empty(t("Nothing here yet"), "eyeglasses", nil)
+            } else {
+                // As on the desktop: the unread pages first, then the read ones.
+                let unread = model.readingList.filter { !$0.isRead }
+                let read = model.readingList.filter(\.isRead)
+                List {
+                    if !unread.isEmpty {
+                        Section(read.isEmpty ? "" : t("Unread")) {
+                            ForEach(unread) { readingRow($0) }
+                        }
+                    }
+                    if !read.isEmpty {
+                        Section(unread.isEmpty ? "" : t("Read")) {
+                            ForEach(read) { readingRow($0) }
+                        }
+                    }
+                }
+            }
         case .history:
             if model.history.isEmpty {
                 empty(t("No History"), "clock", t("Pages you visit appear here."))
@@ -157,6 +177,55 @@ public struct QuickAccessView: View {
         }
         .buttonStyle(.plain)
         .help(address)
+    }
+
+    // MARK: Reading List
+
+    /// A saved page: the unread dot, the site's icon, the title and host. A click opens it in
+    /// the selected tab (marking it read) and closes the panel; swipes and the menu mark it read
+    /// or unread and remove it.
+    private func readingRow(_ item: ReadingListItem) -> some View {
+        Button {
+            model.openReadingItem(item)
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(item.isRead ? Color.clear : Color.accentColor)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                FaviconView(address: item.url, size: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.displayTitle).lineLimit(1)
+                    Text(item.host)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(item.url)
+        .accessibilityValue(item.isRead ? t("Read") : t("Unread"))
+        .contextMenu {
+            Button(t("Open")) {
+                model.openReadingItem(item)
+                dismiss()
+            }
+            Button(item.isRead ? t("Mark as Unread") : t("Mark as Read")) { model.setRead(item, !item.isRead) }
+            Button(t("Copy Link")) { copyToPasteboard(item.url) }
+            Button(t("Remove from Reading List"), role: .destructive) { model.removeReadingItem(item) }
+        }
+        .swipeActions(edge: .leading) {
+            Button(item.isRead ? t("Mark as Unread") : t("Mark as Read")) { model.setRead(item, !item.isRead) }
+                .tint(.accentColor)
+        }
+        .swipeActions {
+            Button(t("Remove"), role: .destructive) { model.removeReadingItem(item) }
+        }
     }
 
     // MARK: Playlist

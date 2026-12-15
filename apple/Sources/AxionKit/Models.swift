@@ -168,3 +168,37 @@ public struct PlaylistItem: Identifiable, Hashable, Sendable {
     /// The title, or the page address when the video had none.
     public var displayTitle: String { title.isEmpty ? pageURL : title }
 }
+
+/// A page saved to the Reading List.
+public struct ReadingListItem: Identifiable, Hashable, Sendable {
+    public let id: Int64
+    /// The saved (normalised) address.
+    public let url: String
+    /// Empty when the page was saved without one.
+    public let title: String
+    public let addedAt: Date
+    /// When it was read; nil while unread.
+    public let readAt: Date?
+    /// A line of the article, when one was saved.
+    public let preview: String?
+
+    public init(id: Int64, url: String, title: String, addedAt: Date, readAt: Date?, preview: String?) {
+        self.id = id
+        self.url = url
+        self.title = title
+        self.addedAt = addedAt
+        self.readAt = readAt
+        self.preview = preview
+    }
+
+    public var isRead: Bool { readAt != nil }
+
+    /// The address's host without "www." ("en.wikipedia.org"), or the address itself.
+    public var host: String {
+        guard let host = URL(string: url)?.host, !host.isEmpty else { return url }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// The title, or the host when the page was saved without one.
+    public var displayTitle: String { title.isEmpty ? host : title }
+}

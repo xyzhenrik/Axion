@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A tab's menu, the same in the sidebar, the tab bar and the iPhone's tab overview, with the
 /// desktop tab menu's rows for these actions: Mute Tab / Unmute Tab, Pin Tab / Unpin Tab (not
-/// for private tabs, as on the desktop) and Close Tab (red, last).
+/// for private tabs, as on the desktop), Add to Reading List (web pages) and Close Tab (red,
+/// last).
 public struct TabMenuItems: View {
     let model: BrowserModel
     let tab: BrowserTab
@@ -32,6 +33,13 @@ public struct TabMenuItems: View {
                 } else {
                     Label(t("Pin Tab"), systemImage: "pin")
                 }
+            }
+        }
+        if model.profile != nil, let url = tab.page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            Button {
+                model.addToReadingList(url, title: tab.page.title)
+            } label: {
+                Label(t("Add to Reading List"), systemImage: "eyeglasses")
             }
         }
         Divider()

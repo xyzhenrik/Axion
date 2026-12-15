@@ -142,6 +142,46 @@ public final class AxionProfile: @unchecked Sendable {
         try core { try profile.setPlaylistProgress(id: id, position: position, watched: watched) }
     }
 
+    // MARK: Reading List
+
+    /// The Reading List, newest first (only the unread with `unreadOnly`).
+    public func readingList(limit: Int = 500, unreadOnly: Bool = false) throws -> [ReadingListItem] {
+        try core { try profile.readingList(limit: UInt32(clamping: limit), unreadOnly: unreadOnly) }
+            .map(Self.readingListItem)
+    }
+
+    /// Saves a page to the Reading List and returns its id. A page already on it (same address,
+    /// normalised by the core) keeps its entry and comes to the top as unread. Only http(s)
+    /// pages can be saved; anything else throws.
+    @discardableResult
+    public func addReadingListItem(url: String, title: String) throws -> Int64 {
+        try core { try profile.addReadingListItem(url: url, title: title) }
+    }
+
+    /// Marks a page read or unread again (an unknown id is not an error).
+    public func markReadingRead(id: Int64, read: Bool) throws {
+        try core { try profile.markReadingRead(id: id, read: read) }
+    }
+
+    /// Removes a page from the Reading List (an unknown id is not an error).
+    public func removeReadingListItem(id: Int64) throws {
+        try core { try profile.removeReadingListItem(id: id) }
+    }
+
+    /// Removes every page that was read; returns how many.
+    @discardableResult
+    public func clearReadReadingList() throws -> Int {
+        Int(try core { try profile.clearReadReadingList() })
+    }
+
+    private static func readingListItem(_ record: ReadingListRecord) -> ReadingListItem {
+        ReadingListItem(
+            id: record.id, url: record.url, title: record.title,
+            addedAt: Date(timeIntervalSince1970: TimeInterval(record.addedAt)),
+            readAt: record.readAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            preview: record.preview)
+    }
+
     private static func downloadItem(_ record: DownloadRecord) -> DownloadItem {
         DownloadItem(
             id: record.id, url: record.url, path: record.path, fileName: record.fileName,

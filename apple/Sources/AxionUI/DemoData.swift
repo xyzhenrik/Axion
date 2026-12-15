@@ -1,9 +1,9 @@
 import AxionKit
 
 /// `--seed-demo`: bookmarks (the start page's Favourites and the sidebar's Bookmarks), history
-/// (Recently Visited, the sidebar's History), Playlist videos and downloads for an empty profile,
-/// so screenshots show real-looking content (the reading list has no storage yet). A profile that has bookmarks already is left alone. Shared by the
-/// macOS and iOS/iPadOS apps.
+/// (Recently Visited, the sidebar's History), Reading List pages, Playlist videos and downloads
+/// for an empty profile, so screenshots show real-looking content. A profile that has bookmarks
+/// already is left alone. Shared by the macOS and iOS/iPadOS apps.
 public enum DemoData {
     public static let bookmarks = [
         ("https://www.apple.com/", "Apple"),
@@ -44,6 +44,15 @@ public enum DemoData {
         ("https://en.wikipedia.org/wiki/Web_browser", "Web browser - Wikipedia", 1),
     ]
 
+    /// Reading List pages (real sites, so the rows show their favicons), oldest first: address,
+    /// title and whether it was read already (so the list shows both states).
+    public static let readingList: [(url: String, title: String, read: Bool)] = [
+        ("https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html", "What Is Ownership? - The Rust Programming Language", true),
+        ("https://www.swift.org/documentation/concurrency/", "Swift Concurrency", false),
+        ("https://en.wikipedia.org/wiki/Web_browser", "Web browser - Wikipedia", false),
+        ("https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview", "An overview of HTTP - MDN Web Docs", false),
+    ]
+
     /// Playlist videos: page address, title and length in seconds.
     public static let playlist: [(url: String, title: String, duration: Double)] = [
         ("https://www.youtube.com/watch?v=demo1", "Rust in 100 Seconds", 156),
@@ -70,6 +79,10 @@ public enum DemoData {
             try profile.addDownload(
                 url: file.url, path: "", fileName: file.name, mimeType: file.mime, size: file.size,
                 state: file.state)
+        }
+        for page in readingList {
+            let id = try profile.addReadingListItem(url: page.url, title: page.title)
+            if page.read { try profile.markReadingRead(id: id, read: true) }
         }
         for (url, title) in bookmarks {
             try profile.addBookmark(url: url, title: title)

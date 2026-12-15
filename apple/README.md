@@ -66,11 +66,17 @@ never to content:
   accent (a group's colour) on a faint wash, its tabs are indented under it with close on hover.
   "Quick Access": Bookmarks (blue), Reading List (purple), History (pink), Playlist (red),
   Downloads (orange), Passwords (yellow), Settings (green); all but Settings open a sheet
-  (`QuickAccessView`). Bookmarks, History, Playlist and Downloads list the core's data (Playlist:
+  (`QuickAccessView`). Bookmarks, Reading List, History, Playlist and Downloads list the core's
+  data (Reading List: the desktop's table, unread pages first under "Unread" / "Read", each row
+  with the unread dot, the site's icon, title and host; a tap opens it and marks it read, swipe
+  right marks it read or unread, swipe left removes it, the menu has Open, Mark as Read / Unread,
+  Copy Link and Remove from Reading List, the toolbar Clear Read Items; Playlist:
   open page, copy address, remove; Downloads: status line, double click opens the file, Show in
   Folder, Copy Address, Remove from List, Clear List; the iOS apps have no Open/Show in Folder).
-  Reading List (the core has no storage for it yet, as on the desktop) and Passwords (the vault is
-  a separate decision) show their empty state. `--quick-access NAME` opens a sheet at launch on
+  Passwords (the vault is a separate decision) shows its empty state. "Add to Reading List" is in
+  every tab menu (`TabMenuItems`, web pages), the Bookmarks menu (keymap action
+  `add_to_reading_list`, no default chord), the Mac's and iPad's toolbar and the iPhone's More
+  menu. `--quick-access NAME` opens a sheet at launch on
   the Mac too. Tabs, groups and
   private tabs are local to the app (no tab FFI yet); private tabs record no history. An empty
   `safeAreaBar` at the bottom gives the list its inset and the soft edge effect under the panel's
@@ -214,7 +220,7 @@ form of the same content.
   `DefaultToolbarItem(kind: .search, placement: .bottomBar)`; the site's name while idle, the
   whole address while editing, the core's "search everything" hits as `searchSuggestions`), the
   tab overview button (long press: New Tab, New Private Tab, Close Tab) and More (Forward,
-  Reload, Bookmark, Start Page, then the sidebar's Quick Access rows and Settings). The bar is a
+  Reload, Bookmark, Add to Reading List, Start Page, then the sidebar's Quick Access rows and Settings). The bar is a
   system toolbar, so the page lays out above it (the web view never sits under it; the start page
   scrolls under it with the system's scroll edge effect). Scrolling a page down minimizes the bar
   to a small glass capsule with the site's name (`BrowserModel.barsMinimized`, fed by the start
@@ -361,7 +367,8 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   never saved.
 - Demo data (`--seed-demo`, `--demo-tabs`) is CI-only: the Playlist's YouTube entry and the
   download list's `example.org` files are made-up addresses (their rows show file and status
-  glyphs, never a page or icon); the Reading List and Passwords are empty states (no storage yet).
+  glyphs, never a page or icon); the Reading List's four pages are real sites (their favicons
+  load), one of them read; Passwords is an empty state (no storage yet).
 - `WebKitPageHost` is the stand-in engine (comments only; nothing in the UI says so).
 - The settings with lists and tables, the shortcuts and the per-site lists are read-only in
   Axion's Settings screen (no editors yet); a Settings app value is not written back when

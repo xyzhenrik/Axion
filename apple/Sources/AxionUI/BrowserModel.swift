@@ -115,6 +115,8 @@ public final class BrowserModel {
     public private(set) var downloads: [DownloadItem] = []
     /// The Playlist's videos.
     public private(set) var playlist: [PlaylistItem] = []
+    /// The Reading List, newest first.
+    public private(set) var readingList: [ReadingListItem] = []
     /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
     /// the sidebar takes it (sets it to nil) when it opens the panel.
     public var requestedPanel: QuickAccessPanel? = nil
@@ -845,6 +847,7 @@ public final class BrowserModel {
             history = try profile.recentHistory(limit: 50)
             downloads = try profile.downloads()
             playlist = try profile.playlist()
+            readingList = try profile.readingList()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -876,6 +879,61 @@ public final class BrowserModel {
         do {
             try profile.removePlaylistItem(id: item.id)
             playlist = try profile.playlist()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: Reading List
+
+    /// The selected tab shows a web page that can go on the Reading List.
+    public var canAddSelectedToReadingList: Bool {
+        guard profile != nil, let scheme = selectedTab?.page.url?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    /// Saves the selected tab's page to the Reading List.
+    public func addSelectedToReadingList() {
+        guard let page = selectedTab?.page, let url = page.url else { return }
+        addToReadingList(url, title: page.title)
+    }
+
+    /// Saves a page to the Reading List (a page already on it comes to the top as unread).
+    public func addToReadingList(_ url: URL, title: String) {
+        guard let profile, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return
+        }
+        updateReadingList { try profile.addReadingListItem(url: url.absoluteString, title: title) }
+    }
+
+    /// Opens a page of the Reading List in the selected tab and marks it read.
+    public func openReadingItem(_ item: ReadingListItem) {
+        if !item.isRead { setRead(item, true) }
+        if let url = URL(string: item.url) { open(url) }
+    }
+
+    public func setRead(_ item: ReadingListItem, _ read: Bool) {
+        guard let profile else { return }
+        updateReadingList { try profile.markReadingRead(id: item.id, read: read) }
+    }
+
+    public func removeReadingItem(_ item: ReadingListItem) {
+        guard let profile else { return }
+        updateReadingList { try profile.removeReadingListItem(id: item.id) }
+    }
+
+    /// Removes the pages that were read.
+    public func clearReadReadingItems() {
+        guard let profile else { return }
+        updateReadingList { try profile.clearReadReadingList() }
+    }
+
+    /// Runs a change of the Reading List and reads the list again.
+    private func updateReadingList<T>(_ change: () throws -> T) {
+        guard let profile else { return }
+        do {
+            _ = try change()
+            readingList = try profile.readingList()
         } catch {
             errorMessage = error.localizedDescription
         }

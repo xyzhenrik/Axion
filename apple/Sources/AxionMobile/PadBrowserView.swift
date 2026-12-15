@@ -94,6 +94,12 @@
                 }
                 .disabled(browser.selectedTab?.isStartPage != false)
                 Button {
+                    browser.addSelectedToReadingList()
+                } label: {
+                    Label(t("Add to Reading List"), systemImage: "eyeglasses")
+                }
+                .disabled(!browser.canAddSelectedToReadingList)
+                Button {
                     browser.newTab()
                 } label: {
                     Label(t("New Tab"), systemImage: "plus")

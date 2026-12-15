@@ -100,6 +100,37 @@ final class AxionProfileTests: XCTestCase {
         XCTAssertThrowsError(try profile.addPlaylistItem(title: "x", pageURL: "  "))
     }
 
+    func testReadingListRoundTrip() throws {
+        let profile = try openProfile()
+        XCTAssertEqual(try profile.readingList(), [])
+        let first = try profile.addReadingListItem(url: "https://www.example.org/a", title: "First")
+        let second = try profile.addReadingListItem(url: "https://example.org/b", title: "")
+        // The same page again keeps its entry; only web pages can be saved.
+        XCTAssertEqual(try profile.addReadingListItem(url: "HTTPS://www.example.org/a#top", title: ""), first)
+        XCTAssertThrowsError(try profile.addReadingListItem(url: "about:blank", title: "x"))
+        XCTAssertThrowsError(try profile.addReadingListItem(url: "  ", title: "x"))
+
+        var all = try profile.readingList()
+        XCTAssertEqual(all.map(\.id), [first, second], "the page saved again comes first")
+        XCTAssertEqual(all.first?.displayTitle, "First")
+        XCTAssertEqual(all.first?.host, "example.org")
+        XCTAssertEqual(all.last?.displayTitle, "example.org", "no title: the host")
+        XCTAssertFalse(all.contains(where: \.isRead))
+
+        try profile.markReadingRead(id: first, read: true)
+        all = try profile.readingList()
+        XCTAssertTrue(all.first(where: { $0.id == first })?.isRead == true)
+        XCTAssertNotNil(all.first(where: { $0.id == first })?.readAt)
+        XCTAssertEqual(try profile.readingList(unreadOnly: true).map(\.id), [second])
+        XCTAssertEqual(try profile.readingList(limit: 1).count, 1)
+
+        XCTAssertEqual(try profile.clearReadReadingList(), 1)
+        XCTAssertEqual(try profile.readingList().map(\.id), [second])
+        try profile.removeReadingListItem(id: second)
+        try profile.removeReadingListItem(id: 9_999)
+        XCTAssertEqual(try profile.readingList(), [])
+    }
+
     func testHistoryAndSearchEverything() throws {
         let profile = try openProfile()
         try profile.recordVisit(url: "https://rust-lang.org/", title: "Rust Programming Language")
