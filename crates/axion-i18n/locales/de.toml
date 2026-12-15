@@ -2565,3 +2565,40 @@
 
 # crates/axion-config/src/shortcuts.rs
 "Add to reading list" = "Zur Leseliste hinzufügen"
+
+# crates/axion-app/src/browser/screens/popovers/page_menu.rs
+"Enter Responsive Design Mode" = "Modus für responsives Design aktivieren"
+"Exit Responsive Design Mode" = "Modus für responsives Design beenden"
+
+# crates/axion-app/src/browser/screens/responsive.rs
+"3G" = "3G"
+"CPU Slowdown" = "CPU-Verlangsamung"
+"CPU Throttling" = "CPU-Drosselung"
+"Custom User Agent…" = "Eigener User-Agent …"
+"Desktop User Agent" = "Desktop-User-Agent"
+"Device" = "Gerät"
+"Device Pixel Ratio" = "Pixelverhältnis des Geräts"
+"Device User Agent" = "User-Agent des Geräts"
+"Fast 4G" = "Schnelles 4G"
+"Fit" = "Einpassen"
+"Network Throttling" = "Netzwerkdrosselung"
+"No CPU Throttling" = "Keine CPU-Drosselung"
+"No Throttling" = "Keine Drosselung"
+"Offline" = "Offline"
+"Rotate" = "Drehen"
+"Show Device Frame" = "Geräterahmen zeigen"
+"Slow 4G" = "Langsames 4G"
+"Touch Events" = "Touch-Ereignisse"
+"User Agent" = "User-Agent"
+
+# crates/axion-app/src/toolbar_items.rs
+"Responsive Design Mode" = "Modus für responsives Design"
+"Shows the page at the size of a phone, tablet or desktop." = "Zeigt die Seite in der Größe eines Smartphones, Tablets oder Desktops."
+
+# crates/axion-config/src/labels.rs
+"Remember the last responsive device" = "Zuletzt gewähltes Gerät merken"
+"Responsive Design Mode device" = "Gerät im Modus für responsives Design"
+"Show the device frame" = "Geräterahmen zeigen"
+
+# crates/axion-config/src/shortcuts.rs
+"Responsive design mode" = "Modus für responsives Design"
