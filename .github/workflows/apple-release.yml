@@ -1,0 +1,70 @@
+name: Apple release (unsigned)
+
+# Builds the macOS app in release configuration and uploads an UNSIGNED zip as an artifact:
+# `gh run download <id> -n axion-macos-release` and attach it to the release by hand.
+# No Developer ID, no notarization yet (see docs/roadmap.md): the app is ad-hoc signed, so macOS
+# shows its "unidentified developer" prompt on first launch (right-click, Open).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version in the file name"
+        required: true
+        default: "0.9.0"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          swift --version
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-release
+
+      - name: Build the Rust core
+        run: apple/scripts/build-core.sh
+
+      - name: Build and bundle the app (release)
+        run: apple/scripts/bundle-app.sh release
+
+      - name: Check the bundle version and sign state
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          app=apple/build/Axion.app
+          v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          echo "bundle version: $v"
+          [ "$v" = "$VERSION" ] || { echo "::error::bundle version $v is not $VERSION"; exit 1; }
+          codesign -dv "$app" 2>&1 | head -5
+          lipo -info "$app/Contents/MacOS/AxionMac"
+
+      - name: Zip
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p out
+          name="Axion-${VERSION}-macos-arm64-unsigned"
+          ditto -c -k --keepParent apple/build/Axion.app "out/${name}.zip"
+          (cd out && shasum -a 256 "${name}.zip" > "${name}.zip.sha256")
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axion-macos-release
+          path: out
