@@ -1529,6 +1529,11 @@ pub struct Passwords {
     /// for the session. Accepted so old files load.
     #[serde(skip_serializing)]
     auto_lock_minutes: Option<f32>,
+    /// The Apple apps (macOS, iOS, iPadOS), where the passwords unlock with Touch ID, Face ID or
+    /// the device passcode: lock them again after this many minutes without use (0: only when
+    /// the app leaves the foreground, which always locks them). The desktop unlocks the
+    /// passwords with the account and does not use this key.
+    pub lock_after_minutes: f32,
     /// Empty the clipboard this long after copying a password or card number (0: never).
     pub clear_clipboard_seconds: f32,
     /// Length of generated passwords.
@@ -1574,6 +1579,7 @@ impl Default for Passwords {
             offer_to_save: true,
             autofill: true,
             auto_lock_minutes: None,
+            lock_after_minutes: 5.0,
             clear_clipboard_seconds: 60.0,
             generator_length: 20,
             generator_symbols: true,

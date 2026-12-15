@@ -973,12 +973,14 @@ dependencies = [
  "axion-config",
  "axion-i18n",
  "axion-store",
+ "axion-vault",
  "plist",
  "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "uniffi",
+ "zeroize",
 ]
 
 [[package]]

@@ -396,6 +396,15 @@ fn build() -> Vec<KeyLabel> {
         // Passwords
         row("passwords.offer_to_save", "passwords", "", tr_mark("Offer to save passwords")),
         row("passwords.autofill", "passwords", "", tr_mark("Fill in passwords")),
+        // Only the Apple apps lock the passwords on their own (Touch ID / Face ID unlock); the
+        // desktop's Settings list their own rows and leave this key out.
+        row("passwords.lock_after_minutes", "passwords", "", tr_mark("Lock passwords")).choices(vec![
+            choice(0.0f32, tr_mark("When Leaving the App")),
+            choice(1.0f32, tr_mark("After 1 Minute")),
+            choice(5.0f32, tr_mark("After 5 Minutes")),
+            choice(15.0f32, tr_mark("After 15 Minutes")),
+            choice(60.0f32, tr_mark("After 1 Hour")),
+        ]),
         row("autofill.addresses", "passwords", autofill, tr_mark("Suggest saved addresses")),
         row("autofill.cards", "passwords", autofill, tr_mark("Suggest saved cards")),
         row(
