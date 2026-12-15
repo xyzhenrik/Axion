@@ -1736,6 +1736,13 @@ impl Browser {
             Action::MediaMenu => self.open_media_menu(),
             Action::FocusAddressBar => self.edit_address(),
             Action::CycleFocus => self.cycle_focus(),
+            Action::FocusToolbar => self.focus_toolbar(),
+            Action::OpenHelp => self.open_internal_page(crate::internal::Page::About),
+            Action::RenameGroup => {
+                if let Some(id) = self.tabs.current_set() {
+                    self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::Edit(id));
+                }
+            }
             Action::NewTab => {
                 let home = self.config.general.effective_homepage().to_owned();
                 if let Err(e) = self.open_tab(&home, true) {

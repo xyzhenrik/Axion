@@ -537,6 +537,17 @@ impl Browser {
         self.idle_redraw_at = None;
     }
 
+    /// F10 (`Action::FocusToolbar`): the keyboard goes to the toolbar's first control (the page
+    /// gives up the focus); Tab and Shift+Tab move along it.
+    pub(super) fn focus_toolbar(&mut self) {
+        if self.kit.focus_first(&["toolbar/"])
+            && let Some(view) = self.key_view()
+        {
+            self.engine.set_focus(view, false);
+        }
+        self.idle_redraw_at = None;
+    }
+
     /// Screen readers (`crate::a11y`): their requests become kit input for the next frame, the
     /// tree of the build that just ran goes to them, and a finished download is announced.
     fn access_after_kit(&mut self) {

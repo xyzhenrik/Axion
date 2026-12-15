@@ -2477,6 +2477,9 @@
 "Download failed: {file}" = "Download fehlgeschlagen: {file}"
 "{title} - Axion" = "{title} - Axion"
 "Move focus between page and controls" = "Fokus zwischen Seite und Bedienelementen wechseln"
+"Focus toolbar" = "Werkzeugleiste fokussieren"
+"Open help" = "Hilfe öffnen"
+"Rename tab group" = "Tab-Gruppe umbenennen"
 "Minimize" = "Minimieren"
 
 # crates/axion-app/src/settings/general.rs

@@ -27,6 +27,7 @@ impl Action {
             PinTab,
             FocusAddressBar,
             CycleFocus,
+            FocusToolbar,
             Back,
             Forward,
             Reload,
@@ -58,8 +59,10 @@ impl Action {
             MinimizeWindow,
             ToggleMaximize,
             ToggleFullscreen,
+            RenameGroup,
             ToggleSidebar,
             OpenSettings,
+            OpenHelp,
             CommandPalette,
             SearchEverything,
             ContextMenu,
@@ -93,17 +96,16 @@ impl Action {
         match self {
             NewTab | NewPrivateTab | CloseTab | ReopenClosedTab | SearchTabs | NextTab | PreviousTab
             | PinTab | TabOverview | SelectTab(_) | SelectLastTab => tr_mark("Tabs"),
-            FocusAddressBar | CycleFocus | Back | Forward | Reload | HardReload | Stop | GoHome => {
-                tr_mark("Navigation")
-            }
+            FocusAddressBar | CycleFocus | FocusToolbar | Back | Forward | Reload | HardReload | Stop
+            | GoHome => tr_mark("Navigation"),
             Find | FindNext | FindPrevious | ZoomIn | ZoomOut | ZoomReset | ToggleReader | TranslatePage
             | Paste | PastePlainText | Print | Screenshot | MediaMenu => tr_mark("Page"),
             BookmarkPage | ShowBookmarks | ShowHistory | ShowDownloads | OpenPlaylist | PlaylistAdd => {
                 tr_mark("Bookmarks & History")
             }
             NewWindow | NewPrivateWindow | CloseWindow | MinimizeWindow | ToggleMaximize
-            | ToggleFullscreen | ToggleSidebar | OpenSettings | CommandPalette | SearchEverything
-            | ContextMenu | Quit => tr_mark("Windows"),
+            | ToggleFullscreen | ToggleSidebar | OpenSettings | OpenHelp | RenameGroup | CommandPalette
+            | SearchEverything | ContextMenu | Quit => tr_mark("Windows"),
             OpenPasswords | Lock | ToggleNetwork => tr_mark("Privacy"),
             DevTools | DevToolsConsole | ViewSource | TaskManager => tr_mark("Developer"),
             MediaPlayPause
@@ -144,6 +146,9 @@ impl Action {
             SelectLastTab => tr_mark("Select last tab"),
             FocusAddressBar => tr_mark("Focus address bar"),
             CycleFocus => tr_mark("Move focus between page and controls"),
+            FocusToolbar => tr_mark("Focus toolbar"),
+            OpenHelp => tr_mark("Open help"),
+            RenameGroup => tr_mark("Rename tab group"),
             Back => tr_mark("Back"),
             Forward => tr_mark("Forward"),
             Reload => tr_mark("Reload"),
@@ -276,6 +281,9 @@ const MAC_DEFAULTS: &[(Action, &str)] = &[
     (Action::ToggleFullscreen, "Ctrl+Super+F"), // ⌃⌘F
     (Action::CycleFocus, ""),                   // macOS moves focus with Tab itself
     (Action::ContextMenu, ""),                  // no Menu key
+    (Action::FocusToolbar, ""),                 // F10 is a media key on Macs
+    (Action::OpenHelp, ""),                     // not on the Mac yet
+    (Action::RenameGroup, ""),                  // not on the Mac yet
 ];
 
 /// The default shortcuts on macOS: the Linux defaults read mechanically, with Safari's own
