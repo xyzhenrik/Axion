@@ -1444,6 +1444,8 @@
 "Only in config.toml. Axion applies a saved change at once." = "Nur in config.toml. Axion übernimmt eine gespeicherte Änderung sofort."
 "Open in Config File" = "In der Konfigurationsdatei öffnen"
 "Open links in the running window" = "Links im laufenden Fenster öffnen"
+"Bring the window to the front for links from other apps" = "Fenster bei Links aus anderen Apps nach vorne holen"
+"Ask KWin to bring the window to the front" = "KWin bitten, das Fenster nach vorne zu holen"
 "Page colour mode" = "Seitenfarbmodus"
 "Reader in the page menu" = "Reader im Seitenmenü"
 "Remember the Reader look per site" = "Reader-Darstellung pro Website merken"

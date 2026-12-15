@@ -2079,6 +2079,18 @@ pub struct WindowBehavior {
     /// each with its tabs, tab groups and place. Off: the other windows' tabs and groups come
     /// back in the first window.
     pub restore_windows: bool,
+    /// A link opened from another app (`xdg-open`, a chat app, the file manager) brings the
+    /// window it opens in to the front. On Wayland that needs the launcher's activation token
+    /// (`XDG_ACTIVATION_TOKEN`, forwarded by the second `axion` process); without one the
+    /// window asks for attention (KWin marks its taskbar entry), see `raise_via_kwin`.
+    pub raise_on_external_link: bool,
+    /// On KDE Plasma (Wayland): when such a link came without an activation token, or KWin did
+    /// not give the window the focus with it within `raise_check_ms`, ask KWin directly (a
+    /// one-shot KWin script) to bring the window to the front. Off: only ask for attention.
+    pub raise_via_kwin: bool,
+    /// How long (milliseconds) a window raised with a launcher's activation token waits for the
+    /// focus before it falls back to `raise_via_kwin`.
+    pub raise_check_ms: u32,
 }
 
 /// Who draws the window's frame.
@@ -2125,6 +2137,9 @@ impl Default for WindowBehavior {
             light_zoom_glyph: Color::rgb(0x146420),
             light_glyph: Color::rgb(0xFFFFFF),
             restore_windows: true,
+            raise_on_external_link: true,
+            raise_via_kwin: true,
+            raise_check_ms: 500,
         }
     }
 }

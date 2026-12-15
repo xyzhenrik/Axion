@@ -582,6 +582,13 @@ fn build() -> Vec<KeyLabel> {
         config_only("general.desktop_integration", tr_mark("Add Axion to the application menu"))
             .desktop_only(),
         config_only("general.single_instance", tr_mark("Open links in the running window")).desktop_only(),
+        config_only(
+            "window.raise_on_external_link",
+            tr_mark("Bring the window to the front for links from other apps"),
+        )
+        .desktop_only(),
+        config_only("window.raise_via_kwin", tr_mark("Ask KWin to bring the window to the front"))
+            .desktop_only(),
         config_only("shields.hide_ad_elements", tr_mark("Hide ad placeholders")),
         config_only("shields.block_redirects", tr_mark("Block redirects to blocked sites")),
         config_only("shields.sign_in_hosts", tr_mark("Sign-in services that keep their cookies")),
