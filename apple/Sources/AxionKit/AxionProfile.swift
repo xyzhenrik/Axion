@@ -171,7 +171,7 @@ public final class AxionProfile: @unchecked Sendable {
     /// Removes every page that was read; returns how many.
     @discardableResult
     public func clearReadReadingList() throws -> Int {
-        Int(try core { try profile.clearReadReadingList() })
+        try Int(core { try profile.clearReadReadingList() })
     }
 
     private static func readingListItem(_ record: ReadingListRecord) -> ReadingListItem {
