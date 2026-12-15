@@ -4,7 +4,7 @@
 //! not change since the last sync, nothing is read. When it did, history is brought up to
 //! date by its `last_visit` index (new and re-visited pages, title changes of the latest
 //! pages) and checked by count (deleted or imported old rows make the counts differ: history
-//! is read again then); the small tables (bookmarks, downloads, playlist) are read again only
+//! is read again then); the small tables (bookmarks, downloads, playlist, reading list) are read again only
 //! when their fingerprint (row count, newest id, text length) changed.
 
 use rusqlite::params;
@@ -16,13 +16,15 @@ use crate::{Result, Store};
 const TITLE_OVERLAP_SECONDS: i64 = 3600;
 /// The download list kept in the index.
 const MAX_DOWNLOADS: usize = 5000;
+/// The reading list kept in the index.
+const MAX_READING_ITEMS: usize = 5000;
 
 /// What the index knows of the database.
 #[derive(Default)]
 pub struct Syncer {
     version: Option<i64>,
     history_mark: i64,
-    fingerprints: [Option<(i64, i64, i64)>; 3],
+    fingerprints: [Option<(i64, i64, i64)>; 4],
 }
 
 fn history_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
@@ -144,6 +146,23 @@ impl Syncer {
                 }
             }
             index.replace(Source::Playlist, entries);
+        }
+        let reading = store.fingerprint(
+            "SELECT count(*), coalesce(max(id), 0), coalesce(sum(length(title) + length(url)), 0) FROM reading_list",
+        )?;
+        if self.fingerprints[3] != Some(reading) {
+            self.fingerprints[3] = Some(reading);
+            let entries = store
+                .reading_list(crate::ReadingFilter::All, "", MAX_READING_ITEMS)?
+                .into_iter()
+                .map(|item| {
+                    let title = if item.title.is_empty() { item.url.clone() } else { item.title };
+                    let mut e = Entry::new(Source::ReadingList, item.id.to_string(), title, item.url);
+                    e.last_visit = item.added_at;
+                    e.tag = item.id;
+                    e
+                });
+            index.replace(Source::ReadingList, entries);
         }
         Ok(())
     }

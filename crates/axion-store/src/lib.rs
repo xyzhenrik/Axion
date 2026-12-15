@@ -147,6 +147,19 @@ const MIGRATIONS: &[&str] = &[
     // 22: each saved tab's back/forward list (JSON, see `SessionHistory`; empty: none). Older
     // builds name their columns and leave this one empty
     "ALTER TABLE session_tabs ADD COLUMN history TEXT NOT NULL DEFAULT '';",
+    // 23: the reading list (pages saved for later; `url` is normalised, see
+    // `normalize_reading_url`; `read_at` NULL: unread). A new table only, so an older
+    // build opens the file as before and simply does not see it
+    "CREATE TABLE reading_list (
+        id INTEGER PRIMARY KEY,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL DEFAULT '',
+        added_at INTEGER NOT NULL DEFAULT 0,
+        read_at INTEGER,
+        preview TEXT,
+        position INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX reading_list_by_added ON reading_list(added_at);",
 ];
 
 /// A quick note (the start page's Notes card).
@@ -397,12 +410,14 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 mod bookmarks_edit;
 mod export;
+mod reading_list;
 mod session_recovery;
 mod session_windows;
 pub use session_recovery::{recovery_dumps, write_recovery_dump};
 pub use session_windows::{SessionWindow, WindowBounds};
 pub mod search;
 pub use export::ExportBookmark;
+pub use reading_list::{ReadingFilter, ReadingItem, normalize_reading_url};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
