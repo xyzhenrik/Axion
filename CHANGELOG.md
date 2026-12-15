@@ -64,6 +64,10 @@
 
 ### Fixed
 
+- A link opened from another app now brings the Axion window to the front on KDE Plasma
+  (Wayland) also when that app sends no activation token (Discord under XWayland, a terminal)
+  or KWin refuses it: Axion then asks KWin directly (`window.raise_via_kwin`, on by default).
+  `window.raise_on_external_link = false` leaves the window where it is.
 - Windows: downloads were cancelled because the file chooser only existed for Linux's desktop
   portal. Save dialogs, `<input type=file>` (one file, several files, folders) and Axion's own
   pickers now use the native Windows file dialogs. On any system without a file dialog, a
