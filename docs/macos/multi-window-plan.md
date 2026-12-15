@@ -753,6 +753,14 @@ What changed, by point of the step 4/5 brief:
   with the launcher's token; a `--new-window` launch (the desktop's New Window action) is now a
   window request to the running process instead of a window process of its own
   (`--private-window` still spawns one until step 6).
+  KWin (2026-12-15, checked in a nested `kwin_wayland --virtual` 6.8.4): a forwarded token
+  activates the running window (`wl_keyboard.enter` 3 ms after `activate`), and KDE's
+  `xdg-open` -> `kde-open` -> KIO chain passes the calling app's token on. Many launchers
+  have none (XWayland apps such as Discord, terminals), and KWin refuses tokens without an input
+  serial or older than the user's last input; then the window only gets attention. On Plasma
+  `window.raise_via_kwin` (default on) asks KWin with a one-shot KWin script instead: at once
+  without a token, or when the focus has not come `window.raise_check_ms` after activating
+  with one. `window.raise_on_external_link = false` leaves the window where it is.
 - **(g) `window.toml` per window.** Each window has a place (`ViewOwners::take_slot`, lowest
   free, released on close) and saves its geometry to `window.toml` (place 0) or
   `window-N.toml` (place N-1; `WindowState::path_of_slot`). The first window restores

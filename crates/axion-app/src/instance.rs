@@ -72,12 +72,18 @@ impl Request {
     /// The activation token this process was started with (`XDG_ACTIVATION_TOKEN`, else
     /// `DESKTOP_STARTUP_ID`), without removing it from the environment.
     pub fn token_from_env() -> Option<String> {
-        ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
-            .iter()
-            .filter_map(|k| std::env::var(k).ok())
-            .map(|v| v.trim().to_owned())
-            .find(|v| !v.is_empty() && !v.contains(['\n', '\r']))
+        token_from(|key| std::env::var(key).ok())
     }
+}
+
+/// The activation token among the variables `var` gives: `XDG_ACTIVATION_TOKEN` (Wayland), else
+/// `DESKTOP_STARTUP_ID` (X11 startup notification); blank or multi-line values do not count.
+fn token_from(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+        .iter()
+        .filter_map(|k| var(k))
+        .map(|v| v.trim().to_owned())
+        .find(|v| !v.is_empty() && !v.contains(['\n', '\r']))
 }
 
 /// What the window-per-process path of Axion 0.4 left in a profile: the extra windows'
@@ -676,6 +682,22 @@ mod tests {
     }
 
     #[test]
+    fn the_token_comes_from_the_launch_environment() {
+        fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+            move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+        }
+        assert_eq!(token_from(env(&[])), None);
+        assert_eq!(token_from(env(&[("XDG_ACTIVATION_TOKEN", " kwin-3 ")])).as_deref(), Some("kwin-3"));
+        // Wayland's token wins over an X11 startup id.
+        let both = env(&[("DESKTOP_STARTUP_ID", "x11_TIME42"), ("XDG_ACTIVATION_TOKEN", "kwin-3")]);
+        assert_eq!(token_from(both).as_deref(), Some("kwin-3"));
+        assert_eq!(token_from(env(&[("DESKTOP_STARTUP_ID", "x11_TIME42")])).as_deref(), Some("x11_TIME42"));
+        // Blank or broken values are no token (a line break would end the wire line).
+        let broken = env(&[("XDG_ACTIVATION_TOKEN", "a\nb"), ("DESKTOP_STARTUP_ID", "  ")]);
+        assert_eq!(token_from(broken), None);
+    }
+
+    #[test]
     fn strangers_are_refused() {
         assert_eq!(decode(&mut "GET / HTTP/1.1\r\n\r\n".as_bytes()).expect("reads"), None);
         assert_eq!(decode(&mut "".as_bytes()).expect("reads"), None);
@@ -714,7 +736,8 @@ mod tests {
         let request = Request {
             urls: vec!["https://example.com/".into()],
             focus: true,
-            token: None,
+            // The launcher's activation token reaches the running window (it raises with it).
+            token: Some("kwin-7".into()),
             new_window: false,
             private: false,
         };

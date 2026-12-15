@@ -436,7 +436,7 @@ impl Browser {
     /// Raises this window with an activation token another window got for it.
     pub(super) fn take_activation(&mut self) {
         if let Some(token) = self.process.views.take_activation(self.window_id()) {
-            crate::platform::activation::raise(&self.window, Some(&token));
+            crate::platform::activation::raise(&self.window, Some(&token), true);
         }
     }
 
@@ -464,7 +464,7 @@ impl Browser {
         let Some(index) = self.tabs.index_of(view) else { return false };
         self.select_tab(index);
         if std::env::var_os("AXION_NO_FOCUS").is_none() {
-            crate::platform::activation::raise(&self.window, None);
+            crate::platform::activation::raise(&self.window, None, true);
         }
         tracing::info!(?view, window = self.window_id().0, "showing a tab chosen in another window");
         self.request_redraw();
