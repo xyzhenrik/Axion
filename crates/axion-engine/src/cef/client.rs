@@ -989,7 +989,9 @@ wrap_load_handler! {
             if frame.is_main() == 1 && !self.ctx.devtools {
                 let zoom = {
                     let mut restore = self.ctx.restore.borrow_mut();
-                    restore.committed(transition_type.get_raw());
+                    // The raw transition type is `u32` on Linux and `i32` on Windows.
+                    #[allow(clippy::unnecessary_cast)]
+                    restore.committed(transition_type.get_raw() as u32);
                     restore.zoom_due.take()
                 };
                 if let Some(level) = zoom
