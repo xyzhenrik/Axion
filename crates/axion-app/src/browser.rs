@@ -928,6 +928,7 @@ impl Browser {
         crate::nwtrace::mark("new.ui");
         let compositor = Compositor::new(&device, &queue, format, &mut ui.fonts());
         crate::nwtrace::mark("new.compositor");
+        crate::logging::stage("compositor ready");
         let queue = queue.clone();
         let mut chrome = Chrome::build(&mut ui, &config);
         if config.window.restore_panels && options.capture.is_none() {
@@ -5655,6 +5656,7 @@ impl Browser {
                 // Apply at once; write to disk a moment later (sliders send many changes).
                 self.config_dirty_since.get_or_insert(Instant::now());
                 self.keymap = load_keymap(&self.config);
+                crate::logging::apply_config(&self.config.logging);
                 self.settings.invalidate();
                 self.engine.set_download_options(Downloads::options(&self.config));
                 self.engine.set_restore_options(crate::lifecycle::restore_options(&self.config));
@@ -5699,6 +5701,7 @@ impl Browser {
                 self.refresh_about();
             }
             Outcome::CopyDiagnostics => self.copy_gpu_diagnostics(),
+            Outcome::ShowLogs => self.show_logs(),
             Outcome::RestartAxion => self.restart_to_apply_settings(),
             Outcome::ConfirmGpuFrames => self.confirm_gpu_frames(),
             Outcome::SkipUpdate => {
@@ -6362,9 +6365,15 @@ impl Browser {
         }
     }
 
-    /// Settings › Hardware: copies the GPU summary (adapter, driver, frame mode, VA-API, CEF).
+    /// Settings › Hardware and About: copies the GPU summary (adapter, driver, frame mode,
+    /// VA-API, CEF), the log header and the last lines of `axion.log`.
     fn copy_gpu_diagnostics(&mut self) {
-        let text = self.hardware_status.borrow().diagnostics();
+        // The GPU summary, the header of this start and the end of the log.
+        let text = format!(
+            "{}\n{}",
+            self.hardware_status.borrow().diagnostics(),
+            crate::logging::diagnostics_text(self.config.logging.diagnostics_lines as usize)
+        );
         let Some(clipboard) = &mut self.clipboard else { return };
         if clipboard.set_text(text).is_ok() {}
     }
@@ -7885,6 +7894,7 @@ impl Browser {
         }
         if self.frames_presented > 0 {
             crate::desktop_icon::mark_first_frame();
+            crate::logging::startup_done();
         }
         if let Some(log) = &mut self.perf_log {
             let mut times = self.frame_times;

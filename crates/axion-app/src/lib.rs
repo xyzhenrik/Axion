@@ -11,7 +11,9 @@
 //! `AXION_PROFILE_DIR` move the bases of settings and browsing data (each account has its own
 //! directory in them, see `axion-accounts`), `AXION_DEVICE_KEY_DIR` moves the password vault's
 //! device key (default `~/.local/share/axion`), `AXION_MONITOR=HDMI-A-1` opens the window on
-//! that monitor (X11/XWayland only).
+//! that monitor (X11/XWayland only). `AXION_LOG=debug` raises the log level and `AXION_LOG_DIR`
+//! moves the log folder (see `logging`); `AXION_NO_ERROR_DIALOG=1` suppresses the dialog a failed
+//! start shows; `AXION_TEST_FAIL_STARTUP=window|gpu|cef[:panic]` fails the start on purpose (tests).
 
 //!
 //! The browser is this library; [`run`] is its `main`. Two programs start it: `axion` (the
@@ -74,6 +76,7 @@ mod list_sheet;
 mod list_worker;
 mod locale;
 mod lockscreen;
+mod logging;
 mod media_transport;
 mod media_view;
 mod mediajobs;
@@ -143,7 +146,7 @@ mod zoom;
 
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -159,19 +162,33 @@ const CAPTURE_AFTER: Duration = Duration::from_secs(8);
 /// which must not start anything of the browser.
 pub fn run() -> Result<()> {
     let entered = nwtrace::now_ns();
-    // Chromium re-runs this binary for its helper processes; they must exit right here.
+    // Chromium re-runs this binary for its helper processes; they must exit right here (they
+    // log nothing: only the browser process writes the log files, see `logging`).
     if let Some(code) = axion_engine::cef::run_subprocess_if_needed() {
         std::process::exit(code);
     }
     let subprocess_checked = nwtrace::now_ns();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn".into()),
-        )
-        .init();
+    logging::init();
     install_panic_hook();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    logging::write_header(&args);
+    logging::stage("process started");
+    // A start that fails is logged and shown (Windows has no console to print it to).
+    match run_browser(entered, subprocess_checked, &args) {
+        Ok(()) => {
+            logging::clean_exit();
+            Ok(())
+        }
+        Err(e) => {
+            logging::report_fatal(&e);
+            logging::clean_exit();
+            Err(e)
+        }
+    }
+}
+
+fn run_browser(entered: u64, subprocess_checked: u64, args: &[String]) -> Result<()> {
     // Test aid for the crash report: `AXION_TEST_PANIC_AFTER_MS=N` panics a helper thread after
     // N milliseconds (the process goes on; the panic hook writes its report).
     if let Some(ms) = std::env::var("AXION_TEST_PANIC_AFTER_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
@@ -186,15 +203,16 @@ pub fn run() -> Result<()> {
     nwtrace::mark_at("main.subprocess_checked", subprocess_checked);
     nwtrace::mark("main.tracing_ready");
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--check-update") {
-        std::process::exit(check_update_cli(&args));
+        std::process::exit(check_update_cli(args));
     }
     if args.iter().any(|a| a == "--update-rollback") {
         std::process::exit(update::rollback_cli());
     }
+    // From here on a run that does not end cleanly is a crash (see `logging::claim_marker`).
+    logging::claim_marker();
     let mut options = Options {
-        urls: instance::urls_from_args(&args, &std::env::current_dir().unwrap_or_default()),
+        urls: instance::urls_from_args(args, &std::env::current_dir().unwrap_or_default()),
         overview: args.iter().any(|a| a == "--overview"),
         address: args.iter().find_map(|a| a.strip_prefix("--address=")).map(str::to_owned),
         open: args.iter().find_map(|a| a.strip_prefix("--open=")).map(str::to_owned),
@@ -235,8 +253,10 @@ pub fn run() -> Result<()> {
         use winit::platform::x11::EventLoopBuilderExtX11 as _;
         builder.with_x11();
     }
-    let event_loop = builder.build()?;
+    let event_loop =
+        builder.build().map_err(anyhow::Error::from).context("creating the window system's event loop")?;
     nwtrace::mark("main.event_loop_built");
+    logging::stage("event loop created");
     // Chromium's message loop is pumped from ours: the engine wakes it when it has work, and
     // says when it wants to run next (see `App::about_to_wait`).
     let proxy = event_loop.create_proxy();
@@ -245,7 +265,7 @@ pub fn run() -> Result<()> {
         let _ = proxy.send_event(());
     }));
     let mut app = App { options: Some(options), windows: Vec::new(), error: None };
-    event_loop.run_app(&mut app)?;
+    event_loop.run_app(&mut app).map_err(anyhow::Error::from).context("running the event loop")?;
     // The windows still open when the loop ended: all but the driver close as windows do; the
     // driver (the process's work) quits the process below.
     let mut browser = app.take_quitting_window();
@@ -301,7 +321,10 @@ pub fn run() -> Result<()> {
         }
         // A normal quit: everything is written and Chromium is down; the exit handlers and
         // the event loop's teardown would only add time.
-        _ if had_browser => axion_engine::cef::exit_now(0),
+        _ if had_browser => {
+            logging::clean_exit();
+            axion_engine::cef::exit_now(0)
+        }
         _ => Ok(()),
     }
 }
@@ -384,6 +407,8 @@ impl ApplicationHandler for App {
         let Some(options) = self.options.take() else { return };
         let _op = stall::op("startup");
         nwtrace::mark("new.enter");
+        log_monitors(event_loop);
+        logging::stage("starting the browser (accounts, settings, window)");
         match Browser::new(event_loop, options) {
             Ok(browser) => {
                 nwtrace::mark("new.done");
@@ -492,6 +517,27 @@ impl ApplicationHandler for App {
     }
 }
 
+/// The monitors the window system reports (a start that dies on a odd display setup shows it).
+fn log_monitors(event_loop: &ActiveEventLoop) {
+    let monitors: Vec<_> = event_loop.available_monitors().collect();
+    tracing::info!(count = monitors.len(), "monitors");
+    for (i, m) in monitors.iter().enumerate() {
+        let size = m.size();
+        let position = m.position();
+        tracing::info!(
+            "monitor {}: {} {}x{} at {},{} scale {:.2} refresh {} mHz",
+            i + 1,
+            m.name().unwrap_or_else(|| "<unnamed>".to_owned()),
+            size.width,
+            size.height,
+            position.x,
+            position.y,
+            m.scale_factor(),
+            m.refresh_rate_millihertz().unwrap_or(0),
+        );
+    }
+}
+
 /// A panic is logged with its thread, place and backtrace (tracing, and `last-panic.txt` in the
 /// settings directory), so a crash report has something to go on even when stderr is gone.
 /// The default hook still runs after it. Panics unwind: the browser's `Drop` saves the session.
@@ -502,7 +548,8 @@ fn install_panic_hook() {
         let backtrace = std::backtrace::Backtrace::force_capture();
         let report =
             format!("thread '{}' panicked: {info}\n{backtrace}", thread.name().unwrap_or("<unnamed>"));
-        tracing::error!("{report}");
+        // Into the log file as it is (unbuffered: nothing to flush), whatever the level.
+        logging::write_panic(&report);
         if let Ok(bases) = axion_accounts::Bases::discover() {
             // Best effort: the process is already going down.
             let _ = std::fs::create_dir_all(&bases.config);
@@ -510,6 +557,8 @@ fn install_panic_hook() {
         }
         // The crash report in the profile (`data.crash_reports`), offered at the next start.
         crash_report::write_panic(&report);
+        // A panic before the first frame is a start that fails: say so in a dialog.
+        logging::report_panic(&format!("{info}"));
         previous(info);
     }));
 }

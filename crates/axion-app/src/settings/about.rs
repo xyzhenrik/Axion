@@ -62,6 +62,19 @@ pub fn pane() -> Pane {
                 })],
             ),
             section(
+                "logs",
+                "",
+                vec![
+                    button("show-logs", tr_mark("Log files"), tr_mark("Show Logs"), || Outcome::ShowLogs)
+                        .words("log logs diagnostics crash troubleshooting support"),
+                    button("copy-diagnostics", tr_mark("Diagnostics"), tr_mark("Copy Diagnostics"), || {
+                        Outcome::CopyDiagnostics
+                    })
+                    .words("log logs diagnostics gpu support copy"),
+                ],
+            )
+            .note(tr_mark("The logs stay on this computer. Axion never sends them anywhere.")),
+            section(
                 "licences",
                 "",
                 vec![custom("licence-texts", "", licences).words("license licence lizenz")],

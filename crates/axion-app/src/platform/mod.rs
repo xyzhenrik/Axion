@@ -5,6 +5,7 @@
 #[cfg(target_os = "linux")]
 pub mod activation;
 pub mod clipboard;
+pub mod crashdump;
 pub mod dragout;
 #[cfg(windows)]
 pub mod filedialog;

@@ -71,6 +71,24 @@ impl Browser {
         }
         let pending = crate::crash_report::pending(&self.profile_dir);
         if pending.is_empty() {
+            // No report, but the last run did not exit cleanly: a native crash, a kill or a
+            // power cut leaves only the log (`logging::claim_marker`).
+            if crate::logging::previous_run_crashed().is_some() {
+                self.update_alert.show(AlertView {
+                    icon: Some(Icon::Info),
+                    title: tr("Axion quit unexpectedly").to_owned(),
+                    lines: vec![
+                        tr("The last run of Axion did not end normally. Its log file may say why. \
+                            It stays on this computer and is never sent anywhere.")
+                        .to_owned(),
+                    ],
+                    primary: Some((tr("Show Logs").to_owned(), Tone::Accent)),
+                    secondary: Some(tr("Dismiss").to_owned()),
+                    dismissable: true,
+                    ..Default::default()
+                });
+                self.crash_offer = Some(Vec::new());
+            }
             return;
         }
         self.update_alert.show(AlertView {
@@ -94,6 +112,13 @@ impl Browser {
     pub(super) fn crash_offer_answered(&mut self, action: AlertAction) {
         let Some(pending) = self.crash_offer.take() else { return };
         self.update_alert.close();
+        if pending.is_empty() {
+            // The offer to look at the logs.
+            if action == AlertAction::Primary {
+                self.show_logs();
+            }
+            return;
+        }
         let newest = pending.last().and_then(|p| crate::crash_report::mark_seen(p));
         for older in pending.iter().rev().skip(1) {
             crate::crash_report::mark_seen(older);
@@ -103,6 +128,18 @@ impl Browser {
             && let Err(e) = self.open_tab(url.as_str(), true)
         {
             tracing::warn!("opening the crash report failed: {e:#}");
+        }
+    }
+
+    /// Opens the folder of the log files in the file manager, with `axion.log` selected.
+    pub(super) fn show_logs(&mut self) {
+        match crate::logging::log_file_path() {
+            Some(file) if file.exists() => crate::downloads::show_in_folder(&file),
+            Some(file) => match file.parent() {
+                Some(dir) => crate::downloads::open_path(dir),
+                None => tracing::warn!("no log folder"),
+            },
+            None => tracing::warn!("no log folder"),
         }
     }
 }

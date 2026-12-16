@@ -255,8 +255,11 @@ pub enum Outcome {
     CancelUpdate,
     DismissUpdate,
     RetryUpdate,
-    /// Hardware: copy the GPU diagnostics to the clipboard.
+    /// Hardware and About: copy the diagnostics (GPU summary, log header, last log lines) to the
+    /// clipboard.
     CopyDiagnostics,
+    /// About: open the folder of the log files.
+    ShowLogs,
     /// Relaunch Axion to apply settings read at start (language, hardware).
     RestartAxion,
     /// Import from another browser or a file.

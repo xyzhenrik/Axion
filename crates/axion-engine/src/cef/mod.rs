@@ -386,10 +386,42 @@ pub fn required_features() -> wgpu::Features {
     wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF
 }
 
+/// How much of Chromium's own log is written (CEF's `log_severity`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChromiumLogLevel {
+    Verbose,
+    Info,
+    #[default]
+    Warning,
+    Error,
+    Fatal,
+    /// Nothing is written to the log file.
+    Disabled,
+}
+
+impl ChromiumLogLevel {
+    fn severity(self) -> sys::cef_log_severity_t {
+        match self {
+            Self::Verbose => sys::cef_log_severity_t::LOGSEVERITY_VERBOSE,
+            Self::Info => sys::cef_log_severity_t::LOGSEVERITY_INFO,
+            Self::Warning => sys::cef_log_severity_t::LOGSEVERITY_WARNING,
+            Self::Error => sys::cef_log_severity_t::LOGSEVERITY_ERROR,
+            Self::Fatal => sys::cef_log_severity_t::LOGSEVERITY_FATAL,
+            Self::Disabled => sys::cef_log_severity_t::LOGSEVERITY_DISABLE,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CefOptions {
     /// Profile data (cookies, cache, local storage).
     pub profile_dir: PathBuf,
+    /// Chromium's own log file (`chromium.log` in Axion's log folder). `None`: Chromium's
+    /// default, which is `debug.log` next to the executable (not wanted: the install folder
+    /// may be read-only).
+    pub log_file: Option<PathBuf>,
+    /// How much Chromium logs into `log_file`.
+    pub log_level: ChromiumLogLevel,
     /// Share frames as GPU textures. Needs [`required_features`] on the device; falls back to
     /// software paint automatically if importing fails.
     pub accelerated: bool,
@@ -534,8 +566,17 @@ impl CefEngine {
             root_cache_path: profile.as_str().into(),
             cache_path: profile.as_str().into(),
             persist_session_cookies: 1,
+            // Chromium's ERROR lines (GPU process, sandbox, ANGLE/D3D11) go to a file that also
+            // exists where there is no stderr (Windows GUI program). Helper processes append to
+            // the same file.
+            log_file: options
+                .log_file
+                .as_ref()
+                .map_or_else(Default::default, |p| p.to_string_lossy().as_ref().into()),
+            log_severity: options.log_level.severity().into(),
             ..Default::default()
         };
+        tracing::info!(log_file = ?options.log_file, level = ?options.log_level, "Chromium log");
         if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox_info().cast()) != 1
         {
             // Windows: started elevated (as administrator), Chromium relaunches the browser

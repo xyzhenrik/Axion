@@ -38,11 +38,19 @@ mod win {
         // then, and the panic hook has written its report.
         match std::panic::catch_unwind(axion_app::run) {
             Ok(Ok(())) => 0,
+            // `run` has logged the error (log file, see `axion_app::logging`) and shown the
+            // "Axion could not start" dialog already; the log line is the one more place a
+            // reader of `axion.log` looks.
             Ok(Err(e)) => {
-                tracing::error!("{e:#}");
+                tracing::error!("RunWinMain: the browser ended with an error: {e:#}");
                 1
             }
-            Err(_) => 101,
+            // The panic hook wrote the log, the crash report and the dialog (before the first
+            // frame).
+            Err(_) => {
+                tracing::error!("RunWinMain: the browser panicked (see the report above)");
+                101
+            }
         }
     }
 }
