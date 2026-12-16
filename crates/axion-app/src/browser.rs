@@ -98,6 +98,7 @@ mod frame;
 mod gestures;
 mod import;
 mod internal_pages;
+mod load_error;
 mod network;
 mod network_popup;
 mod network_requests;
@@ -718,6 +719,8 @@ pub struct Browser {
     quit_at: Option<Instant>,
     /// When each view's page was last reloaded after its renderer ended.
     renderer_reloads: std::collections::HashMap<ViewId, Instant>,
+    /// Pages that could not be loaded and the navigation timeout (see `load_error.rs`).
+    load_errors: load_error::LoadErrors,
     dark: bool,
     /// The desktop's light/dark preference (for `theme = "auto"`) and the last value seen.
     desktop_theme: DesktopTheme,
@@ -1213,6 +1216,7 @@ impl Browser {
             shutdown_guard: None,
             quit_at: options.quit_after.map(|d| Instant::now() + d),
             renderer_reloads: std::collections::HashMap::new(),
+            load_errors: load_error::LoadErrors::default(),
             dark,
             desktop_theme,
             desktop_dark: None,
@@ -1803,13 +1807,14 @@ impl Browser {
             Action::Reload | Action::HardReload => {
                 if let Some(view) = view
                     && !self.reload_crashed_page(view)
+                    && !self.reload_error_page(view)
                 {
                     self.engine.reload(view, action == Action::HardReload);
                 }
             }
             Action::Stop => {
                 if let Some(view) = view {
-                    self.engine.stop(view);
+                    self.stop_navigation(view);
                 }
             }
             Action::GoHome => {
@@ -5284,8 +5289,16 @@ impl Browser {
                     self.permissions_navigated(view, &url);
                     self.dialogs_navigated(view, &url);
                     self.start_ui.engine_urls.insert(view, url.clone());
+                    self.load_error_address(view, &url);
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
-                        tab.url = url;
+                        // The page of a load nobody answered stands for the address that failed;
+                        // Chromium's own error document keeps the failed address anyway.
+                        if let Some(error) = crate::internal::error_page::parse(&url) {
+                            tab.url.clone_from(&error.url);
+                            tab.error = Some(error);
+                        } else if !url.starts_with("chrome-error:") {
+                            tab.url = url;
+                        }
                         self.tabs_changed = true;
                     }
                     self.sync_tab_zoom(view);
@@ -5314,6 +5327,7 @@ impl Browser {
                     }
                 }
                 EngineEvent::LoadingStateChanged { view, loading, can_go_back, can_go_forward } => {
+                    self.load_error_loading(view, loading);
                     self.dialogs_load_state(view, loading);
                     if loading {
                         self.playlist_forget_sniffed(view);
@@ -5330,7 +5344,10 @@ impl Browser {
                     }
                     // Pages often add their icon links late: look once more when loading ends.
                     if !loading
-                        && let Some(page) = find_tab(&self.tabs, &self.parked, view).map(|t| t.url.clone())
+                        // A page that could not be loaded has no icon to ask its host for.
+                        && let Some(page) = find_tab(&self.tabs, &self.parked, view)
+                            .filter(|t| t.error.is_none())
+                            .map(|t| t.url.clone())
                         && let Some(icon) = self.favicons.page_loaded(&page)
                     {
                         tracing::debug!("fetching icon {icon}");
@@ -5388,6 +5405,7 @@ impl Browser {
                     self.refresh_tab_history(view);
                 }
                 EngineEvent::LoadProgress { view, progress } => {
+                    self.load_error_progress(view, progress);
                     if let Some(tab) = tab_mut(&mut self.tabs, &mut self.parked, view) {
                         tab.progress = progress;
                     }
@@ -5558,6 +5576,7 @@ impl Browser {
                 EngineEvent::Dialog { view, id, request } => self.dialog_requested(view, id, request),
                 EngineEvent::DialogCancelled { view, id } => self.dialog_cancelled(view, id),
                 EngineEvent::LoadFailed { view, url, code } => self.load_failed(view, &url, code),
+                EngineEvent::NavigationCommitted { view, url } => self.load_error_committed(view, &url),
                 EngineEvent::ShareRequested { view, text } => {
                     if Some(view) == self.active_view()
                         && let Some(clipboard) = &mut self.clipboard
@@ -5586,6 +5605,7 @@ impl Browser {
                     self.popup_closed(view);
                     self.permissions_closed(view);
                     self.dialogs_closed(view);
+                    self.load_error_closed(view);
                     self.playlist_recordings_check(view, None, true);
                     self.playlist.sniffed.remove(&view);
                     self.page_colors.closed(view);
@@ -7634,6 +7654,10 @@ impl Browser {
             if input::key(event) == Some(Key::Named("Escape".into())) {
                 // Esc ends a held drag (slider, button) before it does anything else.
                 self.release_pointer_holds();
+                // Esc in the address field also stops a page that is still loading.
+                if self.address_editing() {
+                    self.escape_stops_loading();
+                }
             }
         }
         if self.settings_capture(event) {
@@ -9265,6 +9289,9 @@ impl Browser {
                 gesture if self.touch_aid(gesture) => {}
                 aid if aid.starts_with("autofill-") && self.autofill_aid(aid) => {}
                 aid if aid.starts_with("reading-") && self.reading_list_aid(aid) => {}
+                // Capture aids for navigation errors ("go:http://x/,wait:4000,stop,back"): the
+                // address is typed and submitted, `wait:MS` holds the next step back.
+                nav if self.nav_aid(nav, now) => {}
                 other => tracing::warn!("--open={other} is not a known view"),
             }
         }
@@ -9595,6 +9622,14 @@ impl Browser {
             if let Some(wait) = self.tooltip.wake_in(self.config.motion.tooltip.delay) {
                 // A page tooltip's wait or fade runs.
                 earlier(now + Duration::from_secs_f32(wait.min(0.05)), "page tooltip", &mut next);
+            }
+            if let Some((at, _)) = &self.open_at {
+                // A capture aid's next step (`--open`).
+                earlier((*at).max(now), "capture aid", &mut next);
+            }
+            if let Some(at) = self.load_errors_deadline() {
+                // A load that no server answers runs out of time then.
+                earlier(at.max(now), "navigation timeout", &mut next);
             }
             if let Some(at) = self.now_tick_at {
                 // The Now Playing card's clock runs while its track plays.

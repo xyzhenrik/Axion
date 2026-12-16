@@ -347,6 +347,13 @@ pub enum EngineEvent {
         url: String,
         code: i32,
     },
+    /// A main-frame navigation committed: the server answered and the view now shows the new
+    /// document (`url` is its address). A navigation that never gets here is still waiting for
+    /// the network (the browser's navigation timeout watches for that).
+    NavigationCommitted {
+        view: ViewId,
+        url: String,
+    },
     /// The view's page could not be loaded (`code` is Chromium's network error, e.g. -102
     /// connection refused; not reported for loads that were aborted or that failed on the
     /// proxy, see [`EngineEvent::ProxyFailed`]).
@@ -536,6 +543,7 @@ impl EngineEvent {
             | E::ExternalProtocol { view, .. }
             | E::ProxyFailed { view, .. }
             | E::LoadFailed { view, .. }
+            | E::NavigationCommitted { view, .. }
             | E::RequestBlocked { view, .. }
             | E::RendererGone { view, .. }
             | E::NavigationBlocked { view, .. }

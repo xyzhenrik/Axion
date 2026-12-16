@@ -460,6 +460,11 @@ impl Browser {
         }
     }
 
+    /// Whether a dialog of `view` waits for the user (a sign-in, a certificate decision ...).
+    pub(super) fn dialogs_pending(&self, view: ViewId) -> bool {
+        self.dialogs.queue.first_of(view).is_some()
+    }
+
     pub(super) fn dialogs_closed(&mut self, view: ViewId) {
         self.dialogs.flood.remove(&view);
         self.dialogs.proceeded.remove(&view);
@@ -474,7 +479,12 @@ impl Browser {
     /// A main-frame load failed: an upgraded address falls back to HTTP (or asks, in HTTPS-only).
     pub(super) fn load_failed(&mut self, view: ViewId, url: &str, code: i32) {
         tracing::info!(?view, %url, code, "page load failed");
-        let Some(fallback) = self.dialogs.https.failed(url, code, Instant::now()) else { return };
+        let Some(fallback) = self.dialogs.https.failed(url, code, Instant::now()) else {
+            self.load_error_failed(view, url, code);
+            return;
+        };
+        // The HTTP address is a navigation of its own: its timeout starts now.
+        self.load_errors.watch.end(view);
         if fallback.only {
             self.dialogs.next_local += 1;
             let id = DialogId(LOCAL_ID_BASE + self.dialogs.next_local);
@@ -487,7 +497,7 @@ impl Browser {
         } else {
             tracing::info!(host = %fallback.host, "no HTTPS: loading over HTTP");
             self.engine.navigate(view, &fallback.http_url);
-            if self.active_view() == Some(view) {}
+            self.load_errors.watch.start(view, &fallback.http_url, Instant::now());
         }
     }
 
@@ -625,6 +635,7 @@ impl Browser {
         self.poll_file_choosers();
         self.sync_privacy_headers();
         self.upgrade_timeout();
+        self.load_errors_tick();
         self.sync_lock();
     }
 
@@ -706,6 +717,8 @@ impl Browser {
             .filter(|_| !unconfirmed);
         // Start and empty pages have no lock.
         let look = look.filter(|_| url.starts_with("http://") || url.starts_with("https://"));
+        // A page that could not be loaded has no connection to speak of.
+        let look = look.filter(|_| !self.tabs.active().is_some_and(|t| t.error.is_some()));
         self.toolbar_ui.page_info = look;
     }
 

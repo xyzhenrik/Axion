@@ -2762,6 +2762,11 @@ pub struct Network {
     /// The address "Check my IP" fetches through the route (it must return the caller's IP
     /// as text). Empty: the button is not shown. Axion never calls it by itself.
     pub check_ip_url: String,
+    /// Seconds a page may take to start answering before Axion stops waiting and shows "The
+    /// server isn't responding" (a navigation that has not committed yet: the server never
+    /// answered; pages that started loading are not cut off). 0: wait as long as Chromium
+    /// does (minutes).
+    pub navigation_timeout_seconds: u32,
     /// Seconds to wait for a proxy or tunnel to answer when connecting.
     pub connect_timeout_secs: f32,
     /// Seconds between checks that a proxy still answers (the kill switch reacts within two).
@@ -2804,6 +2809,7 @@ impl Default for Network {
             front_trust_own_processes: true,
             strict_dns: false,
             check_ip_url: String::new(),
+            navigation_timeout_seconds: 30,
             connect_timeout_secs: 10.0,
             health_check_secs: 10.0,
             max_relay_connections: 512,

@@ -8,7 +8,7 @@ use axion_kit::controls::picker::{Hue, Picture};
 use axion_kit::{Icon, Ui};
 
 use super::schema::{
-    Bind, Ctx, Pane, PaneId, bind, button, custom, pictures, popup, row_link, section, switch, text,
+    Bind, Ctx, Pane, PaneId, bind, button, custom, pictures, popup, row_link, section, slider, switch, text,
     value_label,
 };
 use super::startup::clean_page;
@@ -69,6 +69,18 @@ pub fn pane() -> Pane {
             ),
             super::exchange::section_rows(),
             section(
+                "loading",
+                "",
+                vec![
+                    slider(tr_mark("Stop waiting for a page after"), NAVIGATION_TIMEOUT, 0.0..=120.0, 5.0)
+                        .value(timeout_label)
+                        .words("timeout wait server answer slow not responding zeitlimit warten antwort"),
+                ],
+            )
+            .note(tr_mark(
+                "A page whose server has not answered by then shows \"The server isn't responding\". Automatic leaves it to Chromium, which waits for minutes.",
+            )),
+            section(
                 "downloads",
                 tr_mark("Downloads"),
                 vec![
@@ -109,6 +121,17 @@ pub fn pane() -> Pane {
             ),
         ],
     )
+}
+
+/// `network.navigation_timeout_seconds` (0: Chromium's own) on a slider.
+const NAVIGATION_TIMEOUT: Bind<f32> = Bind {
+    key: "network.navigation_timeout_seconds",
+    get: |c| c.network.navigation_timeout_seconds as f32,
+    set: |c, v| c.network.navigation_timeout_seconds = v.max(0.0).round() as u32,
+};
+
+fn timeout_label(v: f32) -> String {
+    if v <= 0.0 { tr("Automatic").to_owned() } else { tr_fmt!("{n} s", n = v.round()) }
 }
 
 // ---- On startup: one choice made of two config keys ----
