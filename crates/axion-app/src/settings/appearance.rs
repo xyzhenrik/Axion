@@ -116,6 +116,15 @@ pub fn pane() -> Pane {
                             "Darkens pages that have no dark theme of their own while Axion is dark.",
                         ))
                         .words("force dark web contents pages weiß dunkel webseiten"),
+                    switch(
+                        tr_mark("Skip pages that are already dark"),
+                        bind!(preferences.accessibility.force_dark_skip_dark_pages),
+                    )
+                    .help(tr_mark(
+                        "Pages with a dark theme of their own stay as they are: darkening them again garbles icons and colours.",
+                    ))
+                    .when(|c, _| c.preferences.accessibility.force_dark)
+                    .words("force dark already skip icons farben"),
                     text(tr_mark("Never darken"), SITES_OFF)
                         .help(tr_mark("Sites to leave as they are, separated by commas."))
                         .placeholder(tr_mark("None"))

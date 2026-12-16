@@ -1342,6 +1342,7 @@ fn parse_page_meta(text: &str) -> PageMeta {
                 let media = fields.next().unwrap_or_default().to_owned();
                 meta.theme_colors.push(ThemeColor { rgb, media });
             }
+            Some("d") => meta.own_dark = fields.next() == Some("1"),
             _ => {}
         }
     }
@@ -1826,6 +1827,18 @@ mod clipboard_report_tests {
         assert_eq!(cut("ab", 10), "ab");
         let report = parse_clipboard_report(r#"{"text":"ääää"}"#, 5);
         assert_eq!(report, Some((Some("ää".into()), None)));
+    }
+}
+
+#[cfg(test)]
+mod page_meta_tests {
+    use super::parse_page_meta;
+
+    #[test]
+    fn the_meta_report_says_whether_the_page_is_dark_by_itself() {
+        assert!(parse_page_meta("c\t1,2,3\t\nd\t1").own_dark);
+        assert!(!parse_page_meta("d\t0").own_dark);
+        assert!(!parse_page_meta("").own_dark, "no report line: not dark");
     }
 }
 

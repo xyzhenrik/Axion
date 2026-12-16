@@ -379,6 +379,9 @@ pub struct Accessibility {
     pub force_dark: bool,
     /// Sites that are never darkened (`example.com` covers its subdomains).
     pub force_dark_sites_off: Vec<String>,
+    /// Leave pages alone that already paint a dark background of their own (Discord, GitHub
+    /// dark, ...): the filter would invert their masks, SVG images and colours a second time.
+    pub force_dark_skip_dark_pages: bool,
     /// Caret browsing (a text cursor on pages, F7). Applies after a restart.
     pub caret_browsing: bool,
     /// Axion's own interface: opaque, frosted surfaces instead of glass.
@@ -402,6 +405,7 @@ impl Default for Accessibility {
             page_update_ms: 100,
             force_dark: false,
             force_dark_sites_off: Vec::new(),
+            force_dark_skip_dark_pages: true,
             caret_browsing: false,
             reduce_transparency: false,
             increase_contrast: false,
@@ -438,6 +442,7 @@ mod tests {
         assert_eq!(p.performance.energy_saver, EnergySaver::Off);
         assert!(!p.accessibility.force_dark && !p.startup.open_pages);
         assert!(p.accessibility.force_dark_sites_off.is_empty());
+        assert!(p.accessibility.force_dark_skip_dark_pages);
         // The interface's accessibility tree costs nothing until a screen reader asks for it.
         assert_eq!(p.accessibility.enabled, AssistiveTech::Auto);
         assert!(p.accessibility.announce_downloads);

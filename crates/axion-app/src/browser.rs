@@ -741,6 +741,9 @@ pub struct Browser {
     window_tint: Option<[f32; 4]>,
     /// Each page's own colour (theme colour or measured once per load).
     page_colors: PageTint,
+    /// Views whose page paints a dark background of its own (`PageMeta::own_dark`): force dark
+    /// mode skips them (`preferences.accessibility.force_dark_skip_dark_pages`).
+    own_dark_views: std::collections::HashSet<ViewId>,
     /// The toolbar's and tab bar's colours (`appearance.tint_mode = top`; see `tint_bars`).
     bar_tint: BarTint,
     /// The start page (`axion://home/`).
@@ -1163,6 +1166,7 @@ impl Browser {
             last_frame: Instant::now(),
             window_tint: None,
             page_colors: PageTint::new(dark),
+            own_dark_views: std::collections::HashSet::new(),
             bar_tint: BarTint::new(),
             home,
             media_service: Arc::clone(&process.media_service),
@@ -1695,8 +1699,9 @@ impl Browser {
     /// Keeps force dark mode off in the view while its site is one of the exceptions.
     fn sync_view_force_dark(&mut self, view: ViewId) {
         let Some(tab) = find_tab(&self.tabs, &self.parked, view) else { return };
-        let exempt = axion_shields::site::host(&tab.url)
-            .is_some_and(|host| self.config.preferences.accessibility.force_dark_off_for(&host));
+        let access = &self.config.preferences.accessibility;
+        let exempt = axion_shields::site::host(&tab.url).is_some_and(|host| access.force_dark_off_for(&host))
+            || (access.force_dark_skip_dark_pages && self.own_dark_views.contains(&view));
         self.engine.set_force_dark_exempt(view, exempt);
     }
 
@@ -5474,6 +5479,14 @@ impl Browser {
                 EngineEvent::PageMetaChanged { view, meta } => {
                     let delay = self.page_color_delay();
                     self.page_colors.theme_colors(view, &meta.theme_colors, delay);
+                    let changed = if meta.own_dark {
+                        self.own_dark_views.insert(view)
+                    } else {
+                        self.own_dark_views.remove(&view)
+                    };
+                    if changed {
+                        self.sync_view_force_dark(view);
+                    }
                     if let Some(page) = find_tab(&self.tabs, &self.parked, view).map(|t| t.url.clone())
                         && let Some(icon) = self.favicons.icon_links(&page, &meta.icons)
                     {
@@ -5589,6 +5602,7 @@ impl Browser {
                     self.playlist_recordings_check(view, None, true);
                     self.playlist.sniffed.remove(&view);
                     self.page_colors.closed(view);
+                    self.own_dark_views.remove(&view);
                     self.reading_view_closed(view);
                 }
                 EngineEvent::DownloadUpdated(info) => {

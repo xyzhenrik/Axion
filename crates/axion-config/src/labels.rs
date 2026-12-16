@@ -284,6 +284,12 @@ fn build() -> Vec<KeyLabel> {
             tr_mark("Dark mode for websites"),
         ),
         row(
+            "preferences.accessibility.force_dark_skip_dark_pages",
+            "appearance",
+            websites,
+            tr_mark("Skip pages that are already dark"),
+        ),
+        row(
             "preferences.accessibility.increase_contrast",
             "appearance",
             accessibility,
