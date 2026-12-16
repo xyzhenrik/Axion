@@ -33,6 +33,7 @@ pub struct Config {
     pub translation: Translation,
     pub downloads: Downloads,
     pub data: Data,
+    pub logging: Logging,
     pub passwords: Passwords,
     pub autofill: Autofill,
     pub passkeys: crate::Passkeys,
@@ -1434,6 +1435,60 @@ impl Default for Downloads {
             show_site_icons: true,
             drag_out: true,
             finish_watchdog_seconds: 5,
+        }
+    }
+}
+
+/// How much of Chromium's own log goes into `chromium.log` (CEF's `log_severity`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChromiumLogLevel {
+    /// Everything (very large; for troubleshooting only).
+    Verbose,
+    Info,
+    #[default]
+    Warning,
+    Error,
+    Fatal,
+    /// No `chromium.log` at all.
+    Disabled,
+}
+
+/// The log files (`axion.log` and `chromium.log`; where they are: `docs/troubleshooting.md`).
+/// Nothing in them is ever sent anywhere. The file's place and `AXION_LOG` / `AXION_LOG_DIR`
+/// are read before the settings, so only what comes after that is governed by this table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Logging {
+    /// Write `axion.log`. Off: only the lines logged before the settings were read are in it.
+    pub file: bool,
+    /// Which messages go into the log (a `tracing` filter such as `info` or
+    /// `info,axion_app=debug`). `AXION_LOG` or `RUST_LOG` in the environment win over it.
+    pub level: String,
+    /// `axion.log` starts a new file once it is this large (megabytes).
+    pub max_file_mb: u32,
+    /// How many older log files stay next to `axion.log`.
+    pub keep_files: u32,
+    /// How much of Chromium's log (GPU process, sandbox, network) goes into `chromium.log`.
+    /// Read at start.
+    pub chromium_level: ChromiumLogLevel,
+    /// Windows: write a small minidump into the log folder when the browser process crashes
+    /// natively. Nothing is uploaded.
+    pub minidumps: bool,
+    /// How many of the last log lines "Copy Diagnostics" adds to what it copies.
+    pub diagnostics_lines: u32,
+}
+
+impl Default for Logging {
+    fn default() -> Self {
+        Self {
+            file: true,
+            level: "info,wgpu_core=warn,wgpu_hal=warn".to_owned(),
+            max_file_mb: 5,
+            keep_files: 5,
+            chromium_level: ChromiumLogLevel::Warning,
+            minidumps: true,
+            diagnostics_lines: 200,
         }
     }
 }

@@ -76,6 +76,7 @@ const SECTION_TITLES: &[(&str, &str)] = &[
     ("link_preview", tr_mark("Link Previews")),
     ("links", tr_mark("Links")),
     ("lists", tr_mark("Lists")),
+    ("logging", tr_mark("Logging")),
     ("media", tr_mark("Media")),
     ("network", tr_mark("Network")),
     ("passkeys", tr_mark("Passkeys")),

@@ -81,6 +81,8 @@ pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
         }
         // Chromium's helper processes end by themselves once the browser process is gone. No
         // exit handlers: the main thread may be inside Chromium's shutdown.
+        // A deliberate end, not a crash.
+        crate::logging::clean_exit();
         axion_engine::cef::exit_now(0);
     });
     if let Err(e) = spawned {

@@ -91,6 +91,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
+    # The log header (`logging::sysinfo`: RtlGetVersion, memory) and the minidump on a native
+    # crash (`platform::crashdump`).
+    "Wdk_System_SystemServices",
+    "Win32_System_SystemInformation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_Storage_FileSystem",
 ] }
 # System Media Transport Controls (`smtc`: media keys and the media flyout, WinRT). Already in
 # the tree through wgpu's DX12 backend.

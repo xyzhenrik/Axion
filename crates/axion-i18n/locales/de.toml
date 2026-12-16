@@ -2691,3 +2691,9 @@
 # crates/axion-app/src/settings/general.rs
 "A page whose server has not answered by then shows \"The server isn't responding\". Automatic leaves it to Chromium, which waits for minutes." = "Antwortet der Server einer Seite bis dahin nicht, erscheint „Der Server antwortet nicht“. Automatisch überlässt es Chromium, das minutenlang wartet."
 "Stop waiting for a page after" = "Warten auf eine Seite beenden nach"
+"Log files" = "Protokolldateien"
+"Show Logs" = "Protokolle zeigen"
+"Diagnostics" = "Diagnose"
+"The logs stay on this computer. Axion never sends them anywhere." = "Die Protokolle bleiben auf diesem Computer. Axion sendet sie nirgendwohin."
+"The last run of Axion did not end normally. Its log file may say why. It stays on this computer and is never sent anywhere." = "Der letzte Lauf von Axion wurde nicht normal beendet. Die Protokolldatei verrät vielleicht, warum. Sie bleibt auf diesem Computer und wird nirgendwohin gesendet."
+"Logging" = "Protokollierung"

@@ -52,7 +52,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use axion_accounts::{Accounts, Bases};
 use axion_config::{Config, ConfigPaths, ConfigWatcher, Keymap};
 use axion_engine::Engine;
@@ -187,6 +187,20 @@ pub(super) struct Startup {
     pub(super) first_window: FirstWindow,
 }
 
+/// `logging.chromium_level` as the engine's setting.
+fn chromium_log_level(level: axion_config::ChromiumLogLevel) -> axion_engine::cef::ChromiumLogLevel {
+    use axion_config::ChromiumLogLevel as Config;
+    use axion_engine::cef::ChromiumLogLevel as Engine;
+    match level {
+        Config::Verbose => Engine::Verbose,
+        Config::Info => Engine::Info,
+        Config::Warning => Engine::Warning,
+        Config::Error => Engine::Error,
+        Config::Fatal => Engine::Fatal,
+        Config::Disabled => Engine::Disabled,
+    }
+}
+
 impl Process {
     /// The process start, in the order `Browser::new` always did it: accounts and config, the
     /// single-instance claim, keymap and watcher, the first window and the GPU, the store and its
@@ -212,6 +226,9 @@ impl Process {
             Config::default()
         });
         crate::nwtrace::mark("new.config_loaded");
+        // `[logging]`: the log level, size limits and the minidump switch of this account.
+        crate::logging::apply_config(&config.logging);
+        crate::logging::stage("accounts and settings loaded");
         // A launch that asks for a window (`--new-window`, the desktop's New Window action,
         // `--private-window`) is a request to the running Axion, which opens the window in its
         // process. With no Axion running on the account it is the first window (a private one
@@ -262,6 +279,7 @@ impl Process {
             None
         };
         crate::nwtrace::mark("new.instance_claimed");
+        crate::logging::stage("single-instance claim done");
         crate::locale::apply(config.general.language);
         migrate_keymap(&paths, &mut config);
         let keymap = load_keymap(&config);
@@ -322,8 +340,10 @@ impl Process {
             attributes,
             crate::app_icon::Variant::startup(config.appearance.app_icon),
         );
-        let window = Arc::new(event_loop.create_window(attributes)?);
+        crate::logging::test_fail("window")?;
+        let window = Arc::new(event_loop.create_window(attributes).context("creating the browser window")?);
         crate::nwtrace::mark("new.window_created");
+        crate::logging::stage("window created");
         #[cfg(windows)]
         crate::platform::windows::install_frame_hook(
             &window,
@@ -351,8 +371,10 @@ impl Process {
         }
         let hardware_env = crate::hardware::Overrides::from_env();
         let adapter_choice = crate::hardware::adapter_choice(&config.hardware, &hardware_env);
+        crate::logging::test_fail("gpu")?;
         let (instance, surface, adapter, device, queue) =
-            crate::gpu::init(event_loop, &window, &adapter_choice)?;
+            crate::gpu::init(event_loop, &window, &adapter_choice)
+                .context("starting the graphics (GPU) for the window")?;
         crate::nwtrace::mark("new.gpu_init");
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
@@ -376,6 +398,14 @@ impl Process {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &surface_config);
+        tracing::info!(
+            format = ?format,
+            size = ?(surface_config.width, surface_config.height),
+            alpha = ?alpha_mode,
+            present_mode = ?surface_config.present_mode,
+            "surface configured"
+        );
+        crate::logging::stage("surface configured");
         // `AutoVsync` is what wgpu turns into FifoRelaxed where the surface has it, else Fifo.
         crate::nwtrace::mark("new.surface_configured");
         let present_mode = match surface_config.present_mode {
@@ -473,11 +503,16 @@ impl Process {
         let vault_path = profile.join("vault.sqlite");
         // Chromium reads its custom dictionary when it starts: from Axion's own list.
         crate::spellcheck::write_custom_dictionary(&profile, &config.preferences.languages.custom_words);
+        crate::logging::test_fail("cef")?;
+        crate::logging::stage("starting Chromium (CEF)");
         let mut engine = CefEngine::new(
             device.clone(),
             queue.clone(),
             CefOptions {
                 profile_dir: profile.clone(),
+                // Chromium's own log: a file that exists where there is no stderr (Windows).
+                log_file: crate::logging::chromium_log_path(),
+                log_level: chromium_log_level(config.logging.chromium_level),
                 accelerated,
                 render_node: if std::env::var_os("AXION_NO_RENDER_NODE").is_some()
                     || !crate::hardware::pin_render_node(&config.hardware)
@@ -533,8 +568,10 @@ impl Process {
                     })
                 }),
             },
-        )?;
+        )
+        .context("starting Chromium (CEF)")?;
         crate::nwtrace::mark("new.cef_init");
+        crate::logging::stage("Chromium ready");
         let https_state = crate::interstitial::HttpsState::new(
             config.security.https_mode,
             Duration::from_secs(u64::from(config.security.https_fallback_minutes) * 60),
