@@ -144,6 +144,7 @@ impl Browser {
         let target = self.net.borrow().route_of(&self.config, url, private);
         let Target::Connection(id) = target else {
             tracing::debug!(code, "a proxy error on a direct route (the system's proxy?)");
+            self.load_error_failed(view, url, code);
             return;
         };
         let status = self.net.borrow().manager.status(&id);

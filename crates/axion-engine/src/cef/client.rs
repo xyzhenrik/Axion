@@ -1001,6 +1001,14 @@ wrap_load_handler! {
                 }
             }
             if frame.is_main() == 1 && !self.ctx.devtools {
+                // The navigation committed (the server answered): the browser's navigation
+                // timeout stops watching it.
+                let id = browser.as_deref().map_or(-1, |b| b.identifier());
+                self.ctx
+                    .shared
+                    .events
+                    .borrow_mut()
+                    .push((id, EngineEvent::NavigationCommitted { view: self.ctx.view, url: url.clone() }));
                 frame.execute_java_script(Some(&PAGE_META_SCRIPT.into()), Some(&url.as_str().into()), 0);
             }
             // Axion's own pages and the DevTools frontend get none of the scripts meant for web

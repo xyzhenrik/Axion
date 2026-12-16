@@ -1450,7 +1450,11 @@ impl Browser {
             Msg::ReloadOrStop => {
                 if let Some(tab) = self.tabs.active() {
                     let (view, loading) = (tab.view, tab.loading);
-                    if loading { self.engine.stop(view) } else { self.engine.reload(view, false) }
+                    if loading {
+                        self.stop_navigation(view);
+                    } else if !self.reload_crashed_page(view) && !self.reload_error_page(view) {
+                        self.engine.reload(view, false);
+                    }
                 }
             }
             Msg::Translate => self.translate_button_clicked(),

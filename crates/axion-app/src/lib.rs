@@ -79,6 +79,7 @@ mod media_view;
 mod mediajobs;
 mod menu;
 mod mpris;
+mod nav_watch;
 mod network;
 mod now_playing;
 mod nwtrace;

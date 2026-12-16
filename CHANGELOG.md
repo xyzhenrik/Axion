@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A page that cannot be opened no longer leaves the tab on the page it came from (the start page,
+  say) with the new address and a spinner. A load that fails (name not found, connection refused
+  or reset, no network, a bad secure connection ...) shows Axion's own "Can't open page" with the
+  reason, the address, Chromium's error name, Try Again and, for a name that was not found, a
+  search for it; a server that never answers is given up on after
+  `network.navigation_timeout_seconds` (default 30, Settings › General) with "The server isn't
+  responding". Stop and Esc in the address field cancel such a load and bring back the previous
+  page's address. A failed address is not recorded in the history or the top sites, and Chromium's
+  automatic retries of the failed page no longer restart the load every few seconds.
+
 ## 0.9.0
 
 The first release since 0.4.1. Axion now runs on Linux, Windows (experimental) and, as an unsigned

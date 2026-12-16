@@ -136,3 +136,14 @@ button.link { border: 0; background: none; padding: 0; color: var(--sec); font-s
 .warn-details[hidden], .warn-confirm[hidden] { display: none; }
 .warn-confirm { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
 body.warn-hard button.btn.primary { background: var(--warn); border-color: var(--warn); }
+
+/* Error page (axion://error/, and Chromium's error document for a failed load): "Can't open page".
+   Solid, flat and self-contained: no blur, no images, nothing is requested. */
+main.err-page { max-width: 36em; margin: 0 auto; padding: 14vh 24px 48px; text-align: center; }
+.err-glyph { width: 56px; height: 56px; fill: none; stroke: var(--sec); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+main.err-page h1 { font-size: 26px; font-weight: 650; margin: 14px 0 8px; letter-spacing: -0.01em; }
+.err-body { font-size: 15px; margin: 0 0 8px; }
+.err-hint { color: var(--sec); margin: 0 0 22px; }
+.err-actions { justify-content: center; margin-bottom: 26px; }
+a.btn { color: var(--fg); text-decoration: none; display: inline-block; }
+.err-facts { text-align: left; font-size: 12.5px; }

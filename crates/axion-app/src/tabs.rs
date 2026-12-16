@@ -243,6 +243,13 @@ pub struct Tab {
     /// Its back/forward list as last read from the engine, for the saved session (`None`
     /// unless `tabs.restore_history`).
     pub history: Option<axion_store::SessionHistory>,
+    /// The page failed to load and the tab shows "Can't open page" for `url` (see
+    /// `internal::error_page`). `Tab::url` is the address that failed, so the address field, share,
+    /// bookmark and the session all keep it; no history entry is made for it.
+    pub error: Option<crate::internal::error_page::PageError>,
+    /// The address of the page the tab last committed (`""`: none yet): what Stop gives back when
+    /// a navigation is cancelled before the server answered.
+    pub committed_url: String,
 }
 
 impl Tab {
@@ -272,6 +279,8 @@ impl Tab {
             capture: Default::default(),
             opener: None,
             history: None,
+            error: None,
+            committed_url: String::new(),
             last_viewed: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64),
@@ -279,9 +288,12 @@ impl Tab {
     }
 
     /// Whether visits to this tab's pages go into the history (and the top sites): not for
-    /// private tabs or the page source.
+    /// private tabs, the page source or a page that could not be loaded.
     pub fn records_history(&self) -> bool {
-        !self.private && !self.url.starts_with("view-source:") && !self.url.starts_with("axion://network/")
+        !self.private
+            && self.error.is_none()
+            && !self.url.starts_with("view-source:")
+            && !self.url.starts_with("axion://network/")
     }
 
     /// Title, or the host while the page has none.
@@ -951,6 +963,21 @@ mod tests {
             t.insert(Tab::new(ViewId(i), &format!("https://t{i}.example")), true);
         }
         t
+    }
+
+    /// A page that could not be loaded is no visit: not in the history, not in the top sites.
+    #[test]
+    fn a_failed_page_leaves_no_history() {
+        use crate::internal::error_page::PageError;
+        let mut tab = Tab::new(ViewId(1), "https://gone.example/");
+        assert!(tab.records_history());
+        tab.error = PageError::failed("https://gone.example/", -105);
+        assert!(tab.error.is_some());
+        assert!(!tab.records_history());
+        tab.error = None;
+        assert!(tab.records_history());
+        tab.private = true;
+        assert!(!tab.records_history());
     }
 
     /// A group's fold belongs to the sidebar: the tab bar still shows every tab of the set.

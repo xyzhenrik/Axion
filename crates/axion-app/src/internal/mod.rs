@@ -17,6 +17,7 @@ pub mod about;
 pub mod bookmark_manager;
 pub mod chrome_urls;
 pub mod crashed;
+pub mod error_page;
 pub mod extensions_page;
 pub mod flags;
 pub mod shortcuts;
@@ -41,10 +42,12 @@ pub enum Page {
     Warning,
     /// "This page crashed" (see `crashed.rs`).
     Crashed,
+    /// "Can't open page" (see `error_page.rs`).
+    Error,
 }
 
 impl Page {
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 11] = [
         Page::Tasks,
         Page::Bookmarks,
         Page::Flags,
@@ -55,6 +58,7 @@ impl Page {
         Page::Drm,
         Page::Warning,
         Page::Crashed,
+        Page::Error,
     ];
 
     /// The `axion://<host>/` host.
@@ -70,6 +74,7 @@ impl Page {
             Page::Drm => "drm",
             Page::Warning => axion_safebrowsing::page::HOST,
             Page::Crashed => crashed::HOST,
+            Page::Error => error_page::HOST,
         }
     }
 
@@ -83,7 +88,10 @@ impl Page {
 
     /// Pages that show or change the account's data are not served to private tabs.
     pub fn private_allowed(self) -> bool {
-        matches!(self, Page::Tasks | Page::Shortcuts | Page::About | Page::Warning | Page::Crashed)
+        matches!(
+            self,
+            Page::Tasks | Page::Shortcuts | Page::About | Page::Warning | Page::Crashed | Page::Error
+        )
     }
 
     fn script(self) -> &'static str {
@@ -97,6 +105,7 @@ impl Page {
             Page::Drm => concat!(include_str!("info.js"), "\n", include_str!("drm.js")),
             Page::Warning => include_str!("warning.js"),
             Page::Crashed => include_str!("crashed.js"),
+            Page::Error => error_page::SCRIPT,
         }
     }
 
@@ -113,6 +122,7 @@ impl Page {
             Page::Drm => about::strings(Page::Drm),
             Page::Warning => warning::strings(),
             Page::Crashed => crashed::strings(),
+            Page::Error => error_page::strings(),
         }
     }
 }
@@ -181,15 +191,19 @@ impl Hub {
     }
 
     fn css(&self) -> String {
-        let accent = self.theme().accent;
-        // The accent is a `#RRGGBB[AA]` colour from the settings; anything else is dropped.
-        let accent = if accent.starts_with('#') && accent[1..].chars().all(|c| c.is_ascii_hexdigit()) {
-            accent
-        } else {
-            Theme::default().accent
-        };
-        format!(":root{{--accent:{accent}}}\n{CSS}")
+        page_css(&self.theme().accent)
     }
+}
+
+/// The stylesheet of the pages with `accent` (a `#RRGGBB[AA]` colour from the settings; anything
+/// else is dropped for the default).
+pub fn page_css(accent: &str) -> String {
+    let accent = if accent.starts_with('#') && accent[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+        accent.to_owned()
+    } else {
+        Theme::default().accent
+    };
+    format!(":root{{--accent:{accent}}}\n{CSS}")
 }
 
 fn escape(s: &str) -> String {

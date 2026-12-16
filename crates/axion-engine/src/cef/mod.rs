@@ -1939,6 +1939,7 @@ impl Engine for CefEngine {
                 | EngineEvent::ProxyFailed { view, .. }
                 | EngineEvent::ExternalProtocol { view, .. }
                 | EngineEvent::LoadFailed { view, .. }
+                | EngineEvent::NavigationCommitted { view, .. }
                 | EngineEvent::MediaSniffed { view, .. }
                 | EngineEvent::NavigationBlocked { view, .. }
                 | EngineEvent::RendererGone { view, .. }
