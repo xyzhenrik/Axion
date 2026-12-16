@@ -1,0 +1,67 @@
+name: Apple iOS IPA (unsigned)
+
+# Builds the iOS/iPadOS app for real devices without a signature and packs it as an .ipa that
+# AltStore or Sideloadly re-signs with the tester's own Apple ID (a free ID works for 7 days).
+# Nothing here signs or notarizes anything: the IPA is a test download only.
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-ios
+
+      - name: Build the Rust core and the Swift bindings
+        env:
+          AXION_APPLE_PLATFORMS: macos ios ios-sim
+        run: apple/scripts/build-core.sh
+
+      - name: Generate the Xcode project
+        working-directory: apple/AxionIOS
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+
+      - name: Build for iOS devices (unsigned, Release)
+        run: |
+          set -o pipefail
+          xcodebuild build -project apple/AxionIOS/AxionIOS.xcodeproj -scheme AxionIOS \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-device ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            2>&1 | tail -n 40
+
+      - name: Pack the IPA
+        run: |
+          app="build/ios-device/Build/Products/Release-iphoneos/AxionIOS.app"
+          test -f "$app/Settings.bundle/Root.plist"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+          mkdir -p out/Payload
+          cp -R "$app" out/Payload/
+          (cd out && zip -qry "Axion-${version}-ios-unsigned.ipa" Payload)
+          rm -rf out/Payload
+          (cd out && shasum -a 256 *.ipa > "Axion-${version}-ios-unsigned.ipa.sha256")
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axion-ios-ipa
+          path: out/*
