@@ -628,6 +628,11 @@ impl Browser {
         self.sync_lock();
     }
 
+    /// A file dialog (a download's "save as" too) is waiting for the user.
+    pub(super) fn file_chooser_open(&self) -> bool {
+        !self.dialogs.choosers.is_empty()
+    }
+
     fn poll_file_choosers(&mut self) {
         let mut done = Vec::new();
         self.dialogs.choosers.retain(|(view, id, receiver)| match receiver.try_recv() {
@@ -641,6 +646,10 @@ impl Browser {
                 false
             }
         });
+        if !done.is_empty() {
+            // The answer lets a waiting download go on: the watchdog gives it time to report.
+            self.downloads.borrow_mut().touch_seen();
+        }
         for (view, id, answer) in done {
             self.engine.answer_dialog(view, id, DialogAnswer::Files(answer.chosen));
             // No file dialog here: the file goes to the suggested path, and the downloads list

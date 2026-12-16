@@ -1375,6 +1375,7 @@
 "Cancelled" = "Abgebrochen"
 "Done, {size}" = "Fertig, {size}"
 "Failed" = "Fehlgeschlagen"
+"Not saved" = "Nicht gesichert"
 "Moved or deleted" = "Verschoben oder gelöscht"
 "Paused - {amount}" = "Angehalten - {amount}"
 "{n} h left" = "noch {n} h"

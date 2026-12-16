@@ -3,9 +3,10 @@
 //! `browser/screens/downloads.rs`); the toolbar's progress indicator; opening files, their
 //! folder, moving them to the trash; the download folder; and clearing browsing data.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axion_config::{ClearRange, Config, RemoveDownloads};
 use axion_engine::{ClearData, DownloadInfo, DownloadOptions, DownloadState, Engine};
@@ -139,6 +140,47 @@ pub struct Downloads {
     /// How many downloads finished or failed in this session, and what screen readers say
     /// about the last one (see [`Downloads::finished_count`]).
     finished: (u64, Option<String>),
+    /// When each running download last reported (the watchdog's clock).
+    seen: HashMap<u32, Instant>,
+    /// Downloads the watchdog or a cancel ended by itself: late reports of the engine for
+    /// them are ignored (they would be listed twice).
+    ended: HashSet<u32>,
+}
+
+/// How a running download that stopped reporting is settled (see [`judge_stall`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stall {
+    /// All bytes arrived and the file is on disk at its full size: it is done.
+    Saved,
+    /// All bytes arrived but nothing ever decided where the file goes (or it never appeared).
+    Abandoned,
+}
+
+/// Whether a running download that reported complete bytes, then went quiet for `quiet`
+/// (at least the watchdog's limit), is stuck. `file_len` is the size of the file at its path
+/// (`None`: no such file); `chooser_open` that a save dialog may still be waiting for the
+/// user (a long dialog is no stall). Pure, so it can be tested.
+pub fn judge_stall(
+    d: &DownloadInfo,
+    file_len: Option<u64>,
+    chooser_open: bool,
+    quiet: Duration,
+    limit: Duration,
+) -> Option<Stall> {
+    if d.state != DownloadState::InProgress || d.total_bytes <= 0 || d.received_bytes < d.total_bytes {
+        return None;
+    }
+    if quiet < limit {
+        return None;
+    }
+    if !d.path.as_os_str().is_empty() && file_len == Some(d.total_bytes as u64) {
+        return Some(Stall::Saved);
+    }
+    if chooser_open {
+        return None;
+    }
+    // No file yet: Chromium may still be renaming. Give it a good while before giving up.
+    if d.path.as_os_str().is_empty() || quiet >= limit * 6 { Some(Stall::Abandoned) } else { None }
 }
 
 impl Downloads {
@@ -151,6 +193,8 @@ impl Downloads {
             profile,
             status: HashMap::new(),
             finished: (0, None),
+            seen: HashMap::new(),
+            ended: HashSet::new(),
         }
     }
 
@@ -214,8 +258,20 @@ impl Downloads {
             let path = info.url.split(['?', '#']).next().unwrap_or_default();
             info.file_name = path.rsplit('/').find(|s| !s.is_empty()).unwrap_or("download").to_owned();
         }
+        if self.ended.contains(&info.id) {
+            // Ended by us already (the watchdog, a cancel): the engine's late report is moot.
+            if info.state.is_finished() {
+                self.ended.remove(&info.id);
+            }
+            return;
+        }
         self.generation += 1;
         let known = self.running.iter().position(|d| d.id == info.id);
+        if info.state.is_finished() {
+            self.seen.remove(&info.id);
+        } else {
+            self.seen.insert(info.id, Instant::now());
+        }
         if !info.state.is_finished() {
             match known {
                 Some(i) => self.running[i] = info,
@@ -277,6 +333,73 @@ impl Downloads {
         {
             open_path(&info.path);
         }
+    }
+
+    /// Running downloads that stopped reporting after all their bytes arrived, and how to settle
+    /// them (the watchdog; `chooser_open`: a save dialog is open). Reads the files' sizes.
+    pub fn stalled(&self, now: Instant, limit: Duration, chooser_open: bool) -> Vec<(DownloadInfo, Stall)> {
+        if limit.is_zero() {
+            return Vec::new();
+        }
+        self.running
+            .iter()
+            .filter_map(|d| {
+                let quiet = now.saturating_duration_since(*self.seen.get(&d.id)?);
+                let len = (!d.path.as_os_str().is_empty())
+                    .then(|| std::fs::metadata(&d.path).ok().filter(|m| m.is_file()).map(|m| m.len()))
+                    .flatten();
+                judge_stall(d, len, chooser_open, quiet, limit).map(|s| (d.clone(), s))
+            })
+            .collect()
+    }
+
+    /// Something that lets downloads go on happened (a save dialog was answered): every running
+    /// download gets a fresh quiet period before the watchdog looks at it.
+    pub fn touch_seen(&mut self) {
+        let now = Instant::now();
+        for seen in self.seen.values_mut() {
+            *seen = now;
+        }
+    }
+
+    /// Ends the running download `id` on our own (the watchdog, or a cancel the engine cannot
+    /// carry out): complete when its file is there at the full size, else cancelled with the
+    /// partial file removed, or failed (`failed`: the engine never saved it). Later reports
+    /// of the engine for it are ignored.
+    pub fn end_running(
+        &mut self,
+        id: u32,
+        failed: bool,
+        store: Option<&Store>,
+        config: &Config,
+        now: i64,
+    ) -> bool {
+        let Some(i) = self.running.iter().position(|d| d.id == id) else { return false };
+        let mut info = self.running[i].clone();
+        let len = std::fs::metadata(&info.path).ok().filter(|m| m.is_file()).map(|m| m.len());
+        let whole =
+            !info.path.as_os_str().is_empty() && info.total_bytes > 0 && len == Some(info.total_bytes as u64);
+        let note: &str = if whole {
+            info.state = DownloadState::Complete;
+            ""
+        } else {
+            // A partial file the engine left behind goes; a missing one needs nothing.
+            if !info.path.as_os_str().is_empty() && len.is_some() {
+                let _ = std::fs::remove_file(&info.path);
+            }
+            if failed {
+                info.state = DownloadState::Failed;
+                tr("Not saved")
+            } else {
+                info.state = DownloadState::Cancelled;
+                ""
+            }
+        };
+        tracing::warn!(id, state = ?info.state, path = %info.path.display(), "download ended without the engine's report");
+        // `update_noted` forgets the entry (and takes the "ended" mark for the late report).
+        self.update_noted(info, note, store, config, now, false);
+        self.ended.insert(id);
+        true
     }
 
     /// The toolbar button: shown once something was downloaded in this session; its bar
@@ -1328,6 +1451,92 @@ mod tests {
         let entries = downloads.entries(Some(&store), &config, 1_000, 6);
         assert_eq!(entries[0].status, Status::Paused);
         assert!(entries[0].detail.starts_with("Paused"));
+    }
+
+    fn stuck(path: &str, received: i64, total: i64) -> DownloadInfo {
+        DownloadInfo {
+            id: 3,
+            url: "https://cdn.example.com/a/Valorant_2026.mp4".into(),
+            original_url: String::new(),
+            path: PathBuf::from(path),
+            file_name: "Valorant_2026.mp4".into(),
+            mime_type: "video/mp4".into(),
+            received_bytes: received,
+            total_bytes: total,
+            speed: 0,
+            state: DownloadState::InProgress,
+        }
+    }
+
+    #[test]
+    fn stall_needs_all_bytes_and_a_quiet_period() {
+        let (s, l) = (Duration::from_secs(1), Duration::from_secs(5));
+        let d = stuck("/x/a.mp4", 10, 10);
+        assert_eq!(judge_stall(&d, Some(10), false, s, l), None, "not quiet long enough");
+        assert_eq!(judge_stall(&stuck("/x/a.mp4", 9, 10), Some(10), false, l, l), None, "bytes missing");
+        assert_eq!(judge_stall(&stuck("/x/a.mp4", 10, -1), Some(10), false, l, l), None, "size unknown");
+        let mut paused = d.clone();
+        paused.state = DownloadState::Paused;
+        assert_eq!(judge_stall(&paused, Some(10), false, l, l), None);
+        assert_eq!(judge_stall(&d, Some(10), false, l, l), Some(Stall::Saved));
+        // A file of the wrong size is no proof, and no path yet means nobody decided.
+        assert_eq!(judge_stall(&d, Some(4), false, l, l), None);
+        assert_eq!(judge_stall(&d, Some(4), false, l * 6, l), Some(Stall::Abandoned));
+        assert_eq!(judge_stall(&stuck("", 10, 10), None, false, l, l), Some(Stall::Abandoned));
+        // A save dialog the user is still answering is no stall.
+        assert_eq!(judge_stall(&stuck("", 10, 10), None, true, l * 60, l), None);
+    }
+
+    #[test]
+    fn a_finished_file_ends_the_row_even_without_the_engine() {
+        let dir = std::env::temp_dir().join(format!("axion-dl-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Valorant 2026.mp4");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let store = Store::in_memory().unwrap();
+        let config = Config::default();
+        let mut downloads = Downloads::new(PathBuf::new());
+        downloads.update(stuck(&file.to_string_lossy(), 10, 10), Some(&store), &config, 1_000, false);
+        let later = Instant::now() + Duration::from_secs(6);
+        let stalled = downloads.stalled(later, Duration::from_secs(5), false);
+        assert_eq!(stalled.len(), 1);
+        assert_eq!(stalled[0].1, Stall::Saved);
+        assert!(downloads.stalled(later, Duration::ZERO, false).is_empty(), "0 turns the watchdog off");
+        assert!(downloads.end_running(3, false, Some(&store), &config, 2_000));
+        let entries = downloads.entries(Some(&store), &config, 2_000, 6);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].status, Status::Done);
+        assert!(file.exists(), "the user's file stays");
+        // The engine's late report of the same item does not list it twice.
+        let mut late = stuck(&file.to_string_lossy(), 10, 10);
+        late.state = DownloadState::Complete;
+        downloads.update(late, Some(&store), &config, 2_001, false);
+        assert_eq!(downloads.entries(Some(&store), &config, 2_002, 6).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cancel_without_a_control_ends_the_row_and_removes_the_partial_file() {
+        let dir = std::env::temp_dir().join(format!("axion-dl-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let partial = dir.join("half.mp4");
+        std::fs::write(&partial, b"01234").unwrap();
+        let store = Store::in_memory().unwrap();
+        let config = Config::default();
+        let mut downloads = Downloads::new(PathBuf::new());
+        downloads.update(stuck(&partial.to_string_lossy(), 5, 10), Some(&store), &config, 1_000, false);
+        assert!(downloads.end_running(3, false, Some(&store), &config, 2_000));
+        assert!(!partial.exists());
+        let entries = downloads.entries(Some(&store), &config, 2_000, 6);
+        assert_eq!(entries[0].status, Status::Cancelled);
+        assert!(!downloads.end_running(3, false, Some(&store), &config, 2_000), "gone already");
+        // Never decided where it goes (the save dialog never came back): not listed at all.
+        let mut undecided = stuck("", 10, 10);
+        undecided.id = 4;
+        downloads.update(undecided, Some(&store), &config, 1_000, false);
+        assert!(downloads.end_running(4, false, Some(&store), &config, 2_000));
+        assert_eq!(downloads.entries(Some(&store), &config, 2_000, 6).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

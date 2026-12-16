@@ -172,6 +172,15 @@ wrap_download_handler! {
                 return;
             }
             let info = info(item);
+            tracing::debug!(
+                id = info.id,
+                state = ?info.state,
+                received = info.received_bytes,
+                total = info.total_bytes,
+                path = %info.path.display(),
+                control = callback.is_some(),
+                "download updated"
+            );
             let mut controls = self.downloads.controls.borrow_mut();
             match callback {
                 Some(callback) if !info.state.is_finished() => {

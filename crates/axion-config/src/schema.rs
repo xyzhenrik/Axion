@@ -1417,6 +1417,9 @@ pub struct Downloads {
     pub show_site_icons: bool,
     /// A finished download's row can be dragged into other apps as the file itself (a copy).
     pub drag_out: bool,
+    /// A running download whose bytes all arrived but that reports no end for this many seconds
+    /// is finished from the file on disk (or ended as not saved). 0 turns the watchdog off.
+    pub finish_watchdog_seconds: u32,
 }
 
 impl Default for Downloads {
@@ -1430,6 +1433,7 @@ impl Default for Downloads {
             list_limit: 500,
             show_site_icons: true,
             drag_out: true,
+            finish_watchdog_seconds: 5,
         }
     }
 }

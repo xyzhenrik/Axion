@@ -111,28 +111,45 @@ pub(super) fn answer(view: ViewId, id: DialogId, answer: DialogAnswer) -> Option
 
 /// The browser's questions of `view` are void (the page closed or was discarded): dropped
 /// without an answer (Chromium cancels what it still waits for itself).
+///
+/// A file chooser is cancelled explicitly: a download's "save as" waits on it, and Chromium
+/// does not always notice that the page went away, which left the download open forever.
 pub(super) fn drop_view(view: ViewId) {
-    STORE.with(|s| s.entries.borrow_mut().retain(|_, e| e.view != view));
+    let gone = STORE.with(|s| take_where(&mut s.entries.borrow_mut(), |e| e.view == view));
+    // Called with the store released: cancelling can make Chromium answer at once.
+    cancel_files(gone.into_iter().map(|(_, e)| e.waiting));
+}
+
+/// Removes the entries `pick` selects and returns them.
+fn take_where(entries: &mut HashMap<u64, Entry>, pick: impl Fn(&Entry) -> bool) -> Vec<(u64, Entry)> {
+    let ids: Vec<u64> = entries.iter().filter(|(_, e)| pick(e)).map(|(id, _)| *id).collect();
+    ids.into_iter().filter_map(|id| entries.remove(&id).map(|e| (id, e))).collect()
+}
+
+fn cancel_files(waiting: impl Iterator<Item = Waiting>) {
+    for w in waiting {
+        if let Waiting::File(callback) = w {
+            tracing::debug!("a file chooser's page went away: cancelling its callback");
+            callback.cancel();
+        }
+    }
 }
 
 /// Withdraws the JavaScript dialogs and file choosers of a browser (its page navigated).
 fn withdraw(browser_id: i32, view: ViewId) -> Vec<(i32, EngineEvent)> {
-    STORE.with(|s| {
-        let mut entries = s.entries.borrow_mut();
-        let gone: Vec<u64> = entries
-            .iter()
-            .filter(|(_, e)| {
-                e.browser_id == browser_id && matches!(e.waiting, Waiting::Js(_) | Waiting::File(_))
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        gone.into_iter()
-            .map(|id| {
-                entries.remove(&id);
-                (browser_id, EngineEvent::DialogCancelled { view, id: DialogId(id) })
-            })
-            .collect()
-    })
+    let gone = STORE.with(|s| {
+        take_where(&mut s.entries.borrow_mut(), |e| {
+            e.browser_id == browser_id && matches!(e.waiting, Waiting::Js(_) | Waiting::File(_))
+        })
+    });
+    let mut events = Vec::new();
+    let mut files = Vec::new();
+    for (id, entry) in gone {
+        events.push((browser_id, EngineEvent::DialogCancelled { view, id: DialogId(id) }));
+        files.push(entry.waiting);
+    }
+    cancel_files(files.into_iter());
+    events
 }
 
 wrap_jsdialog_handler! {

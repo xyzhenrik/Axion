@@ -519,9 +519,9 @@ impl Browser {
                 }
             }
             Msg::Resume(id) if self.playlist.jobs.item_of_entry(id).is_some() => {}
-            Msg::Pause(id) => self.engine.download_action(id, DownloadAction::Pause),
-            Msg::Resume(id) => self.engine.download_action(id, DownloadAction::Resume),
-            Msg::Cancel(id) => self.engine.download_action(id, DownloadAction::Cancel),
+            Msg::Pause(id) => self.download_control(id, DownloadAction::Pause),
+            Msg::Resume(id) => self.download_control(id, DownloadAction::Resume),
+            Msg::Cancel(id) => self.download_control(id, DownloadAction::Cancel),
             Msg::AskDelete(id) => self.downloads_ui.confirm = Some(id),
             Msg::KeepFile => self.downloads_ui.confirm = None,
             Msg::Delete(id) => {
@@ -566,6 +566,48 @@ impl Browser {
 
     /// The toolbar's downloads button (or its command): the popover opens or closes. Without
     /// the button (hidden, or nothing downloaded yet) the sheet opens instead.
+    /// Cancel, pause or resume the running download `id`. When the engine has no handle on it
+    /// (it ended without a report, or never got past the save dialog) the row ends here: a click
+    /// never does nothing.
+    fn download_control(&mut self, id: u32, action: DownloadAction) {
+        if self.engine.download_action(id, action) {
+            return;
+        }
+        let ended = self.downloads.borrow_mut().end_running(
+            id,
+            false,
+            self.store.as_ref(),
+            &self.config,
+            crate::browser::unix_now(),
+        );
+        if ended {
+            self.refresh_download_rows();
+        }
+    }
+
+    /// The watchdog: downloads that got all their bytes and then went quiet are settled from
+    /// the file on disk (`downloads.finish_watchdog_seconds`).
+    pub(in crate::browser) fn downloads_watchdog(&mut self) {
+        let limit = std::time::Duration::from_secs(u64::from(self.config.downloads.finish_watchdog_seconds));
+        let stalled =
+            self.downloads.borrow().stalled(std::time::Instant::now(), limit, self.file_chooser_open());
+        for (info, stall) in stalled {
+            tracing::warn!(id = info.id, path = %info.path.display(), ?stall, "download stalled after its last byte");
+            if stall == downloads::Stall::Abandoned {
+                // Best effort: the item may still exist in Chromium.
+                self.engine.download_action(info.id, DownloadAction::Cancel);
+            }
+            self.downloads.borrow_mut().end_running(
+                info.id,
+                stall == downloads::Stall::Abandoned,
+                self.store.as_ref(),
+                &self.config,
+                crate::browser::unix_now(),
+            );
+            self.refresh_download_rows();
+        }
+    }
+
     pub(in crate::browser) fn toggle_downloads_popover(&mut self) {
         if self.downloads_ui.popover {
             self.close_downloads_popover();

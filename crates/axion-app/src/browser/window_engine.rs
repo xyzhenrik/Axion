@@ -185,8 +185,8 @@ impl Engine for WindowEngine {
     fn set_download_options(&mut self, options: DownloadOptions) {
         self.engine.borrow_mut().set_download_options(options);
     }
-    fn download_action(&mut self, id: u32, action: DownloadAction) {
-        self.engine.borrow_mut().download_action(id, action);
+    fn download_action(&mut self, id: u32, action: DownloadAction) -> bool {
+        self.engine.borrow_mut().download_action(id, action)
     }
     fn start_download(&mut self, view: ViewId, url: &str, directory: std::path::PathBuf) {
         self.engine.borrow_mut().start_download(view, url, directory);

@@ -53,6 +53,10 @@ fn respond(
 ) {
     // Test aid: `AXION_FILE_CHOOSER_ANSWER=/path` answers every chooser with that path, so a
     // capture run can save a file without a desktop dialog.
+    // `AXION_FILE_CHOOSER_DELAY_MS=N` waits first, like a user typing a name.
+    if let Some(ms) = std::env::var("AXION_FILE_CHOOSER_DELAY_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
     let answer = if let Some(path) = std::env::var_os("AXION_FILE_CHOOSER_ANSWER") {
         Answer { chosen: Some(vec![PathBuf::from(path)]), fallback: false }
     } else if std::env::var_os("AXION_FILE_CHOOSER_UNAVAILABLE").is_some() {

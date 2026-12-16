@@ -641,7 +641,9 @@ pub trait Engine {
     fn set_proxy_logins(&mut self, logins: Vec<ProxyLogin>);
     /// Where downloads are saved, and whether to ask each time.
     fn set_download_options(&mut self, options: DownloadOptions);
-    fn download_action(&mut self, id: u32, action: DownloadAction);
+    /// Cancels, pauses or resumes a download. `false`: the engine has no handle on it (it ended
+    /// without a report, or never got past the save dialog); the caller ends the entry itself.
+    fn download_action(&mut self, id: u32, action: DownloadAction) -> bool;
     /// Downloads `url` through the view's network stack into `directory` (no dialog); the
     /// download reports as [`EngineEvent::DownloadUpdated`] with this `url` as its original.
     fn start_download(&mut self, view: ViewId, url: &str, directory: std::path::PathBuf);

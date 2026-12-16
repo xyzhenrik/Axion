@@ -1111,14 +1111,23 @@ impl Engine for CefEngine {
         self.shared.downloads.options.replace(Some(options));
     }
 
-    fn download_action(&mut self, id: u32, action: crate::DownloadAction) {
+    fn download_action(&mut self, id: u32, action: crate::DownloadAction) -> bool {
         let control = self.shared.downloads.controls.borrow().get(&id).cloned();
-        let Some(control) = control else { return };
+        let Some(control) = control else {
+            tracing::warn!(
+                id,
+                ?action,
+                "download action: no control callback (the item is gone or never reported)"
+            );
+            return false;
+        };
+        tracing::debug!(id, ?action, "download action");
         match action {
             crate::DownloadAction::Cancel => control.cancel(),
             crate::DownloadAction::Pause => control.pause(),
             crate::DownloadAction::Resume => control.resume(),
         }
+        true
     }
 
     fn start_download(&mut self, view: ViewId, url: &str, directory: std::path::PathBuf) {

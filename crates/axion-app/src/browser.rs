@@ -5920,6 +5920,7 @@ impl Browser {
     /// Downloads: the toolbar indicator, the open list, and background results (cache size,
     /// chosen folder, files sent to the trash).
     fn downloads_pump(&mut self, _changed: bool) {
+        self.downloads_watchdog();
         let (shown, progress) = self.downloads.borrow().indicator();
         self.toolbar_ui.downloads = shown.then_some(progress);
         let events = if self.polls_services() { self.downloads.borrow_mut().poll() } else { Vec::new() };
