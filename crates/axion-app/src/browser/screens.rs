@@ -204,8 +204,87 @@ pub(crate) struct View {
     pub icons: u64,
 }
 
+/// Which prompts want the place under the address field.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pending {
+    passkey: bool,
+    permission: bool,
+    passwords: bool,
+    autofill: bool,
+}
+
+/// The prompts that hang from the address field, in the order they win it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AddressPrompt {
+    Passkey,
+    Permission,
+    Passwords,
+    Autofill,
+}
+
+impl AddressPrompt {
+    /// The one prompt to draw: a passkey request (an explicit flow) first, then a permission
+    /// request, then the password prompt, then the AutoFill prompt.
+    fn winner(p: Pending) -> Option<Self> {
+        [
+            (p.passkey, Self::Passkey),
+            (p.permission, Self::Permission),
+            (p.passwords, Self::Passwords),
+            (p.autofill, Self::Autofill),
+        ]
+        .into_iter()
+        .find_map(|(wants, which)| wants.then_some(which))
+    }
+}
+
+/// Hides every prompt of the four that lost the place under the address field (see
+/// `AddressPrompt::winner`); the passkey prompt is never hidden, nothing outranks it.
+fn one_address_prompt(
+    passkey: bool,
+    permission: &mut permission::State,
+    passwords: &mut passwords_prompt::State,
+    autofill: &mut autofill::State,
+) {
+    let shown = AddressPrompt::winner(Pending {
+        passkey,
+        permission: permission.prompt.is_some(),
+        passwords: passwords.content.is_some(),
+        autofill: autofill.prompt.is_some(),
+    });
+    if shown != Some(AddressPrompt::Permission) {
+        permission.prompt = None;
+    }
+    if shown != Some(AddressPrompt::Passwords) {
+        *passwords = passwords_prompt::State::default();
+    }
+    if shown != Some(AddressPrompt::Autofill) {
+        autofill.prompt = None;
+        autofill.password.clear();
+        autofill.focus = false;
+    }
+}
+
 impl View {
     fn gather(b: &Browser) -> Self {
+        let mut view = Self::gather_all(b);
+        view.one_address_prompt();
+        view
+    }
+
+    /// The prompts that hang from the address field share one place: only the most important
+    /// is drawn (a passkey request, an explicit flow, then a permission request, then the
+    /// password and AutoFill prompts); the others stay pending in their own state machines and
+    /// come up once the one in front is answered. Without this they are drawn over each other.
+    fn one_address_prompt(&mut self) {
+        one_address_prompt(
+            self.passkey_prompt.content.is_some(),
+            &mut self.permission,
+            &mut self.passwords_prompt,
+            &mut self.autofill,
+        );
+    }
+
+    fn gather_all(b: &Browser) -> Self {
         Self {
             window: WindowView {
                 size: b.logical_size(),
@@ -1008,6 +1087,72 @@ pub(crate) fn present(
         compositor.draw_over(&base, over, fonts).unwrap_or((base, base_view))
     };
     compositor.present(&texture, &view, output);
+}
+
+#[cfg(test)]
+mod address_prompt_tests {
+    use super::*;
+
+    fn pending(passkey: bool, permission: bool, passwords: bool, autofill: bool) -> Pending {
+        Pending { passkey, permission, passwords, autofill }
+    }
+
+    /// Only one prompt is drawn under the address field, and a passkey request wins over the
+    /// vault's unlock prompt (the bug: both were drawn over each other).
+    #[test]
+    fn one_prompt_wins_the_address_field() {
+        use AddressPrompt::*;
+        assert_eq!(AddressPrompt::winner(Pending::default()), None);
+        assert_eq!(AddressPrompt::winner(pending(true, true, true, true)), Some(Passkey));
+        assert_eq!(AddressPrompt::winner(pending(true, false, true, false)), Some(Passkey));
+        assert_eq!(AddressPrompt::winner(pending(false, true, true, true)), Some(Permission));
+        assert_eq!(AddressPrompt::winner(pending(false, false, true, true)), Some(Passwords));
+        assert_eq!(AddressPrompt::winner(pending(false, false, false, true)), Some(Autofill));
+    }
+
+    /// The unlock prompt is hidden while a passkey prompt is open (it stays pending in the
+    /// vault's state and is drawn again afterwards); the passkey prompt is kept.
+    #[test]
+    fn the_unlock_prompt_waits_while_a_passkey_prompt_is_open() {
+        let unlock = || {
+            let content = crate::passwords::PromptView::Unlock {
+                host: "google.com".into(),
+                error: None,
+                revealed: false,
+            };
+            passwords_prompt::State { content: Some(content), password: "typed".into(), focus: true }
+        };
+        let mut permission = permission::State::default();
+        let mut passwords = unlock();
+        let mut autofill = autofill::State {
+            prompt: Some(crate::autofill::PromptView::Verify {
+                host: "shop.example".into(),
+                line: String::new(),
+                error: None,
+                revealed: false,
+            }),
+            password: "x".into(),
+            focus: true,
+            ..Default::default()
+        };
+        one_address_prompt(true, &mut permission, &mut passwords, &mut autofill);
+        assert_eq!(passwords, passwords_prompt::State::default());
+        assert_eq!(autofill, autofill::State::default());
+        // Answered: the pending unlock prompt is drawn again, the AutoFill one still waits.
+        let mut passwords = unlock();
+        let mut autofill = autofill::State {
+            prompt: Some(crate::autofill::PromptView::Verify {
+                host: "shop.example".into(),
+                line: String::new(),
+                error: None,
+                revealed: false,
+            }),
+            ..Default::default()
+        };
+        one_address_prompt(false, &mut permission, &mut passwords, &mut autofill);
+        assert_eq!(passwords, unlock());
+        assert!(autofill.prompt.is_none());
+    }
 }
 
 #[cfg(test)]
