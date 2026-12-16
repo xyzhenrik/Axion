@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>svg-mask render test</title>
+<style>
+  body{margin:0;background:#fff;font:14px sans-serif}
+  .row{display:flex;gap:24px;padding:16px;align-items:center}
+  .cell{background:inherit;width:96px;height:96px;display:flex;align-items:center;justify-content:center;border:1px solid #ccc}
+  .dot{width:64px;height:64px;background:#f0b232}
+  #css-mask{-webkit-mask:url(#m-idle);mask:url(#m-idle)}
+  img.flag{width:20px;height:20px}
+  .big{width:80px;height:80px}
+</style>
+<!-- Sprite container like Discord's: zero size, absolutely positioned, not display:none. -->
+<svg viewBox="0 0 1 1" aria-hidden="true" style="position:absolute;pointer-events:none;top:0;left:0;width:0;height:0">
+  <defs>
+    <mask id="m-idle" maskContentUnits="objectBoundingBox" viewBox="0 0 1 1">
+      <circle fill="white" cx="0.5" cy="0.5" r="0.5"/>
+      <circle fill="black" cx="0.25" cy="0.25" r="0.375"/>
+    </mask>
+    <mask id="m-dnd" maskContentUnits="objectBoundingBox" viewBox="0 0 1 1">
+      <circle fill="white" cx="0.5" cy="0.5" r="0.5"/>
+      <rect fill="black" x="0.15" y="0.35" width="0.7" height="0.3" rx="0.15"/>
+    </mask>
+  </defs>
+</svg>
+<script>
+  // ?dark: the page has a dark theme of its own (like Discord), so force dark mode must skip it.
+  if (location.search.includes("dark")) { document.body.style.background = "#313338"; document.body.style.color = "#fff"; }
+</script>
+<div class="row">
+  <div class="cell"><svg width="64" height="64" viewBox="0 0 1 1"><foreignObject x="0" y="0" width="1" height="1" mask="url(#m-idle)"><div class="dot" style="width:100%;height:100%"></div></foreignObject></svg></div>
+  <div class="cell"><svg width="64" height="64" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1" fill="#f0b232" mask="url(#m-idle)"/></svg></div>
+  <div class="cell"><div class="dot" id="css-mask"></div></div>
+  <div class="cell"><svg width="64" height="64" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1" fill="#f23f43" mask="url(#m-dnd)"/></svg></div>
+</div>
+<div class="row">
+  <div class="cell"><img class="flag" src="flag-de.svg" alt=""></div>
+  <div class="cell"><img class="big" src="flag-de.svg" alt=""></div>
+  <div class="cell"><span style="font-size:20px">&#x1F1E9;&#x1F1EA;</span></div>
+  <div class="cell"><span style="font-size:60px">&#x1F1E9;&#x1F1EA;</span></div>
+</div>

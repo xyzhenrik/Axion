@@ -140,6 +140,9 @@ pub struct ThemeColor {
 pub struct PageMeta {
     pub icons: Vec<IconLink>,
     pub theme_colors: Vec<ThemeColor>,
+    /// The page paints a dark background of its own (it has a dark theme): force dark mode
+    /// would invert what is already dark.
+    pub own_dark: bool,
 }
 
 /// Where a page asked a new view to go.

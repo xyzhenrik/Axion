@@ -2405,6 +2405,8 @@
 
 "Dark mode for websites" = "Dunkelmodus für Websites"
 "Darkens pages that have no dark theme of their own while Axion is dark." = "Dunkelt Seiten ohne eigenes dunkles Design ab, solange Axion dunkel ist."
+"Skip pages that are already dark" = "Bereits dunkle Seiten auslassen"
+"Pages with a dark theme of their own stay as they are: darkening them again garbles icons and colours." = "Seiten mit eigenem dunklen Design bleiben unverändert: Nochmaliges Abdunkeln verfälscht Symbole und Farben."
 "Never darken" = "Nie abdunkeln"
 "Sites to leave as they are, separated by commas." = "Websites, die unverändert bleiben, durch Kommas getrennt."
 "Don't Darken This Site" = "Diese Website nicht abdunkeln"
