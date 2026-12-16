@@ -92,6 +92,13 @@
   </requires>
 
   <releases>
+    <release version="0.9.1" date="2026-12-16">
+      <description>
+        <p>Log files and a visible error when Axion cannot start (Windows especially), an error page
+        for pages that cannot be opened, downloads that always finish, and the dark mode for websites
+        leaves pages that are already dark alone.</p>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-15">
       <description>
         <p>One process per account with fast new windows, a Responsive Design Mode, a Reading List,

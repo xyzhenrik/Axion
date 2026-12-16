@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.9.1
+
+A fix release: Axion now keeps logs and tells you when it cannot start, pages that cannot be opened show
+an error page, and three smaller problems are gone.
+
+### Added
+
+- Log files on every platform: `axion.log` (rotated; `logging.max_file_mb`, `logging.keep_files`) and
+  Chromium's `chromium.log` in the log folder (Windows `%LOCALAPPDATA%\axion\logs`, Linux
+  `~/.local/state/axion/logs`, macOS `~/Library/Logs/Axion`, or `AXION_LOG_DIR`). Every start writes a
+  header (version, system, graphics cards, monitors) and a `startup:` line per stage, so the last stage
+  in a log shows where a start died. `logging.level` / `AXION_LOG` set the detail. Settings › About has
+  Show Logs and Copy Diagnostics. Nothing is ever sent anywhere.
+- When Axion cannot start (an error, or a crash before the first frame) a dialog says what failed and where
+  the log is, instead of the window just disappearing. A start after an unclean exit says so in the log
+  and offers the log.
+- Windows: a native crash writes a small minidump next to the log (`logging.minidumps`).
+- Settings › Appearance › Websites › Skip pages that are already dark.
+
 ### Fixed
 
 - A page that cannot be opened no longer leaves the tab on the page it came from (the start page,
@@ -13,6 +32,14 @@
   responding". Stop and Esc in the address field cancel such a load and bring back the previous
   page's address. A failed address is not recorded in the history or the top sites, and Chromium's
   automatic retries of the failed page no longer restart the load every few seconds.
+- "Dark mode for websites" no longer darkens pages that are already dark a second time: on such pages
+  (Discord, for one) it inverted SVG masks, SVG images and colours, which turned status dots into plain
+  discs, distorted flags and made colours look wrong. Pages that paint their own dark background are
+  skipped (switch above); light pages are darkened as before.
+- A download whose last byte has arrived can no longer stay "running" for ever (for example after Save As
+  with another file name): after `downloads.finish_watchdog_seconds` (default 5) the row is finished from
+  the file on disk, or ended as not saved. Cancel and Pause on a row the engine has lost now end the row
+  instead of doing nothing, and a Save As dialog is withdrawn when its page is closed.
 
 ## 0.9.0
 
