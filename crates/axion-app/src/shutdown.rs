@@ -4,7 +4,8 @@
 //! first, in `Browser::quit`, which then calls [`Guard::flushed`]. Shutting Chromium down
 //! can take long (or hang: a renderer that does not answer, a GPU process stuck in a driver
 //! call), so a watchdog thread, armed before the browser quits, ends the process
-//! `window.shutdown_timeout_ms` after the close request, but never before the flush is done.
+//! `window.shutdown_timeout_ms` after the close request, but never before the flush is done,
+//! unless the flush itself hangs: then at the latest [`HARD_LIMIT`] after the request.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -13,6 +14,9 @@ use std::time::{Duration, Instant};
 use crate::accounts::Relaunch;
 
 static CLOSE_REQUESTED: OnceLock<Instant> = OnceLock::new();
+/// The longest a quit may take even when writing Axion's own data hangs: past it the process
+/// ends anyway. A process that never ends keeps the profile, and every later start fails.
+const HARD_LIMIT: Duration = Duration::from_secs(20);
 
 /// The close request came (window close button, quit action, last window closed): the clock of
 /// every stage mark starts here. Only the first call counts.
@@ -51,6 +55,12 @@ impl Guard {
     }
 }
 
+/// When the watchdog ends the process even before Axion's own data is written: never before the
+/// configured limit, at least [`HARD_LIMIT`] after the close request.
+fn hard_limit(limit: Duration) -> Duration {
+    limit.max(HARD_LIMIT)
+}
+
 /// Starts the watchdog. `limit` (counted from the close request) zero: never force the exit. A pending `relaunch` is started
 /// by the watchdog if the exit is forced, so switching accounts still works.
 pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
@@ -66,7 +76,16 @@ pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
             if done.load(Ordering::SeqCst) {
                 return;
             }
-            if started.elapsed() >= limit && flushed.load(Ordering::SeqCst) {
+            let flushed = flushed.load(Ordering::SeqCst);
+            if started.elapsed() >= limit && flushed {
+                break;
+            }
+            if started.elapsed() >= hard_limit(limit) {
+                tracing::error!(
+                    waited_ms = started.elapsed().as_millis() as u64,
+                    flushed,
+                    "shutdown hangs; ending the process (data not yet written may be lost)"
+                );
                 break;
             }
         }
@@ -89,4 +108,15 @@ pub fn arm(limit: Duration, relaunch: Option<Relaunch>) -> Guard {
         tracing::warn!("shutdown watchdog unavailable: {e}");
     }
     guard
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hanging_flush_still_ends_the_process() {
+        assert_eq!(hard_limit(Duration::from_millis(330)), HARD_LIMIT);
+        assert_eq!(hard_limit(Duration::from_secs(60)), Duration::from_secs(60), "a longer limit is kept");
+    }
 }

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+
+- An Axion that hangs no longer blocks every later start. Before, a new start handed its links to the
+  frozen window and ended without a word, or (when the frozen process still held the profile) failed
+  at every start until the process was ended by hand. Now the running Axion only takes a launch once
+  its main thread responds; otherwise the new start asks whether to end the frozen process (with its
+  helper processes) and then starts normally. Windows: a process that holds the profile is found with
+  the Restart Manager and offered for ending too.
+- Quitting can no longer leave a process behind when saving hangs: it ends at the latest 20 seconds
+  after the window closed (`window.shutdown_timeout_ms` still applies first).
+
 ## 0.9.1
 
 A fix release: Axion now keeps logs and tells you when it cannot start, pages that cannot be opened show

@@ -98,6 +98,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",
     "Win32_Storage_FileSystem",
+    # Finding and ending an Axion that hangs and holds the profile (`stale`).
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_RestartManager",
 ] }
 # System Media Transport Controls (`smtc`: media keys and the media flyout, WinRT). Already in
 # the tree through wgpu's DX12 backend.

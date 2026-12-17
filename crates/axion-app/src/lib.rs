@@ -121,6 +121,7 @@ mod shutdown;
 #[cfg(windows)]
 mod smtc;
 mod spellcheck;
+mod stale;
 mod stall;
 mod start_wallpaper;
 mod suggest_worker;
@@ -272,6 +273,11 @@ fn run_browser(entered: u64, subprocess_checked: u64, args: &[String]) -> Result
     let mut browser = app.take_quitting_window();
     let mut relaunch = browser.as_mut().and_then(Browser::take_relaunch);
     let inbox = browser.as_mut().and_then(Browser::take_inbox);
+    // From here on the main thread no longer turns the event loop: a launch now waits for the
+    // socket to go instead of being told this instance hangs.
+    if let Some(inbox) = &inbox {
+        inbox.closing();
+    }
     // Dropping the browser saves everything, then shuts Chromium down; a watchdog ends the
     // process if that takes longer than `window.shutdown_timeout_ms`.
     let pending_swap = browser.as_ref().and_then(Browser::pending_swap);
@@ -424,6 +430,8 @@ impl ApplicationHandler for App {
 
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
         stall::busy();
+        // The sign of life the single-instance listener waits for (see `instance`).
+        instance::beat();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

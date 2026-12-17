@@ -40,7 +40,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::{EnvFilter, Registry, reload};
 
-pub use dialog::{report_fatal, report_panic};
+pub use dialog::{ask, report_fatal, report_panic};
 
 /// The log of this process.
 pub const FILE_NAME: &str = "axion.log";
@@ -574,6 +574,8 @@ static STARTED_UP: AtomicBool = AtomicBool::new(false);
 pub fn stage(name: &'static str) {
     *STAGE.lock().unwrap_or_else(PoisonError::into_inner) = name;
     tracing::info!(target: "axion::startup", "startup: {name}");
+    // A start that moves on is alive: a launch waiting on the instance socket is answered.
+    crate::instance::beat();
 }
 
 /// The last startup stage reached.

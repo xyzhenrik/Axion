@@ -201,6 +201,35 @@ fn chromium_log_level(level: axion_config::ChromiumLogLevel) -> axion_engine::ce
     }
 }
 
+/// Chromium found `profile` held by another process: offers to end it and starts Axion again
+/// (Chromium cannot be started twice in one process). The error to end this start with:
+/// [`Forwarded`] (quiet) once the new start is on its way or the user said no.
+fn profile_in_use(profile: &std::path::Path) -> anyhow::Error {
+    let holders = crate::stale::profile_holders(profile);
+    tracing::warn!(?holders, profile = %profile.display(), "the profile is held by another process");
+    match crate::stale::end(holders.first().copied(), crate::stale::Why::HoldsProfile) {
+        crate::stale::Outcome::Ended => {
+            crate::instance::forget(profile);
+            let started = std::env::current_exe()
+                .and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn());
+            match started {
+                Ok(child) => {
+                    tracing::info!(
+                        pid = child.id(),
+                        "started Axion again after ending the process in the way"
+                    );
+                    Forwarded.into()
+                }
+                Err(e) => {
+                    anyhow::anyhow!("the process in the way was ended, but starting Axion again failed: {e}")
+                }
+            }
+        }
+        crate::stale::Outcome::Declined => Forwarded.into(),
+        crate::stale::Outcome::Failed(message) => anyhow::anyhow!(message),
+    }
+}
+
 impl Process {
     /// The process start, in the order `Browser::new` always did it: accounts and config, the
     /// single-instance claim, keymap and watcher, the first window and the GPU, the store and its
@@ -250,29 +279,51 @@ impl Process {
                 private: window_request && options.private_window,
                 token: crate::instance::Request::token_from_env(),
             };
-            match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
-                Ok(crate::instance::Claim::Primary(inbox)) => {
-                    if let Some(pid) = crate::instance::profile_holder(&account_paths.profile) {
-                        tracing::warn!(
-                            pid,
-                            "another Axion holds this profile but did not answer on the instance socket \
-                             (started with another XDG_RUNTIME_DIR?): Chromium will hand this launch to it"
+            // A second round only after an unresponsive Axion was ended.
+            let mut ended_one = false;
+            loop {
+                match crate::instance::claim(&account_paths.profile, &request, options.waker.clone()) {
+                    Ok(crate::instance::Claim::Primary(inbox)) => {
+                        if let Some(pid) = crate::instance::profile_holder(&account_paths.profile) {
+                            tracing::warn!(
+                                pid,
+                                "another Axion holds this profile but did not answer on the instance socket \
+                                 (started with another XDG_RUNTIME_DIR?): Chromium will hand this launch to it"
+                            );
+                        }
+                        break Some(inbox);
+                    }
+                    Ok(crate::instance::Claim::Forwarded) => {
+                        // Whether the launcher gave a token decides how the window can come to the
+                        // front on Wayland (see `platform::activation`).
+                        tracing::info!(
+                            activation_token = request.token.is_some(),
+                            "Axion is already open on this profile; the URLs went to its window"
+                        );
+                        return Err(Forwarded.into());
+                    }
+                    // The running Axion hangs: before, every launch handed its URLs to it and
+                    // ended without a word. Offer to end it, then take its place.
+                    Ok(crate::instance::Claim::Unresponsive { pid }) if !ended_one => {
+                        match crate::stale::end(pid, crate::stale::Why::NotResponding) {
+                            crate::stale::Outcome::Ended => {
+                                ended_one = true;
+                                crate::instance::forget(&account_paths.profile);
+                            }
+                            crate::stale::Outcome::Declined => return Err(Forwarded.into()),
+                            crate::stale::Outcome::Failed(message) => anyhow::bail!(message),
+                        }
+                    }
+                    Ok(crate::instance::Claim::Unresponsive { pid }) => {
+                        anyhow::bail!(
+                            "another Axion on this profile (process {pid:?}) still does not respond after the \
+                             unresponsive one was ended"
                         );
                     }
-                    Some(inbox)
-                }
-                Ok(crate::instance::Claim::Forwarded) => {
-                    // Whether the launcher gave a token decides how the window can come to the
-                    // front on Wayland (see `platform::activation`).
-                    tracing::info!(
-                        activation_token = request.token.is_some(),
-                        "Axion is already open on this profile; the URLs went to its window"
-                    );
-                    return Err(Forwarded.into());
-                }
-                Err(e) => {
-                    tracing::warn!("single instance unavailable: {e}");
-                    None
+                    Err(e) => {
+                        tracing::warn!("single instance unavailable: {e}");
+                        break None;
+                    }
                 }
             }
         } else {
@@ -505,7 +556,7 @@ impl Process {
         crate::spellcheck::write_custom_dictionary(&profile, &config.preferences.languages.custom_words);
         crate::logging::test_fail("cef")?;
         crate::logging::stage("starting Chromium (CEF)");
-        let mut engine = CefEngine::new(
+        let engine = CefEngine::new(
             device.clone(),
             queue.clone(),
             CefOptions {
@@ -568,8 +619,23 @@ impl Process {
                     })
                 }),
             },
-        )
-        .context("starting Chromium (CEF)")?;
+        );
+        let mut engine = match engine {
+            Ok(engine) => engine,
+            // A Chromium of an earlier Axion on this profile took the launch over: it shows it.
+            Err(axion_engine::EngineError::HandedOver) => {
+                tracing::info!("another Axion on this profile took the launch over (through Chromium)");
+                return Err(Forwarded.into());
+            }
+            // A process that is not this Axion's instance holds the profile (stuck in its
+            // shutdown, or its instance socket is gone): Chromium cannot start here.
+            Err(axion_engine::EngineError::ProfileInUse) => {
+                // Our claim goes first, so the next start can take the socket.
+                drop(single);
+                return Err(profile_in_use(&profile));
+            }
+            Err(e) => return Err(anyhow::Error::new(e).context("starting Chromium (CEF)")),
+        };
         crate::nwtrace::mark("new.cef_init");
         crate::logging::stage("Chromium ready");
         let https_state = crate::interstitial::HttpsState::new(

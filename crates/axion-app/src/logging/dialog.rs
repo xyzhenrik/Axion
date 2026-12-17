@@ -95,6 +95,98 @@ fn show(what: &str) {
     tracing::info!("error dialog: {outcome}");
 }
 
+/// Asks a yes/no question in a native dialog (the default answer is no). False when no dialog
+/// may or can be shown, so nothing is ever done without the user's answer.
+pub fn ask(text: &str) -> bool {
+    if !dialog_allowed() {
+        tracing::info!("no question dialog (a capture run, or AXION_NO_ERROR_DIALOG): answering no");
+        return false;
+    }
+    let yes = ask_native(text);
+    tracing::info!(yes, "question dialog answered");
+    yes
+}
+
+#[cfg(windows)]
+fn ask_native(text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    };
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let (text, title) = (wide(text), wide(TITLE));
+    // SAFETY: both buffers are NUL-terminated UTF-16 that outlive the call; no owner window.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
+        ) == IDYES
+    }
+}
+
+#[cfg(not(windows))]
+fn ask_native(text: &str) -> bool {
+    for (program, args) in question_commands(text) {
+        match std::process::Command::new(program).args(&args).stdin(std::process::Stdio::null()).spawn() {
+            Ok(mut child) => {
+                let started = std::time::Instant::now();
+                while started.elapsed() < TIMEOUT {
+                    match child.try_wait() {
+                        Ok(Some(status)) => return status.success(),
+                        Ok(None) => std::thread::park_timeout(Duration::from_millis(100)),
+                        Err(_) => return false,
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            Err(_) => continue,
+        }
+    }
+    false
+}
+
+/// The question programs to try, in order (exit status 0: yes).
+#[cfg(target_os = "macos")]
+fn question_commands(text: &str) -> Vec<(&'static str, Vec<String>)> {
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    vec![(
+        "osascript",
+        vec![
+            "-e".to_owned(),
+            format!(
+                "display dialog \"{escaped}\" with title \"{TITLE}\" buttons {{\"No\", \"Yes\"}} default button 1 cancel button 1 with icon caution"
+            ),
+        ],
+    )]
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn question_commands(text: &str) -> Vec<(&'static str, Vec<String>)> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+        return Vec::new();
+    }
+    vec![
+        (
+            "zenity",
+            vec![
+                "--question".to_owned(),
+                "--no-markup".to_owned(),
+                "--default-cancel".to_owned(),
+                format!("--title={TITLE}"),
+                format!("--text={text}"),
+                "--width=520".to_owned(),
+            ],
+        ),
+        (
+            "kdialog",
+            vec!["--title".to_owned(), TITLE.to_owned(), "--warningyesno".to_owned(), text.to_owned()],
+        ),
+    ]
+}
+
 #[cfg(windows)]
 fn native(text: &str) -> &'static str {
     use windows_sys::Win32::UI::WindowsAndMessaging::{

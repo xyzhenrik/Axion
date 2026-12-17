@@ -593,6 +593,14 @@ pub struct Frame {
 pub enum EngineError {
     #[error("the engine failed to initialize: {0}")]
     Init(String),
+    /// Another browser process holds the profile and did not take this launch over (Chromium's
+    /// `CEF_RESULT_CODE_PROFILE_IN_USE`): typically an Axion that hangs or is still shutting down.
+    #[error("the profile is in use by another Axion process that does not respond")]
+    ProfileInUse,
+    /// Another browser process holds the profile and took this launch's command line over
+    /// (Chromium's `CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED`): this process just ends.
+    #[error("another Axion process on this profile took the launch over")]
+    HandedOver,
     #[error("could not create a view: {0}")]
     CreateView(String),
 }

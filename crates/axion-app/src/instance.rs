@@ -24,6 +24,14 @@
 //! Launches racing each other are serialised by a lock file next to the socket, so one never
 //! removes the socket another has just bound.
 //!
+//! A running Axion that hangs: the socket is served by a thread of its own, which would go on
+//! answering while the window is frozen, and every later launch would hand its URLs to a dead
+//! window and end without a word. So the listener answers `ok` only once the main thread has
+//! shown a sign of life ([`beat`], every turn of the event loop) after the launch woke it;
+//! otherwise it answers `hung <pid>` and the launch offers to end that process
+//! ([`Claim::Unresponsive`], see `crate::stale`). While the instance quits it answers `closing`
+//! and the launch waits for the socket to go.
+//!
 //! More than one window: every window of an account is a window of its one process (see
 //! `browser/windows.rs`). A launch that asks for a window (`window 1`, `private 1`) is a request
 //! to the running Axion, which opens it in its process; with none running the launch becomes
@@ -31,8 +39,9 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axion_engine::cef::Waker;
 
@@ -40,9 +49,20 @@ use self::transport::{Listener as UnixListener, Stream as UnixStream};
 
 const HELLO: &str = "AXION-OPEN 1";
 const ANSWER: &str = "ok";
+/// The answer of an instance that is quitting: the launch waits for its socket to go.
+const ANSWER_CLOSING: &str = "closing";
+/// The answer of an instance whose main thread showed no sign of life: `hung <pid>`.
+const ANSWER_HUNG: &str = "hung";
 /// A connection that says nothing for this long is dropped, so one stuck client never blocks
-/// the listener; a client waits this long for the running window's answer.
+/// the listener.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the listener waits for the main thread to come round after a launch woke it. A
+/// start in progress beats at each of its stages, so this only has to cover the longest stage.
+const LIVENESS_WAIT: Duration = if cfg!(test) { Duration::from_millis(400) } else { Duration::from_secs(10) };
+/// How long a launch waits for the running window's answer (the liveness wait and some).
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a launch waits for a quitting instance to let go of the socket.
+const CLOSING_WAIT: Duration = Duration::from_secs(20);
 /// How long quitting waits for the listener to catch up with launches that just arrived.
 const BARRIER_TIMEOUT: Duration = Duration::from_millis(60);
 /// Most URLs one launch may hand over.
@@ -52,6 +72,15 @@ const MAX_LINE: u64 = 64 * 1024;
 /// Unix socket paths are limited to about 108 bytes.
 #[cfg(unix)]
 const MAX_SOCKET_PATH: usize = 100;
+
+/// Turns of the main thread's event loop (and stages of the start): the sign of life the
+/// listener waits for before it tells a launch that its URLs are taken.
+static BEATS: AtomicU64 = AtomicU64::new(0);
+
+/// The main thread is alive: called at every turn of the event loop and at each start stage.
+pub fn beat() {
+    BEATS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// What a launch asks the running window to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -349,6 +378,8 @@ fn socket_dir(_name: &str) -> io::Result<PathBuf> {
 pub struct Inbox {
     queue: Arc<Mutex<Vec<Request>>>,
     path: PathBuf,
+    /// The instance is quitting: launches are told to wait for the socket to go.
+    closing: Arc<AtomicBool>,
 }
 
 impl Inbox {
@@ -361,6 +392,7 @@ impl Inbox {
     /// launches that arrived while the window was closing. Call after the browser has shut down,
     /// so a launch in that time still found the socket and was answered.
     pub fn close_and_drain(self) -> Vec<String> {
+        self.closing();
         // The listener serves connections in order: once it has answered an empty request of
         // ours, every connection accepted before has been queued. Bounded, a stuck peer must
         // not hold the quit up.
@@ -379,6 +411,13 @@ impl Inbox {
             .flat_map(|r| r.urls)
             .filter(|u| crate::external_links::is_openable(u))
             .collect()
+    }
+
+    /// The instance starts to quit: from now on a launch waits for the socket to go instead of
+    /// handing its URLs over (its main thread no longer runs the event loop, so the liveness
+    /// check would take it for hung).
+    pub fn closing(&self) {
+        self.closing.store(true, Ordering::SeqCst);
     }
 
     /// A handle other threads add requests through (Chromium's relaunch hook).
@@ -406,6 +445,17 @@ pub enum Claim {
     Primary(Inbox),
     /// Another instance owns the profile and has the request; this process should exit.
     Forwarded,
+    /// Another instance owns the profile but does not respond (its main thread hangs, or it
+    /// does not answer at all): `pid` is its process, when known.
+    Unresponsive { pid: Option<u32> },
+}
+
+/// The running instance's answer to a launch.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Taken,
+    Closing,
+    Hung(Option<u32>),
 }
 
 /// Becomes the instance of `profile`, or hands `request` to the one that is.
@@ -423,15 +473,41 @@ pub fn claim_at(
     request: &Request,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> io::Result<Claim> {
+    claim_with(path, request, wake, &BEATS, CLOSING_WAIT)
+}
+
+/// [`claim_at`] with the sign of life and the wait for a quitting instance named (tests).
+fn claim_with(
+    path: &Path,
+    request: &Request,
+    wake: impl Fn() + Send + Sync + 'static,
+    beats: &'static AtomicU64,
+    closing_wait: Duration,
+) -> io::Result<Claim> {
     // One launch at a time decides who the instance is.
     let _lock = ClaimLock::take(path);
+    let closing_deadline = Instant::now() + closing_wait;
     // A few rounds: a stale socket is removed after a refusal, and an instance that is just
-    // quitting (socket gone between our bind and connect) leaves the socket to us.
-    for round in 0..4 {
+    // quitting (socket gone between our bind and connect) leaves the socket to us. A quitting
+    // instance (`closing`) is waited for apart from the rounds, up to `closing_wait`.
+    let mut round = 0;
+    loop {
         match UnixListener::bind(path) {
-            Ok(listener) => return Ok(Claim::Primary(listen(listener, path, wake))),
+            Ok(listener) => return Ok(Claim::Primary(listen(listener, path, wake, beats))),
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => match send(path, request) {
-                Ok(()) => return Ok(Claim::Forwarded),
+                Ok(Answer::Taken) => return Ok(Claim::Forwarded),
+                Ok(Answer::Hung(pid)) => {
+                    tracing::warn!(?pid, "the running Axion does not respond");
+                    return Ok(Claim::Unresponsive { pid: pid.or_else(|| endpoint_pid(path)) });
+                }
+                Ok(Answer::Closing) => {
+                    if Instant::now() >= closing_deadline {
+                        tracing::warn!("the running Axion has been quitting for too long");
+                        return Ok(Claim::Unresponsive { pid: endpoint_pid(path) });
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
                 Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
                     // Nobody listens: left behind by a process that died.
                     let _ = std::fs::remove_file(path);
@@ -439,12 +515,28 @@ pub fn claim_at(
                 Err(e) if round < 3 && is_transient(&e) => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
+                // Something accepts the connection but never answers: the whole process hangs.
+                Err(e) if is_transient(&e) => {
+                    tracing::warn!("the running Axion does not answer: {e}");
+                    return Ok(Claim::Unresponsive { pid: endpoint_pid(path) });
+                }
                 Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
         }
+        round += 1;
+        if round >= 4 {
+            return Err(io::Error::new(io::ErrorKind::AddrInUse, "could not take over the instance socket"));
+        }
     }
-    Err(io::Error::new(io::ErrorKind::AddrInUse, "could not take over the instance socket"))
+}
+
+/// Gives up the socket of an instance that was ended (`crate::stale`), so the next claim binds
+/// it. Only call once that process is gone.
+pub fn forget(profile: &Path) {
+    if let Ok(path) = socket_path(profile) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Errors of a busy or just-closing peer, worth another try.
@@ -484,29 +576,68 @@ impl ClaimLock {
     }
 }
 
-fn send(path: &Path, request: &Request) -> io::Result<()> {
+fn send(path: &Path, request: &Request) -> io::Result<Answer> {
     let mut stream = UnixStream::connect(path)?;
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     stream.write_all(encode(request).as_bytes())?;
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer)?;
-    if answer.trim() == ANSWER {
-        Ok(())
-    } else {
-        Err(io::Error::new(io::ErrorKind::InvalidData, "the running Axion did not accept the request"))
-    }
+    parse_answer(&answer).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "the running Axion did not accept the request")
+    })
 }
 
-fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + 'static) -> Inbox {
+fn parse_answer(line: &str) -> Option<Answer> {
+    let line = line.trim();
+    if line == ANSWER {
+        return Some(Answer::Taken);
+    }
+    if line == ANSWER_CLOSING {
+        return Some(Answer::Closing);
+    }
+    let rest = line.strip_prefix(ANSWER_HUNG)?;
+    Some(Answer::Hung(rest.trim().parse().ok()))
+}
+
+/// The process of the instance behind `path`, from its endpoint (Windows; on Unix the socket
+/// does not say).
+#[cfg(windows)]
+fn endpoint_pid(path: &Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok()?.split_whitespace().nth(2)?.parse().ok()
+}
+
+#[cfg(unix)]
+fn endpoint_pid(_path: &Path) -> Option<u32> {
+    None
+}
+
+fn listen(
+    listener: UnixListener,
+    path: &Path,
+    wake: impl Fn() + Send + Sync + 'static,
+    beats: &'static AtomicU64,
+) -> Inbox {
     let queue = Arc::new(Mutex::new(Vec::new()));
-    let inbox = Inbox { queue: queue.clone(), path: path.to_owned() };
+    let closing = Arc::new(AtomicBool::new(false));
+    let inbox = Inbox { queue: queue.clone(), path: path.to_owned(), closing: closing.clone() };
     let spawned = std::thread::Builder::new().name("instance-socket".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
-            // Queued before the launcher is answered: once it has `ok`, the URLs are ours.
             serve(stream, |request| {
+                if closing.load(Ordering::SeqCst) {
+                    return format!("{ANSWER_CLOSING}\n");
+                }
+                if !main_thread_alive(&wake, beats, &closing, LIVENESS_WAIT) {
+                    if closing.load(Ordering::SeqCst) {
+                        return format!("{ANSWER_CLOSING}\n");
+                    }
+                    tracing::warn!("a launch arrived but the main thread did not come round: answering hung");
+                    return format!("{ANSWER_HUNG} {}\n", std::process::id());
+                }
+                // Queued before the launcher is answered: once it has `ok`, the URLs are ours.
                 queue.lock().unwrap_or_else(PoisonError::into_inner).push(request);
                 wake();
+                format!("{ANSWER}\n")
             });
         }
     });
@@ -516,13 +647,30 @@ fn listen(listener: UnixListener, path: &Path, wake: impl Fn() + Send + Sync + '
     inbox
 }
 
-fn serve(stream: UnixStream, accept: impl FnOnce(Request)) -> Option<()> {
+/// Wakes the main thread and waits up to `limit` for it to [`beat`]. Stops early (false) when
+/// the instance starts to quit.
+fn main_thread_alive(wake: &impl Fn(), beats: &AtomicU64, closing: &AtomicBool, limit: Duration) -> bool {
+    let before = beats.load(Ordering::Relaxed);
+    wake();
+    let deadline = Instant::now() + limit;
+    loop {
+        if beats.load(Ordering::Relaxed) != before {
+            return true;
+        }
+        if closing.load(Ordering::SeqCst) || Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn serve(stream: UnixStream, answer: impl FnOnce(Request) -> String) -> Option<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(IO_TIMEOUT)).ok()?;
     let request = decode(&mut BufReader::new(&stream)).ok()??;
-    accept(request);
-    // The launching process can exit now.
-    (&stream).write_all(format!("{ANSWER}\n").as_bytes()).ok()
+    let line = answer(request);
+    // The launching process can exit (or act on a hung instance) now.
+    (&stream).write_all(line.as_bytes()).ok()
 }
 
 /// The local channel between launches: a Unix socket on Unix.
@@ -576,7 +724,8 @@ mod transport {
                         e
                     }
                 })?;
-            write!(file, "{} {secret}", inner.local_addr()?.port())?;
+            // The process id lets a later launch end this one if it hangs (`crate::stale`).
+            write!(file, "{} {secret} {}", inner.local_addr()?.port(), std::process::id())?;
             Ok(Self { inner, secret })
         }
 
@@ -601,10 +750,10 @@ mod transport {
     impl Stream {
         pub fn connect(path: &Path) -> io::Result<Self> {
             let text = std::fs::read_to_string(path)?;
-            let (port, secret) = text
-                .trim()
-                .split_once(' ')
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unreadable endpoint file"))?;
+            let mut parts = text.split_whitespace();
+            let (Some(port), Some(secret)) = (parts.next(), parts.next()) else {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "unreadable endpoint file"));
+            };
             let port: u16 = port.parse().map_err(|_| io::Error::new(io::ErrorKind::NotFound, "bad port"))?;
             let mut stream = TcpStream::connect_timeout(
                 &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
@@ -725,13 +874,15 @@ mod tests {
         let path = dir.path().join("i.sock");
         let woke = Arc::new(AtomicUsize::new(0));
         let counter = woke.clone();
+        // The main thread of the first comes round when woken.
         let first = match claim_at(&path, &Request::default(), move || {
             counter.fetch_add(1, Ordering::SeqCst);
+            beat();
         })
         .expect("first claim")
         {
             Claim::Primary(inbox) => inbox,
-            Claim::Forwarded => panic!("the first launch is the instance"),
+            _ => panic!("the first launch is the instance"),
         };
         let request = Request {
             urls: vec!["https://example.com/".into()],
@@ -785,6 +936,69 @@ mod tests {
         drop(UnixListener::bind(&path).expect("bind"));
         assert!(path.exists());
         assert!(matches!(claim_at(&path, &Request::default(), || {}).expect("claim"), Claim::Primary(_)));
+    }
+
+    #[test]
+    fn answers_are_read() {
+        assert_eq!(parse_answer("ok\n"), Some(Answer::Taken));
+        assert_eq!(parse_answer("closing\n"), Some(Answer::Closing));
+        assert_eq!(parse_answer("hung 4242\n"), Some(Answer::Hung(Some(4242))));
+        assert_eq!(parse_answer("hung\n"), Some(Answer::Hung(None)));
+        assert_eq!(parse_answer("what\n"), None);
+    }
+
+    #[test]
+    fn a_hung_instance_is_reported_not_fed() {
+        // Nobody ever beats: the first instance's main thread hangs.
+        static NEVER: AtomicU64 = AtomicU64::new(0);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("i.sock");
+        let first = match claim_with(&path, &Request::default(), || {}, &NEVER, CLOSING_WAIT).expect("first")
+        {
+            Claim::Primary(inbox) => inbox,
+            _ => panic!("the first launch is the instance"),
+        };
+        let request = Request { urls: vec!["https://example.com/".into()], ..Default::default() };
+        match claim_with(&path, &request, || {}, &NEVER, CLOSING_WAIT).expect("second") {
+            Claim::Unresponsive { pid } => {
+                assert_eq!(pid, Some(std::process::id()), "the hung one names itself")
+            }
+            _ => panic!("a hung instance must not take the launch"),
+        }
+        assert!(first.drain().is_empty(), "the URLs did not go to the hung window");
+    }
+
+    #[test]
+    fn a_quitting_instance_is_waited_for() {
+        static BEATING: AtomicU64 = AtomicU64::new(0);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("i.sock");
+        let first = match claim_with(
+            &path,
+            &Request::default(),
+            || {
+                BEATING.fetch_add(1, Ordering::Relaxed);
+            },
+            &BEATING,
+            CLOSING_WAIT,
+        )
+        .expect("first")
+        {
+            Claim::Primary(inbox) => inbox,
+            _ => panic!("the first launch is the instance"),
+        };
+        first.closing();
+        // Too slow to quit: reported once the wait is over.
+        let slow = claim_with(&path, &Request::default(), || {}, &BEATING, Duration::from_millis(300));
+        assert!(matches!(slow.expect("claim"), Claim::Unresponsive { .. }));
+        // Quits in time: the launch becomes the instance.
+        let quitter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(first);
+        });
+        let next = claim_with(&path, &Request::default(), || {}, &BEATING, Duration::from_secs(10));
+        quitter.join().expect("join");
+        assert!(matches!(next.expect("claim"), Claim::Primary(_)));
     }
 
     #[test]

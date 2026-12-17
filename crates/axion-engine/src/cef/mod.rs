@@ -591,6 +591,15 @@ impl CefEngine {
                     std::process::exit(0);
                 }
             }
+            // The profile's process singleton: another Chromium (an Axion that hangs, is still
+            // shutting down, or did not answer on Axion's own instance socket) holds it.
+            const PROFILE_IN_USE: i32 = 21;
+            const NORMAL_EXIT_PROCESS_NOTIFIED: i32 = 24;
+            match get_exit_code() {
+                PROFILE_IN_USE => return Err(EngineError::ProfileInUse),
+                NORMAL_EXIT_PROCESS_NOTIFIED => return Err(EngineError::HandedOver),
+                _ => {}
+            }
             return Err(EngineError::Init("cef_initialize returned an error; see the log above".into()));
         }
         tracing::info!(accelerated = options.accelerated, render_node = ?options.render_node, "Chromium ready");
