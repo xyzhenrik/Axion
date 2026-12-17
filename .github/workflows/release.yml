@@ -52,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build clang libclang-dev pkg-config libtss2-dev \
-            libwayland-dev libxkbcommon-dev libx11-dev squashfs-tools desktop-file-utils
+            libwayland-dev libxkbcommon-dev libx11-dev libglib2.0-dev squashfs-tools desktop-file-utils
 
       - uses: dtolnay/rust-toolchain@stable
 
