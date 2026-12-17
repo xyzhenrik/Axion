@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.2
+
+A fix release: an Axion that hangs no longer blocks every later start (Windows especially).
+
 ### Fixed
 
 - An Axion that hangs no longer blocks every later start. Before, a new start handed its links to the

@@ -92,6 +92,12 @@
   </requires>
 
   <releases>
+    <release version="0.9.2" date="2026-12-17">
+      <description>
+        <p>An Axion that hangs no longer blocks every later start: the new start offers to end the
+        frozen process and then opens normally, and quitting can no longer leave a process behind.</p>
+      </description>
+    </release>
     <release version="0.9.1" date="2026-12-16">
       <description>
         <p>Log files and a visible error when Axion cannot start (Windows especially), an error page
