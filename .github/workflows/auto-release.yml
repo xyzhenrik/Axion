@@ -1,0 +1,70 @@
+name: Auto release
+
+# A new version on main (Cargo.toml's workspace version) without its tag yet: sets the tag
+# `vX.Y.Z` on that commit and starts the Linux release (draft with AppImage and tarball) and the
+# unsigned macOS build (zip and dmg, attached to the same draft). The draft is published by hand.
+#
+# Tags pushed with the workflow token do not start other workflows, so the two builds are
+# started with `workflow_dispatch` (which the token may do). A version whose tag exists already
+# is left alone; a manual run can force the builds for it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - .github/workflows/auto-release.yml
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Start the builds even if the tag exists already'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # push the tag
+  actions: write # start the release workflows
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  tag-and-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: v
+        run: |
+          version="$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')"
+          [ -n "$version" ] || { echo "::error::no version in Cargo.toml"; exit 1; }
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "tag=v$version" >>"$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "exists=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Tag
+        if: steps.v.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+
+      - name: Start the builds
+        if: steps.v.outputs.exists == 'false' || inputs.force
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          gh workflow run release.yml --ref main -f tag="$TAG"
+          gh workflow run apple-release.yml --ref main -f version="$VERSION" -f release_tag="$TAG"
+          echo "started the release builds for $TAG"
