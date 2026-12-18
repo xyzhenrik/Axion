@@ -41,6 +41,8 @@
         @ObservationIgnored private var browsers: [WeakBrowser] = []
         /// Download progress on the Lock Screen and in the Dynamic Island.
         @ObservationIgnored private var downloadActivity: DownloadLiveActivity?
+        /// `appearance.icon_follows_dark_mode`: the windows report their interface style to it.
+        @ObservationIgnored let iconSwitcher = AppIconSwitcher()
 
         /// Reads the launch arguments and opens the profile.
         public static func launch() -> MobileSession {
@@ -154,6 +156,8 @@
         /// `home.fetch_missing_site_icons` (the desktop's key): may icons of sites not visited
         /// yet be fetched.
         private func applyIconSetting() {
+            iconSwitcher.update(
+                follows: settings.value("appearance.icon_follows_dark_mode")?.boolValue ?? true)
             FaviconStore.shared.fetchesUnvisitedSites =
                 settings.value("home.fetch_missing_site_icons")?.boolValue ?? true
         }

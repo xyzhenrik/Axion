@@ -133,6 +133,7 @@ Core: `crates/axion-store` (`downloads` table, migration 24) and `crates/axion-f
 | `downloads.notify_when_finished` | new key (default on): local notification when a download finishes or fails |
 | `privacy.lock_private_with_device`, `privacy.lock_private_after_minutes` | new keys (default off, 0): private tabs and their overview cards are covered until Face ID / Touch ID / passcode (Mac: Touch ID or account password); also covered in the app switcher; relocks on entering the private set and after N minutes in the background |
 | `downloads.live_activity` | new key (default on, iPhone and iPad only): download progress as a Live Activity on the Lock Screen and in the Dynamic Island; updates only while the app runs. Hidden on the Mac |
+| `appearance.icon_follows_dark_mode` | new key (default on, iPhone and iPad only): the app sets its alternate icon `AppIconDark` in Dark Mode and the primary icon in Light Mode while it is open; iOS shows a notice at each change. Hidden on the Mac |
 | `downloads.show_site_icons`, `downloads.drag_out`, `downloads.finish_watchdog_seconds` | not used |
 | `pdf.viewer = download` | PDFs are saved instead of shown |
 

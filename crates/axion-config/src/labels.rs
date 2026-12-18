@@ -366,6 +366,13 @@ fn build() -> Vec<KeyLabel> {
             ])
             // The Apple apps always follow the system appearance.
             .desktop_only(),
+        // iPhone and iPad: the app's alternate icon follows Dark Mode (iOS announces each change).
+        row(
+            "appearance.icon_follows_dark_mode",
+            "appearance",
+            "",
+            tr_mark("Dark app icon in Dark Mode (iOS shows a notice at each change)"),
+        ),
         row("glass.style", "appearance", "", tr_mark("Effects"))
             .choices(vec![
                 choice(GlassStyle::Liquid, tr_mark("Liquid Glass")),
@@ -931,6 +938,7 @@ pub const MOBILE_ONLY: &[&str] = &[
     "layout.phone_bar_restore_distance",
     "layout.phone_bar_top_zone",
     "downloads.live_activity",
+    "appearance.icon_follows_dark_mode",
 ];
 
 /// Keys the iPhone and iPad apps do not use (the Mac app does).
