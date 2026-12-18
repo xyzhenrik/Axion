@@ -12,6 +12,10 @@ struct HistoryView: View {
 
     @State private var query = ""
     @State private var clearing = false
+    /// Only today is open; older days open on a tap (all matching days open while searching).
+    @State private var expansion = HistoryDayExpansion()
+
+    private var searching: Bool { ListFilter.isSearching(query) }
 
     var body: some View {
         let sections = HistoryGrouping.sections(model.historyEntries)
@@ -29,16 +33,25 @@ struct HistoryView: View {
             } else {
                 List {
                     ForEach(sections) { section in
-                        Section(title(of: section.day)) {
+                        DisclosureGroup(isExpanded: expandedBinding(section.day)) {
                             ForEach(section.entries) { entry in
                                 row(entry.item)
                             }
+                        } label: {
+                            HStack {
+                                Text(title(of: section.day)).font(.headline)
+                                Spacer(minLength: 8)
+                                Text(String(section.entries.count))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }
             }
         }
-        .searchable(text: $query, prompt: Text(t("Search History")))
+        .listSearchable(text: $query, prompt: t("Search History"))
         .onChange(of: query) {
             model.loadHistory(query: query.trimmingCharacters(in: .whitespaces))
         }
@@ -60,6 +73,12 @@ struct HistoryView: View {
         } message: {
             Text(t("Choose how far back the history is cleared."))
         }
+    }
+
+    private func expandedBinding(_ day: Date) -> Binding<Bool> {
+        Binding(
+            get: { expansion.isExpanded(day, searching: searching) },
+            set: { expansion.set($0, day: day, searching: searching) })
     }
 
     private func title(of day: Date) -> String {

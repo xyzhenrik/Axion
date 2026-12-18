@@ -47,7 +47,9 @@ public struct ShieldsPanel: View {
             if let openSettings {
                 Button(t("Shields Settings…")) {
                     dismiss()
-                    openSettings()
+                    // Settings at Privacy & Shields (the window handles `requestedSettings`);
+                    // `openSettings` only says that this screen has a way to Settings.
+                    model.openSettings(pane: .privacy, key: "shields.default_level")
                 }
                 #if os(macOS)
                     .buttonStyle(.link)

@@ -288,7 +288,7 @@ public struct PasswordsView: View {
                 }
             }
         }
-        .searchable(text: $store.query, prompt: t("Search Passwords"))
+        .listSearchable(text: $store.query, prompt: t("Search Passwords"))
         // On the list, not next to the importer: SwiftUI keeps one file panel per view.
         .fileExporter(
             isPresented: $savesExport, document: exportDocument, contentType: .json,

@@ -62,6 +62,26 @@ public struct SettingsPane: View {
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            form
+                .onAppear { scrollToFocus(proxy) }
+                .onChange(of: model.focusKey) { scrollToFocus(proxy) }
+        }
+    }
+
+    /// An in-app link named a key: scroll to its row (once the pane has laid out) and let the
+    /// highlight fade after a moment.
+    private func scrollToFocus(_ proxy: ScrollViewProxy) {
+        guard let key = model.focusKey else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            withAnimation { proxy.scrollTo(key, anchor: .center) }
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if model.focusKey == key { withAnimation { model.focusKey = nil } }
+        }
+    }
+
+    private var form: some View {
         Form {
             if let error = model.storeError {
                 Section {
@@ -160,7 +180,10 @@ struct SettingRow: View {
     @Environment(\.localizer) private var t
 
     var body: some View {
+        let highlight: Color? = model.focusKey == entry.key ? Color.accentColor.opacity(0.18) : nil
         row
+            .id(entry.key)
+            .listRowBackground(highlight)
             .disabled(!model.isWritable)
             .help(entry.key)
             .contextMenu {
@@ -170,7 +193,13 @@ struct SettingRow: View {
     }
 
     private var label: String {
-        entry.labeled ? t(entry.label) : entry.label
+        #if os(macOS)
+            // The schema's label names Face ID; the Mac asks for Touch ID or the account password.
+            if entry.key == "privacy.lock_private_with_device" {
+                return t("Lock Private Tabs with Touch ID or Password")
+            }
+        #endif
+        return entry.labeled ? t(entry.label) : entry.label
     }
 
     @ViewBuilder

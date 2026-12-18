@@ -1648,6 +1648,9 @@
 "HTTPS" = "HTTPS"
 "Install from the Chrome Web Store" = "Aus dem Chrome Web Store installieren"
 "Lock private tabs" = "Private Tabs sperren"
+"Lock Private Tabs with Face ID" = "Private Tabs mit Face ID sperren"
+"Lock Private Tabs with Touch ID or Password" = "Private Tabs mit Touch ID oder Passwort sperren"
+"Lock again after (minutes in the background)" = "Erneut sperren nach (Minuten im Hintergrund)"
 "Remove All" = "Alle entfernen"
 "Remove cookies and website data when Axion quits" = "Cookies und Websitedaten beim Beenden von Axion entfernen"
 "Remove tracking from links" = "Tracking aus Links entfernen"
@@ -2888,3 +2891,19 @@
 "Cached Images and Files" = "Zwischengespeicherte Bilder und Dateien"
 "Download List" = "Downloadliste"
 "Bookmarks, passwords and settings are kept." = "Lesezeichen, Passwörter und Einstellungen bleiben erhalten."
+
+# apple/Sources/AxionUI/QuickAccessView.swift, BrowsingDataViews.swift, WebsiteSettingsView.swift (list search, Settings links)
+"Search Reading List" = "Leseliste durchsuchen"
+"Search Playlist" = "Playlist durchsuchen"
+"Search Downloads" = "Downloads durchsuchen"
+"Search Website Data" = "Websitedaten durchsuchen"
+"Website Defaults in Settings…" = "Website-Standards in den Einstellungen …"
+"Download Settings…" = "Download-Einstellungen …"
+"Password Settings…" = "Passwort-Einstellungen …"
+
+# apple/Sources/AxionUI/PrivateLockCover.swift
+"Private Tabs Are Locked" = "Private Tabs sind gesperrt"
+"Unlock to see your private tabs." = "Entsperre, um deine privaten Tabs zu sehen."
+"Set a device passcode to unlock private tabs." = "Lege einen Gerätecode fest, um private Tabs zu entsperren."
+"Unlock your private tabs." = "Private Tabs entsperren."
+"Show Normal Tabs" = "Normale Tabs zeigen"

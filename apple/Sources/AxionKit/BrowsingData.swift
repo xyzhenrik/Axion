@@ -131,9 +131,7 @@ public struct WebsiteDataSite: Identifiable, Hashable, Sendable {
 
     /// Sites matching a search text (name contains it, case and diacritics ignored).
     public static func filter(_ sites: [WebsiteDataSite], search: String) -> [WebsiteDataSite] {
-        let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return sites }
-        return sites.filter { $0.name.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        ListFilter.filter(sites, query: search) { [$0.name] }
     }
 }
 

@@ -30,14 +30,25 @@
                         }
                     }
             }
+            // A link asked for a pane while the sheet is open (or just opened it).
+            .onChange(of: session.settings.requestedPaneID) { pushRequestedPane() }
             .onAppear {
                 session.settings.reloadFromDisk()
+                pushRequestedPane()
                 if path.isEmpty, let id = session.options.settingsPane,
                     session.settings.sections.contains(where: { $0.id == id })
                 {
                     path = [id]
                 }
             }
+        }
+    }
+
+    extension MobileSettingsView {
+        fileprivate func pushRequestedPane() {
+            guard let id = session.settings.requestedPaneID else { return }
+            session.settings.requestedPaneID = nil
+            path = [id]
         }
     }
 
@@ -63,7 +74,7 @@
                 }
             }
             .listStyle(.insetGrouped)
-            .searchable(text: $model.searchText, prompt: t("Search"))
+            .listSearchable(text: $model.searchText, prompt: t("Search"))
         }
     }
 #endif

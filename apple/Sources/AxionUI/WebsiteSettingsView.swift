@@ -25,8 +25,7 @@ public struct WebsiteSettingsView: View {
                 if let site = model.websiteSettingsSite {
                     form(site: site)
                 } else {
-                    ContentUnavailableView(
-                        t("Open a website to change its settings."), systemImage: "slider.horizontal.3")
+                    siteList
                 }
             }
             .navigationTitle(t("Website Settings"))
@@ -42,6 +41,34 @@ public struct WebsiteSettingsView: View {
         #if os(macOS)
             .frame(minWidth: 380, idealWidth: 420, minHeight: 460)
         #endif
+    }
+
+    @State private var query = ""
+
+    /// Without an open page: the sites that have settings of their own, searchable; Reset
+    /// Website forgets one.
+    @ViewBuilder
+    private var siteList: some View {
+        let all = model.appleSettings.sites.configuredHosts()
+        let shown = model.appleSettings.sites.configuredHosts(matching: query)
+        Group {
+            if all.isEmpty {
+                ContentUnavailableView(
+                    t("Open a website to change its settings."), systemImage: "slider.horizontal.3")
+            } else if shown.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                List(shown, id: \.self) { site in
+                    Text(site)
+                        .swipeActions {
+                            Button(t("Reset Website"), role: .destructive) {
+                                model.appleSettings.reset(site: site, origins: ["https://\(site)", "http://\(site)"])
+                            }
+                        }
+                }
+            }
+        }
+        .listSearchable(text: $query, prompt: t("Search Websites"))
     }
 
     private func overrides(_ site: String) -> SiteOverrides {
@@ -82,6 +109,10 @@ public struct WebsiteSettingsView: View {
                 permission(t("Location"), .geolocation, own)
             }
             Section {
+                Button(t("Website Defaults in Settings…")) {
+                    dismiss()
+                    model.openSettings(pane: .websites)
+                }
                 Button(t("Reset Website"), role: .destructive) {
                     model.appleSettings.reset(site: site, origins: origins(of: site))
                     model.websiteSettingNeedsReload()

@@ -137,12 +137,8 @@ public struct BookmarkTree: Sendable, Equatable {
     /// The bookmarks whose title, address or folder has every word of `query` (any case), in
     /// their order. An empty query matches nothing.
     public func search(_ query: String) -> [Bookmark] {
-        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return [] }
-        return bookmarks.filter { bookmark in
-            let haystack = [bookmark.title, bookmark.url, bookmark.folderPath].joined(separator: "\n")
-            return words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
+        guard ListFilter.isSearching(query) else { return [] }
+        return ListFilter.filter(bookmarks, query: query) { [$0.title, $0.url, $0.folderPath] }
     }
 }
 

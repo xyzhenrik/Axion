@@ -168,6 +168,12 @@ public final class BrowserModel {
     /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
     /// the sidebar takes it (sets it to nil) when it opens the panel.
     public var requestedPanel: QuickAccessPanel? = nil
+    /// A Settings link was tapped (`openSettings(pane:key:)`); the window opens Settings at it
+    /// and sets this to nil.
+    public var requestedSettings: SettingsDestination? = nil
+    /// The private tabs' lock (`privacy.lock_private_with_device`): Face ID, Touch ID or the
+    /// passcode before private tabs are shown.
+    public let privateLock: PrivateLock
     /// The password vault (Quick Access › Passwords): one per profile, shared by the windows.
     public var vault: VaultStore? = nil
     /// Saved logins in web pages (AutoFill): the app makes it with the vault; tabs created
@@ -284,7 +290,8 @@ public final class BrowserModel {
     public init(
         profile: AxionProfile?, searchTemplate: String = AddressInput.defaultSearchTemplate,
         makeHost: (@MainActor () -> any PageHost)? = nil,
-        makePrivateHost: (@MainActor () -> any PageHost)? = nil
+        makePrivateHost: (@MainActor () -> any PageHost)? = nil,
+        privateLockAuthenticator: any DeviceAuthenticator = LocalDeviceAuthenticator()
     ) {
         self.profile = profile
         self.searchTemplate = searchTemplate
@@ -294,6 +301,13 @@ public final class BrowserModel {
         downloadsController = downloads
         let appearance = AppleSettingsController.controller(for: profile)
         appleSettings = appearance
+        privateLock = PrivateLock(
+            settings: { [weak appearance] in
+                let settings = appearance?.settings
+                return PrivateLockSettings(
+                    enabled: settings?.locksPrivateTabs ?? false, afterMinutes: settings?.lockPrivateAfterMinutes ?? 0)
+            },
+            authenticator: privateLockAuthenticator)
         let data = WebsiteDataManager(profileDirectory: profile?.profileDirectory)
         websiteData = data
         let normalFactory: @MainActor () -> any PageHost =
@@ -354,6 +368,7 @@ public final class BrowserModel {
     /// Selects a tab; one of another set shows that set.
     public func select(_ id: UUID) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        if tab.tabSet == .privateTabs, shownSet != .privateTabs { privateLock.enterPrivateSet() }
         shownSet = tab.tabSet
         setSelection(id)
         syncAddress()
@@ -383,6 +398,7 @@ public final class BrowserModel {
     /// without tabs gets a new one.
     public func show(_ set: TabSet) {
         foldedSets.remove(set)
+        if set == .privateTabs, shownSet != .privateTabs { privateLock.enterPrivateSet() }
         shownSet = set
         let inSet = members(of: set)
         if inSet.isEmpty {
@@ -415,6 +431,7 @@ public final class BrowserModel {
 
     /// A new private tab, shown.
     public func newPrivateTab() {
+        if shownSet != .privateTabs { privateLock.enterPrivateSet() }
         shownSet = .privateTabs
         newTab()
     }

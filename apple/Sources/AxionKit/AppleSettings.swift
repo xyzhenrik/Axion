@@ -77,6 +77,13 @@ public struct AppleSettings: Equatable, Sendable {
     /// (removed at the next start, which no page can tell apart).
     public var clearsWebsiteDataOnQuit = false
 
+    /// `privacy.lock_private_with_device`: private tabs need Face ID, Touch ID or the device
+    /// passcode (the account password on the Mac) to be shown (`PrivateLock`).
+    public var locksPrivateTabs = false
+    /// `privacy.lock_private_after_minutes`: how long the app may be in the background before
+    /// the private tabs lock again (0: whenever it was in the background).
+    public var lockPrivateAfterMinutes = 0
+
     // Advanced
     /// `devtools.enabled`: pages can be inspected (Safari's Develop menu).
     public var developerTools = true
@@ -114,6 +121,8 @@ public struct AppleSettings: Equatable, Sendable {
         darkPages = bool("preferences.accessibility.force_dark", darkPages)
         opensLinksInBackground = bool("tabs.open_links_in_background", opensLinksInBackground)
         navigationTimeout = max(number("network.navigation_timeout_seconds", navigationTimeout), 0)
+        locksPrivateTabs = bool("privacy.lock_private_with_device", locksPrivateTabs)
+        lockPrivateAfterMinutes = Int(max(number("privacy.lock_private_after_minutes", 0), 0).rounded())
         swipeNavigation = bool("input.swipe_navigation", swipeNavigation)
         pinchZoom = bool("input.pinch_zoom", pinchZoom)
         suggestHistory = bool("address.suggest_history", suggestHistory)
