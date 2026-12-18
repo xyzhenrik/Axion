@@ -131,8 +131,10 @@ private struct PageDialogsOverlay: View {
     let model: BrowserModel
 
     var body: some View {
-        if model.selectedTab?.isStartPage == false, let center = (model.selectedHost as? any PageUIHost)?.dialogs {
-            PageDialogsView(center: center)
+        ZStack {
+            if model.selectedTab?.isStartPage == false, let center = (model.selectedHost as? any PageUIHost)?.dialogs {
+                PageDialogsView(center: center)
+            }
         }
         // Saved logins and "Save Password?": above the keyboard on iOS, at the top on the Mac.
         .overlay(alignment: Self.autofillAlignment) {
