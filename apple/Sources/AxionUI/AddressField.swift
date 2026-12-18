@@ -67,7 +67,8 @@ public struct AddressField: View {
         self.collapsesToHost = collapsesToHost
     }
 
-    public var body: some View {
+    /// The field itself (icons, editor, buttons) and its capsule; `body` adds the events.
+    private var chrome: some View {
         HStack(spacing: 6) {
             if let speaker = icons.speaker { speakerButton(speaker) }
             leadingIcon
@@ -130,8 +131,15 @@ public struct AddressField: View {
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
         }
-        .frame(minWidth: fillsWidth ? nil : (width ?? 240), idealWidth: fillsWidth ? nil : (width ?? 520),
-            maxWidth: fillsWidth ? CGFloat.infinity : (width ?? 680))
+        .frame(minWidth: minFieldWidth, idealWidth: idealFieldWidth, maxWidth: maxFieldWidth)
+    }
+
+    private var minFieldWidth: CGFloat? { fillsWidth ? nil : (width ?? 240) }
+    private var idealFieldWidth: CGFloat? { fillsWidth ? nil : (width ?? 520) }
+    private var maxFieldWidth: CGFloat? { fillsWidth ? CGFloat.infinity : (width ?? 680) }
+
+    public var body: some View {
+        chrome
         .onChange(of: model.addressFocusRequest) {
             focused = true
         }

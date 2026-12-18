@@ -97,38 +97,6 @@ public struct QuickAccessView: View {
         case .readingList:
             readingListContent
                 .listSearchable(text: $query, prompt: t("Search Reading List"))
-        case .history: t("History")
-        case .playlist: t("Playlist")
-        case .downloads: t("Downloads")
-        case .passwords: t("Passwords")
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch kind {
-        case .bookmarks:
-            BookmarksView(model: model, dismiss: dismiss)
-        case .readingList:
-            if model.readingList.isEmpty {
-                empty(t("Nothing here yet"), "eyeglasses", nil)
-            } else {
-                // As on the desktop: the unread pages first, then the read ones.
-                let unread = model.readingList.filter { !$0.isRead }
-                let read = model.readingList.filter(\.isRead)
-                List {
-                    if !unread.isEmpty {
-                        Section(read.isEmpty ? "" : t("Unread")) {
-                            ForEach(unread) { readingRow($0) }
-                        }
-                    }
-                    if !read.isEmpty {
-                        Section(unread.isEmpty ? "" : t("Read")) {
-                            ForEach(read) { readingRow($0) }
-                        }
-                    }
-                }
-            }
         case .history:
             HistoryView(model: model, dismiss: dismiss)
         case .playlist:
