@@ -250,7 +250,7 @@ private struct SiteTiles: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             // One container per row group so neighbouring glass plates blend correctly. The grid
             // is left-aligned (a single tile sits at the leading edge, as on the home screen).
-            GlassEffectContainer(spacing: spacing) {
+            GlassEffectContainer(spacing: 2) {
                 LazyVGrid(
                     columns: Array(
                         repeating: GridItem(.fixed(cell), spacing: spacing), count: max(1, min(columns, shown))),
