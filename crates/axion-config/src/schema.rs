@@ -1126,6 +1126,9 @@ pub struct Layout {
     pub toolbar_cell_width: f32,
     /// Tabs in their own row under the address bar, or in one compact row with it.
     pub tab_bar: TabBarStyle,
+    /// The iPhone's bottom bar: one compact capsule, or Safari's large bar (the address on its
+    /// own capsule with a row of buttons below it). Only the Apple apps use it.
+    pub phone_bar_style: PhoneBarStyle,
     /// Separate tab bar: the row of tabs is hidden while exactly one tab is open and there are
     /// no tab groups or pinned tabs (like Safari); it comes back with the second tab.
     pub hide_single_tab_bar: bool,
@@ -1171,6 +1174,17 @@ pub enum TabBarStyle {
     Compact,
 }
 
+/// The iPhone's bottom bar (Safari on iOS 26 has both).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PhoneBarStyle {
+    /// One capsule with the address and the toolbar icons (the default).
+    #[default]
+    Compact,
+    /// The address in a capsule on top and a full row of buttons below it.
+    Large,
+}
+
 impl Default for Layout {
     fn default() -> Self {
         Self {
@@ -1210,6 +1224,7 @@ impl Default for Layout {
             capsule_gap: 9.0,
             toolbar_cell_width: 42.0,
             tab_bar: TabBarStyle::Separate,
+            phone_bar_style: PhoneBarStyle::Compact,
             hide_single_tab_bar: true,
             tab_group_name_max_width: 120.0,
             fullscreen_reveal_chrome: true,
@@ -2086,6 +2101,18 @@ pub struct Address {
     /// A private window suggests history, downloads, the reading list and the playlist too.
     /// Off, it shows bookmarks and its own open tabs only.
     pub private_suggest_history: bool,
+    /// Remember what was searched for and list it ("Recent Searches") when the field is tapped
+    /// (the Apple apps). Off: nothing is saved and the list is hidden.
+    pub recent_searches: bool,
+    /// The most searches remembered (the oldest go first).
+    pub recent_searches_max: u32,
+    /// A microphone button in the address field and the start page's search field to speak a
+    /// search (the Apple apps, with the system's speech recognition).
+    pub voice_input: bool,
+    /// Voice search ends after this many seconds of silence once words were heard.
+    pub voice_silence_seconds: f32,
+    /// Voice search gives up after this many seconds if nothing was said.
+    pub voice_start_timeout_seconds: f32,
 }
 
 impl Default for Address {
@@ -2102,6 +2129,11 @@ impl Default for Address {
             suggest_playlist: true,
             suggest_settings: true,
             private_suggest_history: false,
+            recent_searches: true,
+            recent_searches_max: 25,
+            voice_input: true,
+            voice_silence_seconds: 1.5,
+            voice_start_timeout_seconds: 6.0,
         }
     }
 }

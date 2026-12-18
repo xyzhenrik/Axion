@@ -2704,3 +2704,23 @@
 
 # apple/Sources/AxionUI/StartPageEditor.swift
 "Random Landscape" = "Zufällige Landschaft"
+
+# apple/Sources/AxionUI/AddressField.swift
+"Clear All" = "Alle löschen"
+"Edit Search" = "Suche bearbeiten"
+"Microphone access is off for Axion. Turn it on in the Privacy & Security settings." = "Der Mikrofonzugriff ist für Axion ausgeschaltet. Schalte ihn in den Einstellungen unter „Datenschutz & Sicherheit“ ein."
+"Recent Searches" = "Letzte Suchanfragen"
+"Recently Visited" = "Zuletzt besucht"
+"Speech recognition is off for Axion. Turn it on in the Privacy & Security settings." = "Die Spracherkennung ist für Axion ausgeschaltet. Schalte sie in den Einstellungen unter „Datenschutz & Sicherheit“ ein."
+"Stop Listening" = "Zuhören beenden"
+"Voice Search" = "Sprachsuche"
+"Voice search is not available right now." = "Die Sprachsuche ist gerade nicht verfügbar."
+
+# crates/axion-config/src/labels.rs
+"Large" = "Groß"
+"Microphone button for voice search" = "Mikrofon-Taste für die Sprachsuche"
+"Recent searches remembered" = "Gemerkte letzte Suchanfragen"
+"Remember recent searches" = "Letzte Suchanfragen merken"
+"Voice search stops after silence of" = "Sprachsuche endet nach Stille von"
+"Voice search waits for speech for" = "Sprachsuche wartet auf Sprache für"
+"iPhone toolbar" = "iPhone-Symbolleiste"

@@ -39,7 +39,8 @@ targets:
       # The app icon (asset catalog set AppIcon, made by scripts/make-app-icon.sh).
       - path: ../AppIcon/Assets.xcassets
         buildPhase: resources
-      # en.lproj / de.lproj InfoPlist.strings: the Face ID prompt's purpose string, translated.
+      # en.lproj / de.lproj InfoPlist.strings: the Face ID, microphone and speech recognition purpose
+      # strings, translated.
       - path: Resources
         buildPhase: resources
     # An explicit Info.plist (written by XcodeGen, not committed): with GENERATE_INFOPLIST_FILE
@@ -58,6 +59,10 @@ targets:
         # The passwords unlock with Face ID (else the passcode): the system shows this the first
         # time. English here; Resources/<lang>.lproj/InfoPlist.strings translates it.
         NSFaceIDUsageDescription: Axion uses Face ID to unlock your saved passwords.
+        # Voice search in the address field: the microphone and the system's speech recognition
+        # (on-device where the language supports it). Translated in Resources/<lang>.lproj.
+        NSMicrophoneUsageDescription: Axion uses the microphone to hear what you want to search for.
+        NSSpeechRecognitionUsageDescription: Axion turns what you say into text for voice search.
         CFBundleAllowMixedLocalizations: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

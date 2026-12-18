@@ -1,0 +1,449 @@
+import AxionKit
+import AxionUI
+import Foundation
+import XCTest
+
+// The address field's logic: the suggestion list (recent searches, visited sites, hits), the
+// settings it reads, the remembered searches in the profile, and voice search with a fake
+// recogniser.
+
+private func site(_ kind: HitKind, _ title: String, _ url: String) -> SearchResult {
+    SearchResult(kind: kind, title: title, url: url, detail: "", score: 1)
+}
+
+private func visit(_ title: String, _ url: String) -> HistoryItem {
+    HistoryItem(url: url, title: title, visitCount: 1, lastVisit: Date())
+}
+
+final class SuggestionPlanTests: XCTestCase {
+    private let options = AddressBarOptions()
+
+    func testEmptyFieldListsRecentSearchesThenRecentlyVisited() {
+        let plan = SuggestionPlan.make(
+            query: "  ", recents: ["rust", "swift"], hits: [],
+            history: [visit("Example", "https://example.org/"), visit("Docs", "https://docs.rs/")],
+            options: options)
+        XCTAssertEqual(plan.sections.map(\.kind), [.recentSearches, .recentlyVisited])
+        XCTAssertEqual(plan.sections[0].rows, [.recentSearch("rust"), .recentSearch("swift")])
+        XCTAssertEqual(plan.sections[1].rows.count, 2)
+        if case .site(let hit) = plan.sections[1].rows[0] {
+            XCTAssertEqual(hit.url, "https://example.org/")
+        } else {
+            XCTFail("a visited site is a site row")
+        }
+    }
+
+    func testRecentSearchesRespectTheSettingAndTheCap() {
+        var off = options
+        off.recentSearches = false
+        let plan = SuggestionPlan.make(query: "", recents: ["a", "b"], hits: [], history: [], options: off)
+        XCTAssertTrue(plan.isEmpty)
+
+        var capped = options
+        capped.recentSearchesMax = 1
+        let one = SuggestionPlan.make(query: "", recents: ["a", "b"], hits: [], history: [], options: capped)
+        XCTAssertEqual(one.sections.first?.rows, [.recentSearch("a")])
+    }
+
+    func testRecentlyVisitedIsLimitedToTheSectionSize() {
+        var narrow = options
+        narrow.suggestPerSection = 1
+        let plan = SuggestionPlan.make(
+            query: "", recents: [], hits: [],
+            history: [visit("A", "https://a.example/"), visit("B", "https://b.example/")], options: narrow)
+        XCTAssertEqual(plan.sections.first?.rows.count, 1)
+    }
+
+    func testTypedTextOffersSearchMatchingRecentsAndHits() {
+        let hits = [
+            site(.bookmark, "Rust docs", "https://doc.rust-lang.org/"),
+            site(.bookmark, "Rust blog", "https://blog.rust-lang.org/"),
+            site(.history, "Rust forum", "https://users.rust-lang.org/"),
+        ]
+        let plan = SuggestionPlan.make(
+            query: "rust", recents: ["rust lang", "swift", "RUST"], hits: hits, history: [], options: options)
+        XCTAssertEqual(plan.sections.map(\.kind), [.searchFor, .recentSearches, .topHit, .bookmarks, .history])
+        XCTAssertEqual(plan.sections[0].rows, [.search("rust")])
+        // The exact repeat (any case) is not offered again; the unrelated one is dropped.
+        XCTAssertEqual(plan.sections[1].rows, [.recentSearch("rust lang")])
+        XCTAssertEqual(plan.sections[2].rows, [.site(hits[0])])
+        XCTAssertEqual(plan.sections[3].rows, [.site(hits[1])])
+        XCTAssertEqual(plan.sections[4].rows, [.site(hits[2])])
+    }
+
+    func testAnAddressHasNoSearchRow() {
+        let plan = SuggestionPlan.make(
+            query: "example.org", recents: [], hits: [site(.history, "Example", "https://example.org/")],
+            history: [], options: options)
+        XCTAssertEqual(plan.sections.map(\.kind), [.topHit])
+    }
+
+    func testRowIdsAreUnique() {
+        let plan = SuggestionPlan.make(
+            query: "a", recents: ["ab"], hits: [site(.history, "A", "https://a.example/")], history: [],
+            options: options)
+        let ids = plan.sections.flatMap(\.rows).map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count)
+    }
+}
+
+final class AddressBarOptionsTests: XCTestCase {
+    func testDefaultsMatchTheSchema() {
+        let options = AddressBarOptions()
+        XCTAssertTrue(options.recentSearches)
+        XCTAssertEqual(options.recentSearchesMax, 25)
+        XCTAssertTrue(options.voiceInput)
+        XCTAssertEqual(options.phoneBarStyle, .compact)
+    }
+
+    func testReadsTheKeys() {
+        let values: [String: SchemaValue] = [
+            "address.recent_searches": .bool(false),
+            "address.recent_searches_max": .int(5),
+            "address.suggest_per_section": .int(2),
+            "address.voice_input": .bool(false),
+            "address.voice_silence_seconds": .float(2.5),
+            "address.voice_start_timeout_seconds": .int(9),
+            "layout.phone_bar_style": .string("large"),
+        ]
+        let options = AddressBarOptions { values[$0] }
+        XCTAssertFalse(options.recentSearches)
+        XCTAssertEqual(options.recentSearchesMax, 5)
+        XCTAssertEqual(options.suggestPerSection, 2)
+        XCTAssertFalse(options.voiceInput)
+        XCTAssertEqual(options.voiceSilence, 2.5)
+        XCTAssertEqual(options.voiceStartTimeout, 9)
+        XCTAssertEqual(options.phoneBarStyle, .large)
+    }
+
+    func testMissingOrUnknownValuesKeepTheDefaults() {
+        let options = AddressBarOptions { $0 == "layout.phone_bar_style" ? .string("huge") : nil }
+        XCTAssertEqual(options, AddressBarOptions())
+        XCTAssertEqual(PhoneBarStyle(setting: nil), .compact)
+        XCTAssertEqual(PhoneBarStyle(setting: "large"), .large)
+    }
+}
+
+final class SpeechLocaleTests: XCTestCase {
+    private let supported = ["en-US", "en-GB", "de-DE", "de-AT", "pt-BR", "pt-PT"].map(Locale.init(identifier:))
+
+    func testAnExactTagWins() {
+        XCTAssertEqual(
+            SpeechLocale.best(for: "pt-BR", supported: supported, current: Locale(identifier: "de_DE")).identifier(.bcp47),
+            "pt-BR")
+    }
+
+    func testALanguageTakesTheSystemRegionWhenItHasOne() {
+        let current = Locale(identifier: "en_GB")
+        XCTAssertEqual(SpeechLocale.best(for: "en", supported: supported, current: current).identifier(.bcp47), "en-GB")
+        let austrian = Locale(identifier: "de_AT")
+        XCTAssertEqual(SpeechLocale.best(for: "de", supported: supported, current: austrian).identifier(.bcp47), "de-AT")
+    }
+
+    func testALanguageWithoutTheSystemRegionTakesTheFirstOfItsLanguage() {
+        let current = Locale(identifier: "fr_FR")
+        XCTAssertEqual(SpeechLocale.best(for: "de", supported: supported, current: current).identifier(.bcp47), "de-DE")
+    }
+
+    func testAnUnsupportedLanguageFallsBackToTheSystem() {
+        let current = Locale(identifier: "fr_FR")
+        XCTAssertEqual(SpeechLocale.best(for: "ja", supported: supported, current: current), current)
+    }
+}
+
+@MainActor
+private final class FakeRecognizer: SpeechRecognizing {
+    var permission = VoicePermission.granted
+    var startError: VoiceFailure?
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    private(set) var locales: [Locale] = []
+    private var emit: (@MainActor @Sendable (VoiceEvent) -> Void)?
+
+    func requestPermission() async -> VoicePermission { permission }
+
+    func start(locale: Locale, emit: @escaping @MainActor @Sendable (VoiceEvent) -> Void) throws {
+        if let startError { throw startError }
+        startCount += 1
+        locales.append(locale)
+        self.emit = emit
+    }
+
+    func stop() {
+        stopCount += 1
+        emit = nil
+    }
+
+    /// The recogniser reports `event` (nothing happens once it was stopped).
+    func say(_ event: VoiceEvent) {
+        emit?(event)
+    }
+}
+
+@MainActor
+final class VoiceInputControllerTests: XCTestCase {
+    private var recognizer = FakeRecognizer()
+    private var controller: VoiceInputController!
+    private var texts: [String] = []
+    private var submitted: [String] = []
+
+    override func setUp() async throws {
+        recognizer = FakeRecognizer()
+        texts = []
+        submitted = []
+        // A long silence: the tests end sessions themselves (`silenceElapsed()`).
+        controller = VoiceInputController(
+            recognizer: recognizer, locale: Locale(identifier: "de"), silence: 3600, startTimeout: 3600)
+        controller.onText = { [unowned self] in texts.append($0) }
+        controller.onSubmit = { [unowned self] in submitted.append($0) }
+    }
+
+    override func tearDown() async throws {
+        controller.cancel()
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
+
+    private func startListening() async {
+        controller.toggle()
+        await waitUntil { controller.state == .listening }
+        XCTAssertEqual(controller.state, .listening)
+    }
+
+    func testTapStartsListeningInTheGivenLanguage() async {
+        await startListening()
+        XCTAssertEqual(recognizer.startCount, 1)
+        XCTAssertEqual(recognizer.locales.first?.identifier, "de")
+        XCTAssertNil(controller.problem)
+    }
+
+    func testPartialResultsFillTheFieldAndASecondTapSubmits() async {
+        await startListening()
+        recognizer.say(.partial("rust"))
+        recognizer.say(.partial("rust lang"))
+        XCTAssertEqual(texts, ["rust", "rust lang"])
+        XCTAssertEqual(controller.transcript, "rust lang")
+        XCTAssertTrue(submitted.isEmpty)
+
+        controller.toggle()
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(submitted, ["rust lang"])
+        XCTAssertEqual(recognizer.stopCount, 1)
+    }
+
+    func testSilenceAfterWordsSubmits() async {
+        await startListening()
+        recognizer.say(.partial("hello world"))
+        controller.silenceElapsed()
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(submitted, ["hello world"])
+    }
+
+    func testSilenceBeforeAnyWordEndsWithoutASearch() async {
+        await startListening()
+        controller.silenceElapsed()
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(submitted.isEmpty)
+        XCTAssertNil(controller.problem)
+    }
+
+    func testAFinalResultSubmitsAtOnce() async {
+        await startListening()
+        recognizer.say(.final("swift ui"))
+        XCTAssertEqual(texts, ["swift ui"])
+        XCTAssertEqual(submitted, ["swift ui"])
+        XCTAssertEqual(controller.state, .idle)
+    }
+
+    func testAnErrorAfterWordsSubmitsThemAndBeforeWordsIsQuiet() async {
+        await startListening()
+        recognizer.say(.partial("some words"))
+        recognizer.say(.failed(.recognition))
+        XCTAssertEqual(submitted, ["some words"])
+
+        await startListening()
+        recognizer.say(.failed(.recognition))
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(submitted, ["some words"])
+        XCTAssertNil(controller.problem)
+    }
+
+    func testEventsOfAnEndedSessionAreIgnored() async {
+        await startListening()
+        controller.toggle()
+        recognizer.say(.partial("late"))
+        XCTAssertTrue(texts.isEmpty)
+        XCTAssertTrue(submitted.isEmpty)
+    }
+
+    func testDeniedPermissionsAreReported() async {
+        recognizer.permission = .microphoneDenied
+        controller.toggle()
+        await waitUntil { controller.problem != nil }
+        XCTAssertEqual(controller.problem, .microphoneDenied)
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(recognizer.startCount, 0)
+
+        controller.problem = nil
+        recognizer.permission = .speechDenied
+        controller.toggle()
+        await waitUntil { controller.problem != nil }
+        XCTAssertEqual(controller.problem, .speechDenied)
+
+        controller.problem = nil
+        recognizer.permission = .restricted
+        controller.toggle()
+        await waitUntil { controller.problem != nil }
+        XCTAssertEqual(controller.problem, .unavailable)
+    }
+
+    func testAStartThatFailsIsReported() async {
+        recognizer.startError = .unavailable
+        controller.toggle()
+        await waitUntil { controller.problem != nil }
+        XCTAssertEqual(controller.problem, .unavailable)
+        XCTAssertEqual(controller.state, .idle)
+    }
+
+    func testCancelStopsWithoutASearch() async {
+        await startListening()
+        recognizer.say(.partial("never mind"))
+        controller.cancel()
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(submitted.isEmpty)
+    }
+}
+
+/// A page host without an engine (a search opens a page).
+@MainActor
+private final class QuietPageHost: PageHost {
+    let view: PlatformView
+    private(set) var state = PageState()
+    var onChange: ((PageState, _ finished: Bool) -> Void)?
+    var onScroll: ((CGFloat) -> Void)?
+
+    init() { view = PlatformView() }
+
+    func load(_ url: URL) {
+        state.url = url
+        onChange?(state, false)
+    }
+
+    func goBack() {}
+    func goForward() {}
+    func reload() {}
+    func stopLoading() {}
+    func scrollDown() {}
+    func setMuted(_ muted: Bool) {}
+    var pageBackgroundColor: PlatformColor? { nil }
+    func takeSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void) { completion(nil) }
+    func iconLinks(completion: @escaping @MainActor ([FaviconLink]) -> Void) { completion([]) }
+}
+
+@MainActor
+final class RecentSearchModelTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("axion-address-tests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeModel() throws -> BrowserModel {
+        let profile = try AxionProfile(
+            profileDirectory: directory.appendingPathComponent("profile"),
+            configDirectory: directory.appendingPathComponent("config"))
+        return BrowserModel(profile: profile) { QuietPageHost() }
+    }
+
+    func testASubmittedSearchIsRemembered() throws {
+        let model = try makeModel()
+        model.addressText = "rust lang"
+        model.submitAddress()
+        model.addressText = "swift"
+        model.submitAddress()
+        XCTAssertEqual(model.recentSearches, ["swift", "rust lang"])
+        // They are read from the profile again.
+        model.loadRecentSearches()
+        XCTAssertEqual(model.recentSearches, ["swift", "rust lang"])
+    }
+
+    func testAnAddressIsNotASearch() throws {
+        let model = try makeModel()
+        model.addressText = "example.org"
+        model.submitAddress()
+        XCTAssertEqual(model.recentSearches, [])
+    }
+
+    func testAPrivateTabRemembersNothing() throws {
+        let model = try makeModel()
+        model.newPrivateTab()
+        model.addressText = "secret"
+        model.submitAddress()
+        XCTAssertEqual(model.recentSearches, [])
+    }
+
+    func testSwitchedOffRemembersNothing() throws {
+        let model = try makeModel()
+        model.addressBar.recentSearches = false
+        model.addressText = "rust"
+        model.submitAddress()
+        XCTAssertEqual(model.recentSearches, [])
+    }
+
+    func testClearAllForgetsEverything() throws {
+        let model = try makeModel()
+        model.addressText = "rust"
+        model.submitAddress()
+        XCTAssertEqual(model.recentSearches, ["rust"])
+        model.clearRecentSearches()
+        XCTAssertEqual(model.recentSearches, [])
+        model.loadRecentSearches()
+        XCTAssertEqual(model.recentSearches, [])
+    }
+
+    func testTheFocusedFieldListsRecentsAndTypingNarrowsThem() throws {
+        let model = try makeModel()
+        model.addressText = "rust lang"
+        model.submitAddress()
+        // The field gets focus showing the page's address: that is not a query.
+        model.isEditingAddress = true
+        model.syncAddress()
+        XCTAssertEqual(model.suggestionPlan.sections.first?.kind, .recentSearches)
+        XCTAssertTrue(model.showsSuggestions)
+
+        model.addressText = "ru"
+        model.addressEdited()
+        let kinds = model.suggestionPlan.sections.map(\.kind)
+        XCTAssertEqual(kinds.first, .searchFor)
+        XCTAssertTrue(kinds.contains(.recentSearches))
+
+        model.endEditing()
+        XCTAssertFalse(model.showsSuggestions)
+    }
+
+    func testAPrivateTabListsNoRecentSearches() throws {
+        let model = try makeModel()
+        model.addressText = "rust"
+        model.submitAddress()
+        model.newPrivateTab()
+        model.isEditingAddress = true
+        XCTAssertFalse(model.suggestionPlan.sections.contains { $0.kind == .recentSearches })
+    }
+
+    func testUseInFieldPutsTheSearchIntoTheField() throws {
+        let model = try makeModel()
+        model.useInField("rust lang")
+        XCTAssertEqual(model.addressText, "rust lang")
+        XCTAssertTrue(model.isEditingAddress)
+        XCTAssertTrue(model.addressTyped)
+    }
+}

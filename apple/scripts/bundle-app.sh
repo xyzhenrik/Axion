@@ -17,6 +17,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/AxionMac"
 cp "$apple/Support/Info.plist" "$app/Contents/Info.plist"
+# Translated purpose strings of the microphone and speech recognition prompts (voice search).
+cp -R "$apple"/Support/Resources/*.lproj "$app/Contents/Resources/"
 # SwiftPM resource bundles (the start page's wallpapers are in Axion_AxionUI.bundle); the app
 # looks for them in Contents/Resources (StartWallpaperFiles).
 for resources in "$(dirname "$bin")"/*.bundle; do

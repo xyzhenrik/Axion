@@ -6,6 +6,26 @@ use axion_store::{NewPlaylistItem, ReadingFilter, StoredDownload, dl};
 
 use crate::{FfiError, Profile, lock, now};
 
+/// The `meta` key of the "Recent Searches" list (one search per line, newest first).
+const RECENT_SEARCHES_KEY: &str = "recent_searches";
+
+/// `list` with `query` put first: trimmed, one line, a repeat (any case) moved up, at most `cap`
+/// entries. An empty query or a `cap` of 0 changes nothing but the cap.
+fn push_recent(list: &[String], query: &str, cap: usize) -> Vec<String> {
+    let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: Vec<String> = Vec::new();
+    if !query.is_empty() {
+        out.push(query.clone());
+    }
+    out.extend(list.iter().filter(|e| !e.eq_ignore_ascii_case(&query) && *e != &query).cloned());
+    out.truncate(cap);
+    out
+}
+
+fn parse_recent(raw: Option<String>) -> Vec<String> {
+    raw.unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
 /// A finished (or ended) download of the downloads list.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct DownloadRecord {
@@ -253,5 +273,82 @@ impl Profile {
     /// Records where playback of a video stopped and whether it was watched to the end.
     pub fn set_playlist_progress(&self, id: i64, position: f64, watched: bool) -> Result<(), FfiError> {
         Ok(lock(&self.store).set_playlist_progress(id, position.max(0.0), watched)?)
+    }
+
+    /// The remembered searches ("Recent Searches"), newest first, at most `limit`. Empty while
+    /// `address.recent_searches` is off.
+    pub fn recent_searches(&self, limit: u32) -> Result<Vec<String>, FfiError> {
+        if !lock(&self.config).address.recent_searches {
+            return Ok(Vec::new());
+        }
+        let mut list = parse_recent(lock(&self.store).meta(RECENT_SEARCHES_KEY)?);
+        list.truncate(limit as usize);
+        Ok(list)
+    }
+
+    /// Remembers a search (moved to the top when it is there already; the oldest go once
+    /// `address.recent_searches_max` is exceeded). Does nothing while `address.recent_searches`
+    /// is off.
+    pub fn add_recent_search(&self, query: String) -> Result<(), FfiError> {
+        let (on, cap) = {
+            let config = lock(&self.config);
+            (config.address.recent_searches, config.address.recent_searches_max as usize)
+        };
+        if !on {
+            return Ok(());
+        }
+        let store = lock(&self.store);
+        let list = push_recent(&parse_recent(store.meta(RECENT_SEARCHES_KEY)?), &query, cap);
+        store.set_meta(RECENT_SEARCHES_KEY, Some(&list.join("\n")))?;
+        Ok(())
+    }
+
+    /// Forgets one remembered search (an unknown one is not an error).
+    pub fn remove_recent_search(&self, query: String) -> Result<(), FfiError> {
+        let store = lock(&self.store);
+        let query = query.trim();
+        let list: Vec<String> =
+            parse_recent(store.meta(RECENT_SEARCHES_KEY)?).into_iter().filter(|e| e != query).collect();
+        store.set_meta(RECENT_SEARCHES_KEY, Some(&list.join("\n")))?;
+        Ok(())
+    }
+
+    /// Forgets every remembered search ("Clear All").
+    pub fn clear_recent_searches(&self) -> Result<(), FfiError> {
+        Ok(lock(&self.store).set_meta(RECENT_SEARCHES_KEY, None)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{profile, temp};
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn recent_list_puts_a_repeat_first_and_caps() {
+        let list = v(&["b", "a"]);
+        assert_eq!(push_recent(&list, "  A  ", 5), v(&["A", "b"]));
+        assert_eq!(push_recent(&list, "c d", 2), v(&["c d", "b"]));
+        assert_eq!(push_recent(&list, "   ", 5), list);
+    }
+
+    #[test]
+    fn recent_searches_roundtrip() {
+        let dir = temp();
+        let p = profile(&dir);
+        p.add_recent_search("rust".into()).unwrap();
+        p.add_recent_search("swift".into()).unwrap();
+        p.add_recent_search("Rust".into()).unwrap();
+        assert_eq!(p.recent_searches(10).unwrap(), v(&["Rust", "swift"]));
+        assert_eq!(p.recent_searches(1).unwrap(), v(&["Rust"]));
+        p.remove_recent_search("swift".into()).unwrap();
+        assert_eq!(p.recent_searches(10).unwrap(), v(&["Rust"]));
+        p.clear_recent_searches().unwrap();
+        assert!(p.recent_searches(10).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

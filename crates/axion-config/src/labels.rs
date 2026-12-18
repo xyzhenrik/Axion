@@ -18,9 +18,9 @@ use serde_json::Value;
 
 use crate::{
     AssistiveTech, BackgroundRotation, ClockFormat, ContentChoice, ControlsSide, DnsMode, EnergySaver,
-    ExternalInNewWindow, GlassStyle, GpuChoice, HttpsMode, PdfViewer, PermissionDefault, RemoveDownloads,
-    ShieldLevel, TabBarStyle, ThemeMode, UiLanguage, UpdateChannel, WeatherPosition, WeatherUnits,
-    WindowDecorations,
+    ExternalInNewWindow, GlassStyle, GpuChoice, HttpsMode, PdfViewer, PermissionDefault, PhoneBarStyle,
+    RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, UiLanguage, UpdateChannel, WeatherPosition,
+    WeatherUnits, WindowDecorations,
 };
 
 /// A Settings pane.
@@ -326,6 +326,10 @@ fn build() -> Vec<KeyLabel> {
             choice(TabBarStyle::Separate, tr_mark("Separate")),
             choice(TabBarStyle::Compact, tr_mark("Compact")),
         ]),
+        row("layout.phone_bar_style", "tabs", "", tr_mark("iPhone toolbar")).choices(vec![
+            choice(PhoneBarStyle::Compact, tr_mark("Compact")),
+            choice(PhoneBarStyle::Large, tr_mark("Large")),
+        ]),
         row("tabs.open_links_in_background", "tabs", "", tr_mark("Open links in the background")),
         row("tabs.close_after_days", "tabs", "", tr_mark("Close tabs")).choices(vec![
             choice(0u32, tr_mark("Manually")),
@@ -499,6 +503,8 @@ fn build() -> Vec<KeyLabel> {
         row("address.suggest_bookmarks", "search", suggestions, tr_mark("Suggest from bookmarks")),
         row("address.suggest_tabs", "search", suggestions, tr_mark("Suggest open tabs")),
         row("address.suggest_downloads", "search", suggestions, tr_mark("Suggest downloads")),
+        row("address.recent_searches", "search", suggestions, tr_mark("Remember recent searches")),
+        row("address.voice_input", "search", suggestions, tr_mark("Microphone button for voice search")),
         // Keyboard and trackpad
         row("input.swipe_navigation", "keyboard", trackpad, tr_mark("Swipe to go back and forward")),
         row("input.swipe_fingers", "keyboard", trackpad, tr_mark("Swipe with"))
@@ -571,6 +577,9 @@ fn build() -> Vec<KeyLabel> {
         config_only("appearance.icon_weight_light", tr_mark("Icon weight in light mode")).desktop_only(),
         config_only("appearance.icon_weight_dark", tr_mark("Icon weight in dark mode")).desktop_only(),
         config_only("appearance.tint_mode", tr_mark("Page colour mode")).desktop_only(),
+        config_only("address.voice_silence_seconds", tr_mark("Voice search stops after silence of")),
+        config_only("address.voice_start_timeout_seconds", tr_mark("Voice search waits for speech for")),
+        config_only("address.recent_searches_max", tr_mark("Recent searches remembered")),
         config_only("tabs.keep_width_while_closing", tr_mark("Keep tab widths while closing")),
         config_only("tabs.middle_click_closes_tab", tr_mark("Middle click closes tabs")),
         config_only("tabs.new_tab_joins_group", tr_mark("New tabs join the group")),

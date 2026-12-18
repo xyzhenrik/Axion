@@ -41,6 +41,19 @@ final class AxionProfileTests: XCTestCase {
         XCTAssertEqual(try profile.bookmarks(), [])
     }
 
+    func testRecentSearchesRoundTrip() throws {
+        let profile = try openProfile()
+        XCTAssertEqual(try profile.recentSearches(), [])
+        try profile.addRecentSearch("rust")
+        try profile.addRecentSearch("swift")
+        try profile.addRecentSearch("Rust")
+        XCTAssertEqual(try profile.recentSearches(), ["Rust", "swift"])
+        try profile.removeRecentSearch("swift")
+        XCTAssertEqual(try profile.recentSearches(), ["Rust"])
+        try profile.clearRecentSearches()
+        XCTAssertEqual(try profile.recentSearches(), [])
+    }
+
     func testEmptyAddressIsRejected() throws {
         let profile = try openProfile()
         XCTAssertThrowsError(try profile.addBookmark(url: "   ", title: "")) { error in

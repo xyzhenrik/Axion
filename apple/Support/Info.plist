@@ -28,6 +28,10 @@
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Axion uses the microphone to hear what you want to search for.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Axion turns what you say into text for voice search.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

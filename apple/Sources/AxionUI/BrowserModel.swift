@@ -109,6 +109,13 @@ public final class BrowserModel {
     public var addressText = ""
     public var isEditingAddress = false
     public private(set) var suggestions: [SearchResult] = []
+    /// The user typed into the field since it got focus (the page's own address, shown while the
+    /// field merely has focus, is not a query).
+    public internal(set) var addressTyped = false
+    /// What was searched for ("Recent Searches"), newest first (empty when switched off).
+    public internal(set) var recentSearches: [String] = []
+    /// The address field's settings (`address.*`, `layout.phone_bar_style`).
+    public var addressBar = AddressBarOptions()
     public private(set) var bookmarks: [Bookmark] = []
     public private(set) var history: [HistoryItem] = []
     /// The download list (ended downloads), newest first.
@@ -760,6 +767,7 @@ public final class BrowserModel {
         guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].page.url = url
         isEditingAddress = false
+        addressTyped = false
         suggestions = []
         // A new address replaces what a restored tab would have loaded.
         unloaded[id] = nil
@@ -774,6 +782,7 @@ public final class BrowserModel {
         guard let input = AddressInput.parse(addressText),
             let url = input.destination(searchTemplate: searchTemplate)
         else { return }
+        if case .search(let query) = input { rememberSearch(query) }
         open(url)
     }
 
@@ -829,6 +838,7 @@ public final class BrowserModel {
 
     public func addressEdited() {
         guard isEditingAddress else { return }
+        addressTyped = true
         let query = addressText.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty, let profile else {
             suggestions = []
@@ -844,6 +854,7 @@ public final class BrowserModel {
 
     public func endEditing() {
         isEditingAddress = false
+        addressTyped = false
         suggestions = []
         syncAddress()
     }
@@ -856,6 +867,7 @@ public final class BrowserModel {
             downloads = try profile.downloads()
             playlist = try profile.playlist()
             readingList = try profile.readingList()
+            loadRecentSearches()
         } catch {
             errorMessage = error.localizedDescription
         }

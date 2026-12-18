@@ -1,0 +1,4 @@
+/* The microphone prompt's purpose string (Info.plist NSMicrophoneUsageDescription). */
+"NSMicrophoneUsageDescription" = "Axion uses the microphone to hear what you want to search for.";
+/* The speech recognition prompt's purpose string (Info.plist NSSpeechRecognitionUsageDescription). */
+"NSSpeechRecognitionUsageDescription" = "Axion turns what you say into text for voice search.";

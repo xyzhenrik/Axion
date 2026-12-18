@@ -69,6 +69,9 @@ struct AxionMacApp: App {
             settingsModel.value("home.fetch_missing_site_icons")?.boolValue ?? true
         // `tabs.show_audio_indicator`: the speaker on tabs that play audio or are muted.
         model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
+        // `address.*`: recent searches, voice input, the suggestion rows.
+        model.applyAddressBarSettings { settingsModel.value($0) }
+        model.loadRecentSearches()
         // `sidebar.reading_list_mark_read_on_open`: opening a Reading List page marks it read.
         model.marksReadingItemsReadOnOpen =
             settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
@@ -80,6 +83,7 @@ struct AxionMacApp: App {
             model.showsAudioIndicator = settingsModel.value("tabs.show_audio_indicator")?.boolValue ?? true
             model.marksReadingItemsReadOnOpen =
                 settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
+            model.applyAddressBarSettings { settingsModel.value($0) }
             model.vault?.apply(settingsModel)
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
@@ -89,6 +93,7 @@ struct AxionMacApp: App {
             } catch {
                 model.errorMessage = error.localizedDescription
             }
+            model.loadRecentSearches()
         }
         _browser = State(initialValue: model)
         _settings = State(initialValue: settingsModel)

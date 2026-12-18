@@ -258,14 +258,16 @@ form of the same content.
   Window, Close Tab, History, Bookmarks and Tabs with the keymap's shortcuts (the Mac form, as on
   macOS), acting on the focused window (`focusedSceneValue`). The app menu's Settings item is the
   system's (Axion's page in the Settings app, as the HIG reserves it).
-- **iPhone** (compact width): Safari on iOS 26 from system components. A real `.bottomBar`
-  toolbar: Back, the system search field as the Smart Search field (`searchable` +
-  `DefaultToolbarItem(kind: .search, placement: .bottomBar)`; the site's name while idle, the
-  whole address while editing, the core's "search everything" hits as `searchSuggestions`), the
-  tab overview button (long press: New Tab, New Private Tab, Close Tab) and More (Forward,
-  Reload, Bookmark, Add to Reading List, Start Page, then the sidebar's Quick Access rows and Settings). The bar is a
-  system toolbar, so the page lays out above it (the web view never sits under it; the start page
-  scrolls under it with the system's scroll edge effect). Scrolling a page down minimizes the bar
+- **iPhone** (compact width): Safari on iOS 26. The bottom bar is a Liquid Glass `safeAreaBar`
+  (so the page lays out above it and above the keyboard; the start page scrolls under it with
+  the system's scroll edge effect) in one of two styles, `layout.phone_bar_style` (Settings >
+  Tabs > iPhone toolbar, applied live): **compact** (default): Back, the Smart Search field
+  (`AddressField`, the site's name while idle, the whole address while editing), the tab
+  overview button (long press: New Tab, New Private Tab, Close Tab) and More (a sheet: Settings
+  first, page actions, the sidebar's Quick Access rows); **large**: the field in a capsule of its
+  own with a row below it: Back, Forward, Share, Bookmarks, the tab overview and More. While the
+  field is edited the buttons give way to Cancel. The horizontal bar swipe (`BarSwipe`) works in
+  both (the large bar's catcher strip is taller). Scrolling a page down minimizes the bar
   to a small glass capsule with the site's name (`BrowserModel.barsMinimized`, fed by the start
   page's and WKWebView's scroll offsets); scrolling up, the page's top or a tap brings it back.
   The tab overview is a full-screen grid that zooms out of the page (`navigationTransition(.zoom)`);
@@ -421,6 +423,28 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   Axion's Settings screen (no editors yet); a Settings app value is not written back when
   `config.toml` changes elsewhere (one-way sync by design).
 - No UI tests (XCUITest) yet; the screenshots only show launch states.
+
+## Address field: suggestions and voice search (macOS, iPadOS, iOS)
+
+- **Suggestion list** (`SuggestionsPanel`, plan in `AddressBarLogic.swift`): tapping the field
+  lists "Recent Searches" (magnifier, arrow to put one into the field, "Clear All") and "Recently
+  Visited" sites; typing lists "Search for ...", the matching recent searches, then the core's
+  hits (Top Hit, Bookmarks, History). Site rows show the real icon (`FaviconView`); only search
+  rows have a magnifier. On the iPhone it fills the area above the keyboard, on the Mac and iPad
+  it is a glass card under the field (`axionAnimation(.popover)`).
+- **Recent searches** live in the profile (`meta.recent_searches` in `axion.sqlite`, core
+  `recent_searches`, `add_recent_search`, `remove_recent_search`, `clear_recent_searches` in
+  `crates/axion-ffi/src/library.rs`). Keys: `address.recent_searches` (on/off, Settings >
+  Search), `address.recent_searches_max` (cap). Private tabs neither remember nor list them.
+- **Voice search** (`VoiceInput.swift`): a microphone in the field while it is edited. Tap, speak,
+  the words appear in the field, a pause (`address.voice_silence_seconds`) or a second tap
+  submits; nothing said for `address.voice_start_timeout_seconds` ends it. `SFSpeechRecognizer`
+  with on-device recognition where the language supports it, `AVAudioEngine` for the input, the
+  language from the app's language. Permission prompts need `NSMicrophoneUsageDescription` and
+  `NSSpeechRecognitionUsageDescription` (AxionIOS/project.yml and Support/Info.plist, German in
+  the `InfoPlist.strings`); a denial shows a message. `address.voice_input` hides the button.
+  The recogniser is behind `SpeechRecognizing`, so the tests fake it. `VoiceMicButton` is the
+  reusable button for another text field.
 
 ## Passwords (macOS, iPadOS, iOS)
 

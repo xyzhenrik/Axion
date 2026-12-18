@@ -33,14 +33,14 @@ struct BrowserWindow: View {
                     TabStrip(model: model)
                 }
                 .overlay(alignment: .top) {
-                    if model.isEditingAddress && !model.suggestions.isEmpty {
+                    if model.showsSuggestions {
                         SuggestionsPanel(model: model)
                             .padding(.top, 4)
                             .padding(.horizontal, 24)
                             .axionPopoverTransition()
                     }
                 }
-                .axionAnimation(.popover, value: model.isEditingAddress && !model.suggestions.isEmpty)
+                .axionAnimation(.popover, value: model.showsSuggestions)
                 .overlay(alignment: .bottom) {
                     if let message = model.errorMessage {
                         ErrorBanner(message: message) { model.errorMessage = nil }

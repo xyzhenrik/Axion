@@ -179,6 +179,8 @@
             model.vault = vault
             model.showsAudioIndicator = showsAudioIndicator
             model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
+            model.applyAddressBarSettings { settings.value($0) }
+            model.loadRecentSearches()
             browsers.removeAll { $0.model == nil }
             browsers.append(WeakBrowser(model: model))
             // The next saved window; without windows of their own (iPhone) all of them.
@@ -255,6 +257,8 @@
                 browser.model?.searchTemplate = template
                 browser.model?.showsAudioIndicator = indicator
                 browser.model?.marksReadingItemsReadOnOpen = marksRead
+                browser.model?.applyAddressBarSettings { settings.value($0) }
+                browser.model?.loadRecentSearches()
             }
             applyIconSetting()
             vault.apply(settings)

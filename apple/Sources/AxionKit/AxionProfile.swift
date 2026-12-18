@@ -113,6 +113,30 @@ public final class AxionProfile: @unchecked Sendable {
         try core { try profile.clearDownloads() }
     }
 
+    // MARK: Recent searches
+
+    /// What was searched for ("Recent Searches"), newest first; empty while
+    /// `address.recent_searches` is off.
+    public func recentSearches(limit: Int = 25) throws -> [String] {
+        try core { try profile.recentSearches(limit: UInt32(clamping: limit)) }
+    }
+
+    /// Remembers a search (a repeat moves to the top; the core caps the list and does nothing
+    /// while `address.recent_searches` is off).
+    public func addRecentSearch(_ query: String) throws {
+        try core { try profile.addRecentSearch(query: query) }
+    }
+
+    /// Forgets one search.
+    public func removeRecentSearch(_ query: String) throws {
+        try core { try profile.removeRecentSearch(query: query) }
+    }
+
+    /// Forgets every search ("Clear All").
+    public func clearRecentSearches() throws {
+        try core { try profile.clearRecentSearches() }
+    }
+
     // MARK: Playlist
 
     /// The Playlist's videos, each list in its order (newest first).

@@ -35,14 +35,14 @@
                         TabStrip(model: browser)
                     }
                     .overlay(alignment: .top) {
-                        if browser.isEditingAddress && !browser.suggestions.isEmpty {
+                        if browser.showsSuggestions {
                             SuggestionsPanel(model: browser)
                                 .padding(.top, 4)
                                 .padding(.horizontal, 24)
                                 .axionPopoverTransition()
                         }
                     }
-                    .axionAnimation(.popover, value: browser.isEditingAddress && !browser.suggestions.isEmpty)
+                    .axionAnimation(.popover, value: browser.showsSuggestions)
                     .overlay(alignment: .bottom) {
                         if let message = browser.errorMessage {
                             ErrorBanner(message: message) { browser.errorMessage = nil }

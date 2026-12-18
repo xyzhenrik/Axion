@@ -1,2 +1,6 @@
 /* The Face ID prompt's purpose string (Info.plist NSFaceIDUsageDescription). */
 "NSFaceIDUsageDescription" = "Axion verwendet Face ID, um deine gesicherten Passwörter zu entsperren.";
+/* The microphone prompt's purpose string (Info.plist NSMicrophoneUsageDescription). */
+"NSMicrophoneUsageDescription" = "Axion verwendet das Mikrofon, um zu hören, wonach du suchen möchtest.";
+/* The speech recognition prompt's purpose string (Info.plist NSSpeechRecognitionUsageDescription). */
+"NSSpeechRecognitionUsageDescription" = "Axion wandelt deine Sprache für die Sprachsuche in Text um.";

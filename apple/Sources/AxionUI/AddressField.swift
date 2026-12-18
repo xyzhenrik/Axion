@@ -16,6 +16,8 @@ public struct AddressField: View {
     @Bindable var model: BrowserModel
     @Environment(\.localizer) private var t
     @FocusState private var focused: Bool
+    /// Voice search behind the microphone button.
+    @State private var voice = VoiceInputController(recognizer: AppleSpeechRecognizer())
     /// The capsule's height (30 in the Mac toolbar; taller on touch screens).
     let height: CGFloat
     /// A fixed width (the Mac toolbar sizes the field to the window), or nil to stay flexible.
@@ -23,16 +25,23 @@ public struct AddressField: View {
     let style: Style
     /// Reload/Stop at the trailing end of the field, as in Safari on the Mac.
     let showsReload: Bool
+    /// Fills the width it is given (the iPhone's bottom bar) instead of the toolbar's 240 to 680.
+    let fillsWidth: Bool
+    /// While not edited, shows only the site's name, centred, as Safari's iPhone bar does (the
+    /// whole address appears once the field is tapped).
+    let collapsesToHost: Bool
 
     public init(
         model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
-        showsReload: Bool = false
+        showsReload: Bool = false, fillsWidth: Bool = false, collapsesToHost: Bool = false
     ) {
         self.model = model
         self.height = height
         self.width = width
         self.style = style
         self.showsReload = showsReload
+        self.fillsWidth = fillsWidth
+        self.collapsesToHost = collapsesToHost
     }
 
     public var body: some View {
@@ -51,6 +60,13 @@ public struct AddressField: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .layoutPriority(-1)
+            if showsMicrophone {
+                VoiceMicButton(voice: voice) {
+                    // The field keeps its focus while listening, so the list stays.
+                    focused = true
+                    voice.toggle()
+                }
+            }
             if showsReload && model.canReload && !focused {
                 Button {
                     model.reloadOrStop()
@@ -78,7 +94,8 @@ public struct AddressField: View {
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
         }
-        .frame(minWidth: width ?? 240, idealWidth: width ?? 520, maxWidth: width ?? 680)
+        .frame(minWidth: fillsWidth ? nil : (width ?? 240), idealWidth: fillsWidth ? nil : (width ?? 520),
+            maxWidth: fillsWidth ? CGFloat.infinity : (width ?? 680))
         .onChange(of: model.addressFocusRequest) {
             focused = true
         }
@@ -86,13 +103,37 @@ public struct AddressField: View {
             if focused {
                 model.isEditingAddress = true
             } else {
-                // Let a click on a suggestion land before the panel closes.
+                // Let a click on a suggestion land before the panel closes. Listening keeps the
+                // list: the system's permission prompt takes the focus for a moment.
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 200_000_000)
-                    if !focused { model.endEditing() }
+                    if !focused && voice.state == .idle { model.endEditing() }
                 }
             }
         }
+        .onChange(of: model.isEditingAddress) {
+            // A suggestion or a submitted search ended the editing: the keyboard goes too.
+            if !model.isEditingAddress && focused { focused = false }
+        }
+        .onAppear { configureVoice() }
+        .onChange(of: model.addressBar) { configureVoice() }
+        .onChange(of: voice.state) {
+            // Listening ended without a search (nothing heard): the editing ends too.
+            if voice.state == .idle && !focused && model.isEditingAddress { model.endEditing() }
+        }
+        .onChange(of: voice.problem) {
+            guard let problem = voice.problem else { return }
+            voice.problem = nil
+            switch problem {
+            case .microphoneDenied:
+                model.errorMessage = t("Microphone access is off for Axion. Turn it on in the Privacy & Security settings.")
+            case .speechDenied:
+                model.errorMessage = t("Speech recognition is off for Axion. Turn it on in the Privacy & Security settings.")
+            case .unavailable:
+                model.errorMessage = t("Voice search is not available right now.")
+            }
+        }
+        .onDisappear { voice.cancel() }
         #if os(macOS)
             .onExitCommand {
                 focused = false
@@ -104,14 +145,42 @@ public struct AddressField: View {
     /// The Mac toolbar's field elides a long address in the middle while it is not being edited
     /// (a text field would only clip it), so Reload keeps its place at the end.
     private var showsElidedAddress: Bool {
-        showsReload && !focused && !model.addressText.isEmpty
+        (showsReload || collapsesToHost) && !focused && !model.addressText.isEmpty
+    }
+
+    /// The microphone: while the field is edited, or while listening.
+    private var showsMicrophone: Bool {
+        model.addressBar.voiceInput && (focused || voice.state != .idle)
+    }
+
+    /// Hands the settings and the language to the voice controller and routes its text.
+    private func configureVoice() {
+        voice.silence = model.addressBar.voiceSilence
+        voice.startTimeout = model.addressBar.voiceStartTimeout
+        voice.locale = Locale(identifier: t.language)
+        voice.onText = { [model] text in
+            model.isEditingAddress = true
+            model.addressText = text
+            model.addressEdited()
+        }
+        voice.onSubmit = { [model] text in
+            model.addressText = text
+            model.submitAddress()
+        }
+    }
+
+    /// The site's name for the collapsed field (the whole address for a page without a host).
+    private var collapsedText: String {
+        guard collapsesToHost else { return model.addressText }
+        let host = AddressInput.displayHost(of: model.selectedTab?.page.url)
+        return host.isEmpty ? model.addressText : host
     }
 
     private var elidedAddress: some View {
-        Text(model.addressText)
+        Text(collapsedText)
             .lineLimit(1)
             .truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: collapsesToHost ? .center : .leading)
             .contentShape(.rect)
             .onTapGesture { focused = true }
             .accessibilityHidden(true)
@@ -146,39 +215,117 @@ public struct AddressField: View {
     }
 }
 
-/// The hits of "search everything" under the address field: Top Hit, then Bookmarks and History.
-public struct SuggestionsPanel: View {
-    let model: BrowserModel
+/// The microphone button of a text field: tap to speak, tap again to stop. Reusable for any
+/// field (the address field, a start page search field): give it a controller whose `onText`
+/// and `onSubmit` fill and submit that field, and call `voice.toggle()` from `action`.
+public struct VoiceMicButton: View {
+    let voice: VoiceInputController
+    let action: () -> Void
     @Environment(\.localizer) private var t
 
-    public init(model: BrowserModel) {
-        self.model = model
+    public init(voice: VoiceInputController, action: @escaping () -> Void) {
+        self.voice = voice
+        self.action = action
     }
 
     public var body: some View {
-        let hits = model.suggestions
-        VStack(alignment: .leading, spacing: 2) {
-            if let top = hits.first {
-                header(t("Top Hit"))
-                row(top, highlighted: true)
-            }
-            section(t("Bookmarks"), hits.dropFirst().filter { $0.kind == .bookmark })
-            section(t("History"), hits.dropFirst().filter { $0.kind == .history })
+        let listening = voice.state == .listening
+        Button(action: action) {
+            Image(systemName: listening ? "mic.fill" : "mic")
+                .imageScale(.small)
+                .symbolEffect(.pulse, isActive: listening)
+                .frame(width: 20, height: 20)
+                .contentShape(.rect)
         }
-        .padding(8)
-        .frame(maxWidth: 560, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .buttonStyle(.borderless)
+        .foregroundStyle(listening ? Color.red : Color.secondary)
+        .fixedSize()
+        .help(listening ? t("Stop Listening") : t("Voice Search"))
+        .accessibilityLabel(listening ? t("Stop Listening") : t("Voice Search"))
+    }
+}
+
+/// The suggestion list of the address field: what the user searched for, the sites visited and
+/// the core's "search everything" hits (`SuggestionPlan`). Site rows show the site's real icon;
+/// only pure search rows have a magnifier.
+public struct SuggestionsPanel: View {
+    /// Where the list is shown.
+    public enum Style: Sendable {
+        /// A glass card under the Mac toolbar's or the iPad's field.
+        case popover
+        /// The whole area above the keyboard (the iPhone, where the field is at the bottom).
+        case fullScreen
+    }
+
+    let model: BrowserModel
+    let style: Style
+    @Environment(\.localizer) private var t
+
+    public init(model: BrowserModel, style: Style = .popover) {
+        self.model = model
+        self.style = style
+    }
+
+    public var body: some View {
+        let plan = model.suggestionPlan
+        switch style {
+        case .popover:
+            VStack(alignment: .leading, spacing: 2) {
+                sections(plan)
+            }
+            .padding(8)
+            .frame(maxWidth: 560, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        case .fullScreen:
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    sections(plan)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+            .scrollDismissesKeyboard(.never)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(.background)
+        }
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ hits: [SearchResult]) -> some View {
-        if !hits.isEmpty {
-            header(title)
-            ForEach(hits) { row($0, highlighted: false) }
+    private func sections(_ plan: SuggestionPlan) -> some View {
+        ForEach(plan.sections) { section in
+            header(for: section.kind)
+            ForEach(section.rows) { row in
+                rowView(row, highlighted: style == .popover && section.kind == .topHit)
+            }
         }
     }
 
-    private func header(_ title: String) -> some View {
+    @ViewBuilder
+    private func header(for kind: SuggestionPlan.Kind) -> some View {
+        switch kind {
+        case .recentSearches:
+            HStack {
+                headerText(t("Recent Searches"))
+                Spacer(minLength: 0)
+                // "Clear All" belongs to the remembered searches, not to the matches of typing.
+                if !model.addressTyped {
+                    Button(t("Clear All")) { model.clearRecentSearches() }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 6)
+                }
+            }
+        case .searchFor: EmptyView()
+        case .topHit: headerText(t("Top Hit"))
+        case .bookmarks: headerText(t("Bookmarks"))
+        case .history: headerText(t("History"))
+        case .recentlyVisited: headerText(t("Recently Visited"))
+        }
+    }
+
+    private func headerText(_ title: String) -> some View {
         Text(title)
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -186,7 +333,53 @@ public struct SuggestionsPanel: View {
             .padding(.top, 6)
     }
 
-    private func row(_ hit: SearchResult, highlighted: Bool) -> some View {
+    @ViewBuilder
+    private func rowView(_ row: SuggestionPlan.Row, highlighted: Bool) -> some View {
+        switch row {
+        case .recentSearch(let query):
+            HStack(spacing: 0) {
+                searchRow(query, systemImage: "magnifyingglass") { model.search(query) }
+                // The arrow puts the search into the field to edit it.
+                Button {
+                    model.useInField(query)
+                } label: {
+                    Image(systemName: "arrow.up.left")
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t("Edit Search"))
+            }
+        case .search(let query):
+            searchRow(
+                t("Search for “{query}”").replacingOccurrences(of: "{query}", with: query),
+                systemImage: "magnifyingglass"
+            ) { model.search(query) }
+        case .site(let hit):
+            siteRow(hit, highlighted: highlighted)
+        }
+    }
+
+    /// A pure search row: a magnifier, the text.
+    private func searchRow(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func siteRow(_ hit: SearchResult, highlighted: Bool) -> some View {
         Button {
             model.open(hit)
         } label: {
@@ -197,6 +390,7 @@ public struct SuggestionsPanel: View {
                     Text(hit.url)
                         .font(.caption)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                         .foregroundStyle(highlighted ? Color.white.opacity(0.8) : Color.secondary)
                 }
                 Spacer(minLength: 0)
