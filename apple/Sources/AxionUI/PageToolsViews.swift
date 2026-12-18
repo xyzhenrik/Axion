@@ -55,7 +55,9 @@ public struct FindBar: View {
         .padding(.top, 6)
         .onAppear { focused = true }
         .onChange(of: tools.findFocusCount) { focused = true }
-        .onExitCommand { tools.closeFind() }
+        #if os(macOS)
+            .onExitCommand { tools.closeFind() }
+        #endif
     }
 
     @ViewBuilder
@@ -84,7 +86,11 @@ public struct PageToolsNotice: View {
                 Text(notice)
                 if tools.noticeFile != nil {
                     Button(t("Show in Finder")) { tools.revealNoticeFile() }
-                        .buttonStyle(.link)
+                        #if os(macOS)
+                            .buttonStyle(.link)
+                        #else
+                            .buttonStyle(.borderless)
+                        #endif
                 }
             }
             .padding(.horizontal, 16)
