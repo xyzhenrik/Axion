@@ -220,6 +220,12 @@ extension TabGroupColor {
     }
 }
 
+/// Sizes shared by the set rows and the tab rows, so they are equally tall.
+private enum SidebarMetrics {
+    static let rowHeight: CGFloat = 32
+    static let rowCorner: CGFloat = 10
+}
+
 /// A tab set's row: its glyph, name (accent while shown) and the fold chevron.
 private struct SetRow: View {
     let title: String
@@ -240,6 +246,12 @@ private struct SetRow: View {
     #else
         private let alwaysShowsFold = false
     #endif
+
+    /// The row's fill: the set's colour while shown, a soft grey on hover.
+    private var highlight: Color {
+        if isCurrent { return accent.opacity(0.12) }
+        return hovered ? Color.primary.opacity(0.08) : Color.clear
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -265,16 +277,18 @@ private struct SetRow: View {
                 .accessibilityLabel(isFolded ? showLabel : hideLabel)
             }
         }
-        .background {
-            if isCurrent {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(accent.opacity(0.12))
-                    .padding(.horizontal, -6)
-                    .padding(.vertical, -3)
-            }
-        }
+        // Tab rows' height, and their rounded highlight (hover, shown set) as the row's background.
+        .frame(minHeight: SidebarMetrics.rowHeight)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: SidebarMetrics.rowCorner, style: .continuous)
+                .fill(highlight)
+                .padding(.horizontal, 6)
+        )
         .contentShape(.rect)
         .onTapGesture(perform: show)
+        #if os(iOS)
+            .hoverEffect(.highlight)
+        #endif
         .onHover { hovered = $0 }
         .help(title)
         .accessibilityElement(children: .contain)
@@ -343,6 +357,7 @@ private struct TabRow: View {
             }
         }
         .padding(.leading, 14)
+        .frame(minHeight: SidebarMetrics.rowHeight)
         .onHover { hovered = $0 }
         .help(title)
         .accessibilityAction(named: Text(closeLabel), close)

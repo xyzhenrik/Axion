@@ -105,8 +105,8 @@
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
-                            .background(.tint, in: .capsule)
-                            .foregroundStyle(.white)
+                            .background(Color.primary.opacity(0.15), in: .capsule)
+                            .foregroundStyle(.primary)
                             .accessibilityLabel(t("{n} active").replacingOccurrences(of: "{n}", with: String(active)))
                     }
                 }

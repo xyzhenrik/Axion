@@ -135,7 +135,11 @@ struct AxionMacApp: App {
                 model: browser, openSettingsAtLaunch: options.openSettings, showsSidebar: !options.hideSidebar
             )
             .environment(\.localizer, localizer)
-            .tint(AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue))
+            // The chrome is not coloured by the accent; toggles, links and selections are.
+            .tint(.primary)
+            .environment(
+                \.accentTint,
+                AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue) ?? Color.accentColor)
         }
         .defaultSize(width: 1280, height: 820)
         // Safari's window: one unified toolbar row, no title text (the Smart Search field
