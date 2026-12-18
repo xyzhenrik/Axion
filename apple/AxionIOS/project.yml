@@ -36,6 +36,9 @@ targets:
       - path: Settings.bundle
         buildPhase: resources
         optional: true
+      # The app icon (asset catalog set AppIcon, made by scripts/make-app-icon.sh).
+      - path: ../AppIcon/Assets.xcassets
+        buildPhase: resources
       # en.lproj / de.lproj InfoPlist.strings: the Face ID prompt's purpose string, translated.
       - path: Resources
         buildPhase: resources
@@ -73,6 +76,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.axionbrowser.Axion
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
   # The AxionKit XCTests (the same files as the SwiftPM test target) on the iOS Simulator.
   AxionKitTestsIOS:

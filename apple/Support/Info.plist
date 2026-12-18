@@ -8,6 +8,10 @@
 	<string>Axion</string>
 	<key>CFBundleExecutable</key>
 	<string>AxionMac</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.axionbrowser.Axion</string>
 	<key>CFBundleInfoDictionaryVersion</key>
