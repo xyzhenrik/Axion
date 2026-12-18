@@ -52,7 +52,7 @@
                         panel(t("Reading List"), "eyeglasses", .readingList)
                         panel(t("History"), "clock", .history)
                         panel(t("Playlist"), "list.and.film", .playlist)
-                        panel(t("Downloads"), "arrow.down.circle", .downloads)
+                        downloadsRow
                         panel(t("Passwords"), "key", .passwords)
                     }
                 }
@@ -75,6 +75,28 @@
                 Label(title, systemImage: systemImage)
             }
             .disabled(!enabled)
+        }
+
+        /// Downloads, with the number of downloads that are running or paused.
+        private var downloadsRow: some View {
+            let active = browser.downloadsController.unfinishedCount
+            return Button {
+                sheet = .quickAccess(.downloads)
+            } label: {
+                HStack {
+                    Label(t("Downloads"), systemImage: "arrow.down.circle")
+                    Spacer()
+                    if active > 0 {
+                        Text("\(active)")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(.tint, in: .capsule)
+                            .foregroundStyle(.white)
+                            .accessibilityLabel(t("{n} active").replacingOccurrences(of: "{n}", with: String(active)))
+                    }
+                }
+            }
         }
 
         private func panel(_ title: String, _ systemImage: String, _ kind: QuickAccessPanel) -> some View {

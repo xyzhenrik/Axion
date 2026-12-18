@@ -222,6 +222,7 @@
             vault.apply(settings)
             // The Shields keys (level, lists, options) take effect at once.
             browsers.first?.model?.shields.settingsChanged()
+            browsers.first?.model?.downloadsController.reloadSettings()
         }
     }
 

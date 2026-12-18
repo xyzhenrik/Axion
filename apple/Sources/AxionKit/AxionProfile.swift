@@ -103,12 +103,36 @@ public final class AxionProfile: @unchecked Sendable {
         }
     }
 
+    /// Lists a download that has just started (state running) and returns its id. `size` is the
+    /// size the server announced, 0 when unknown.
+    @discardableResult
+    public func beginDownload(
+        url: String, path: String, fileName: String, mimeType: String, size: Int64
+    ) throws -> Int64 {
+        try core {
+            try profile.beginDownload(
+                url: url, path: path, fileName: fileName, mimeType: mimeType, size: size)
+        }
+    }
+
+    /// Writes a download's progress and state; ending it (complete, cancelled, failed) stamps the
+    /// finish time. An unknown id is not an error.
+    public func updateDownload(_ item: DownloadItem) throws {
+        try core {
+            try profile.updateDownload(
+                id: item.id, path: item.path, fileName: item.fileName, mimeType: item.mimeType,
+                size: item.size, received: item.received, state: item.state.rawValue,
+                resumePath: item.resumePath, note: item.note)
+        }
+    }
+
     /// Removes a download from the list (not its file; an unknown id is not an error).
     public func removeDownload(id: Int64) throws {
         try core { try profile.removeDownload(id: id) }
     }
 
-    /// Empties the download list (the files stay).
+    /// Empties the download list of its ended entries (the files stay; downloads that are
+    /// running or paused stay listed).
     public func clearDownloads() throws {
         try core { try profile.clearDownloads() }
     }
@@ -211,7 +235,9 @@ public final class AxionProfile: @unchecked Sendable {
             id: record.id, url: record.url, path: record.path, fileName: record.fileName,
             mimeType: record.mimeType, size: record.size,
             state: DownloadState(rawValue: record.state) ?? .failed,
-            finished: Date(timeIntervalSince1970: TimeInterval(record.finished)), note: record.note)
+            finished: Date(timeIntervalSince1970: TimeInterval(record.finished)), note: record.note,
+            received: record.received, started: Date(timeIntervalSince1970: TimeInterval(record.started)),
+            resumePath: record.resumePath)
     }
 
     private static func playlistItem(_ record: PlaylistRecord) -> PlaylistItem {

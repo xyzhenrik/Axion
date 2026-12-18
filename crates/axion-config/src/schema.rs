@@ -1450,6 +1450,9 @@ pub struct Downloads {
     /// A running download whose bytes all arrived but that reports no end for this many seconds
     /// is finished from the file on disk (or ended as not saved). 0 turns the watchdog off.
     pub finish_watchdog_seconds: u32,
+    /// A notification when a download finishes or fails (the Apple apps; the system asks for
+    /// permission when the first download starts).
+    pub notify_when_finished: bool,
 }
 
 impl Default for Downloads {
@@ -1464,6 +1467,7 @@ impl Default for Downloads {
             show_site_icons: true,
             drag_out: true,
             finish_watchdog_seconds: 5,
+            notify_when_finished: true,
         }
     }
 }

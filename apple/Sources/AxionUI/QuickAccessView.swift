@@ -1,4 +1,5 @@
 import AxionKit
+import QuickLook
 import SwiftUI
 
 #if os(macOS)
@@ -27,6 +28,8 @@ public struct QuickAccessView: View {
     let model: BrowserModel
     let dismiss: () -> Void
     @Environment(\.localizer) private var t
+    /// A finished download shown with Quick Look (iPhone and iPad).
+    @State private var previewURL: URL?
 
     public init(kind: QuickAccessPanel, model: BrowserModel, dismiss: @escaping () -> Void) {
         self.kind = kind
@@ -42,7 +45,7 @@ public struct QuickAccessView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(t("Done"), action: dismiss)
                     }
-                    if kind == .downloads && !model.downloads.isEmpty {
+                    if kind == .downloads && model.downloadsController.hasEndedItems {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(t("Clear List")) { model.clearDownloads() }
                         }
@@ -135,9 +138,10 @@ public struct QuickAccessView: View {
             } else {
                 List {
                     ForEach(model.downloads) { download in
-                        downloadRow(download)
+                        DownloadRow(item: download, controller: model.downloadsController, preview: $previewURL)
                     }
                 }
+                .quickLookPreview($previewURL)
             }
         case .passwords:
             if let vault = model.vault {
@@ -289,82 +293,6 @@ public struct QuickAccessView: View {
         }
         return "\(minutes):\(restText)"
     }
-
-    // MARK: Downloads
-
-    /// An ended download: the file kind's glyph, the name and the status. On the Mac a double
-    /// click opens the file; the menu has Show in Folder, Copy Address and Remove from List.
-    private func downloadRow(_ download: DownloadItem) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: downloadGlyph(download))
-                .foregroundStyle(download.state == .failed ? Color.red : Color.secondary)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(download.displayName).lineLimit(1).truncationMode(.middle)
-                Text(downloadStatus(download))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(.rect)
-        .help(download.url)
-        #if os(macOS)
-            .onTapGesture(count: 2) { openFile(download) }
-        #endif
-        .contextMenu {
-            #if os(macOS)
-                if canOpen(download) {
-                    Button(t("Open")) { openFile(download) }
-                    Button(t("Show in Folder")) { reveal(download) }
-                }
-            #endif
-            Button(t("Copy Address")) { copyToPasteboard(download.url) }
-            Button(t("Remove from List")) { model.removeDownload(download) }
-        }
-        .swipeActions {
-            Button(t("Remove from List"), role: .destructive) { model.removeDownload(download) }
-        }
-    }
-
-    private func downloadGlyph(_ download: DownloadItem) -> String {
-        switch download.state {
-        case .complete: "doc"
-        case .cancelled: "xmark.circle"
-        case .failed: "exclamationmark.triangle"
-        }
-    }
-
-    /// "Done, 12.3 MB", "Cancelled" or "Failed", with the note after a dash.
-    private func downloadStatus(_ download: DownloadItem) -> String {
-        let status: String
-        switch download.state {
-        case .complete:
-            let size = ByteCountFormatter.string(fromByteCount: download.size, countStyle: .file)
-            status = t("Done, {size}").replacingOccurrences(of: "{size}", with: size)
-        case .cancelled: status = t("Cancelled")
-        case .failed: status = t("Failed")
-        }
-        return download.note.isEmpty ? status : "\(status) - \(download.note)"
-    }
-
-    private func canOpen(_ download: DownloadItem) -> Bool {
-        guard download.state == .complete, let file = download.fileURL else { return false }
-        return FileManager.default.fileExists(atPath: file.path)
-    }
-
-    #if os(macOS)
-        private func openFile(_ download: DownloadItem) {
-            guard canOpen(download), let file = download.fileURL else { return }
-            NSWorkspace.shared.open(file)
-        }
-
-        private func reveal(_ download: DownloadItem) {
-            guard let file = download.fileURL else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([file])
-        }
-    #endif
 
     private func copyToPasteboard(_ text: String) {
         #if os(macOS)

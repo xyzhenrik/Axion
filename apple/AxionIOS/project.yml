@@ -56,6 +56,10 @@ targets:
         # (on-device where the language supports it). Translated in Resources/<lang>.lproj.
         NSMicrophoneUsageDescription: Axion uses the microphone to hear what you want to search for.
         NSSpeechRecognitionUsageDescription: Axion turns what you say into text for voice search.
+        # Downloads are saved in Documents/Downloads: the Files app shows them under
+        # "On My iPhone > Axion" with these two keys.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         CFBundleAllowMixedLocalizations: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

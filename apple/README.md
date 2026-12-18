@@ -120,8 +120,7 @@ never to content:
   with the unread dot, the site's icon, title and host; a tap opens it and marks it read, swipe
   right marks it read or unread, swipe left removes it, the menu has Open, Mark as Read / Unread,
   Copy Link and Remove from Reading List, the toolbar Clear Read Items; Playlist:
-  open page, copy address, remove; Downloads: status line, double click opens the file, Show in
-  Folder, Copy Address, Remove from List, Clear List; the iOS apps have no Open/Show in Folder).
+  open page, copy address, remove; Downloads: see "Downloads" below).
   Passwords is the password vault (see Passwords below). "Add to Reading List" is in
   every tab menu (`TabMenuItems`, web pages), the Bookmarks menu (keymap action
   `add_to_reading_list`, no default chord), the Mac's and iPad's toolbar and the iPhone's More
@@ -408,8 +407,8 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
 
 ### Not done yet (iOS phase 1 limits)
 
-- No reader, downloads, share sheet or pull-to-refresh; private tabs are local to the window and
-  never saved.
+- No reader, page share sheet or pull-to-refresh; private tabs are local to the window and
+  never saved. (Downloads are real: see Downloads below.)
 - Demo data (`--seed-demo`, `--demo-tabs`) is CI-only: the Playlist's YouTube entry and the
   download list's `example.org` files are made-up addresses (their rows show file and status
   glyphs, never a page or icon); the Reading List's four pages are real sites (their favicons
@@ -568,6 +567,53 @@ Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow`
   extend under the sidebar.
 - Only arm64 slices: `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (no Intel
   Mac, no Intel simulator).
+
+## Downloads (macOS, iPadOS, iOS)
+
+Files the page saves instead of showing are real downloads. Code: `AxionUI/DownloadsController.swift`
+(the list, `WKDownloadDelegate`, pause / resume / cancel / retry, persistence), `DownloadsLogic.swift`
+(pure: file names, which responses download, state transitions, speed and time left, `downloads.*`
+settings, list policy, status lines), `DownloadNotifier.swift` (UserNotifications),
+`DownloadsView.swift` (the row and the Mac toolbar button), `WebKitPageHost.swift` (the policies).
+
+- **What becomes a download** (`WebKitPageHost`): a navigation action with `shouldPerformDownload`
+  (`<a download>`, "Download Linked File", `blob:` and `data:` links the page made) and a response with
+  `Content-Disposition: attachment`, a type WebKit cannot show (main frame only), or a PDF while
+  `pdf.viewer = download`. Each answers `.download` and arrives through `didBecome download`.
+- **Where it goes**: the Mac: the system's Downloads folder, or `downloads.directory`; with
+  `downloads.ask_where_to_save` a save panel (sheet on the window) asks for each file. iOS and iPadOS:
+  `Documents/Downloads` in the app (`downloads.directory` and the save panel do not apply). The iOS
+  `Info.plist` has `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace`, so the files show in
+  the Files app under On My iPhone > Axion > Downloads. A taken name gets ` 2`, ` 3`... (`DownloadNames`,
+  the Finder's way; names are made safe first: no `/`, `:`, control characters, leading dots).
+- **The list** is the core's `downloads` table, the desktop's (migration 24 adds `received`, `started`
+  and `resume_path`; the desktop's own list query skips running and paused rows). `Profile.beginDownload`
+  and `updateDownload` write progress (at most every two seconds, and at every state change);
+  `Profile.downloads` returns all rows; `clearDownloads` drops only ended ones. At launch a download
+  that was running is failed ("Interrupted when Axion quit"), a paused one stays paused;
+  `downloads.list_limit` and `downloads.remove_list_items` (after one day, on quit = at the next start)
+  trim the ended entries.
+- **Pause** cancels the `WKDownload` and keeps its resume data in `<profile>/downloads/resume/<id>.resume`;
+  **Resume** (and **Retry** of a failed download that has resume data) feeds it to
+  `WKWebView.resumeDownload(fromResumeData:)`. Without resume data, Resume and Retry start the address
+  again (`startDownload(using:)`); a `blob:` or `data:` download cannot be retried (its page is gone).
+  **Cancel** deletes the partial file and the resume data. Resuming gives WebKit a free destination:
+  an empty placeholder is removed, a file with content gets a new name.
+- **UI**: the Downloads screen (sidebar row, iPhone More sheet, iPad sidebar) shows a progress bar,
+  size, speed and time left, the site, and Pause / Resume / Cancel / Retry buttons; Show in Finder
+  (Mac), Quick Look and Share (iOS), Copy Address, Remove from List and Clear List (ended entries only).
+  The Mac toolbar has a downloads button with a progress ring once the list has an entry; a click opens
+  the list in a popover, which also opens when a download starts. The iPhone's More sheet shows the
+  number of downloads that are running or paused.
+- **Notifications** (`downloads.notify_when_finished`, default on): the system's permission prompt
+  appears when the first download starts, not at launch. A finished or failed download posts a local
+  notification (no banner while the app is in front); a tap opens the file (Mac) or the Downloads screen.
+  `UNUserNotificationCenter` is only touched when the process is a `.app` bundle, so `swift run` and the
+  tests never ask.
+- **For a Live Activity later**: `DownloadsController.items`, `.live` (speed, time left), `.runningCount`
+  and `.overallFraction` are `@Observable`.
+- The demo downloads (`--seed-demo`) are CI-only and stay behind that flag; nothing seeds the list
+  otherwise.
 
 ## Back to the start page
 

@@ -422,6 +422,83 @@ mod tests {
     }
 
     #[test]
+    fn downloads_run_pause_finish_and_survive_clear() {
+        let dir = temp();
+        let p = profile(&dir);
+        let done = p
+            .add_download(
+                "https://e.org/old.zip".into(),
+                "/tmp/old.zip".into(),
+                "old.zip".into(),
+                String::new(),
+                5,
+                "complete".into(),
+            )
+            .unwrap();
+        let id = p
+            .begin_download(
+                "https://e.org/big.iso".into(),
+                "/tmp/big.iso".into(),
+                "big.iso".into(),
+                "application/x-iso9660-image".into(),
+                1000,
+            )
+            .unwrap();
+        let update = |state: &str, received: i64, resume: &str, note: &str| {
+            p.update_download(
+                id,
+                "/tmp/big.iso".into(),
+                "big.iso".into(),
+                String::new(),
+                1000,
+                received,
+                state.into(),
+                resume.into(),
+                note.into(),
+            )
+        };
+        update("running", 250, "", "").unwrap();
+        let list = p.downloads(10).unwrap();
+        let row = list.iter().find(|d| d.id == id).unwrap();
+        assert_eq!((row.state.as_str(), row.received, row.size), ("running", 250, 1000));
+        assert!(row.started > 0 && row.finished == row.started);
+        // Paused keeps the resume file; unknown states are refused.
+        update("paused", 500, "/tmp/r/1.resume", "").unwrap();
+        let row = p.downloads(10).unwrap().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!(
+            (row.state.as_str(), row.received, row.resume_path.as_str()),
+            ("paused", 500, "/tmp/r/1.resume")
+        );
+        assert!(matches!(update("bogus", 0, "", ""), Err(FfiError::InvalidInput { .. })));
+        // Clearing the list keeps the unfinished download and drops the ended one.
+        p.clear_downloads().unwrap();
+        let left = p.downloads(10).unwrap();
+        assert_eq!(left.iter().map(|d| d.id).collect::<Vec<_>>(), vec![id]);
+        assert!(left.iter().all(|d| d.id != done));
+        // The desktop's list of ended downloads does not show it.
+        assert!(lock(&p.store).downloads(10).unwrap().is_empty());
+        update("failed", 600, "", "Network connection lost").unwrap();
+        let row = p.downloads(10).unwrap().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!((row.state.as_str(), row.note.as_str()), ("failed", "Network connection lost"));
+        assert!(row.finished >= row.started);
+        p.update_download(
+            9_999,
+            String::new(),
+            String::new(),
+            String::new(),
+            0,
+            0,
+            "failed".into(),
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
+        p.clear_downloads().unwrap();
+        assert!(p.downloads(10).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn playlist_add_progress_remove() {
         let dir = temp();
         let p = profile(&dir);
