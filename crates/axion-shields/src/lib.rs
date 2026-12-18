@@ -10,6 +10,7 @@ mod lists;
 mod resources;
 pub mod site;
 pub mod tracking;
+pub mod webkit;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -154,6 +155,7 @@ pub struct Shields {
     status: Mutex<UpdateStatus>,
     engines: RwLock<Arc<lists::Engines>>,
     ready: AtomicBool,
+    #[cfg_attr(not(feature = "download"), allow(dead_code))]
     updating: AtomicBool,
     settings: RwLock<Settings>,
     /// Per-site levels, keyed by [`site::host`].
@@ -176,8 +178,23 @@ impl Shields {
             sites: RwLock::new(HashMap::new()),
             cache,
         });
+        #[cfg(feature = "download")]
         shields.update_if_stale();
         shields
+    }
+
+    /// A Shields over engines compiled elsewhere, caching in `dir` (the Apple export, which
+    /// downloads the lists itself).
+    pub(crate) fn with_engines(engines: lists::Engines, settings: Settings, dir: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(UpdateStatus::Idle),
+            engines: RwLock::new(Arc::new(engines)),
+            ready: AtomicBool::new(true),
+            updating: AtomicBool::new(false),
+            settings: RwLock::new(settings),
+            sites: RwLock::new(HashMap::new()),
+            cache: lists::ListCache::new(dir),
+        })
     }
 
     /// A Shields with these filter rules and no cache, for tests.
@@ -200,6 +217,7 @@ impl Shields {
     }
 
     /// Starts a background download when the lists are missing, stale or changed.
+    #[cfg(feature = "download")]
     pub fn update_if_stale(self: &Arc<Self>) {
         let (lists, interval) = {
             let s = read(&self.settings);
@@ -212,6 +230,7 @@ impl Shields {
     }
 
     /// Downloads the lists again in the background, unless an update is already running.
+    #[cfg(feature = "download")]
     pub fn update_now(self: &Arc<Self>) {
         if self.updating.swap(true, Ordering::AcqRel) {
             return;
@@ -229,6 +248,7 @@ impl Shields {
     }
 
     /// The update itself (on its thread): ends in `Done` or `Failed`.
+    #[cfg(feature = "download")]
     fn run_update(&self) {
         let lists = read(&self.settings).lists.clone();
         let resources_url = read(&self.settings).resources_url.clone();
@@ -271,8 +291,10 @@ impl Shields {
     }
 
     pub fn set_settings(self: &Arc<Self>, settings: Settings) {
+        #[cfg(feature = "download")]
         let lists_changed = read(&self.settings).lists != settings.lists;
         *write(&self.settings) = settings;
+        #[cfg(feature = "download")]
         if lists_changed {
             self.update_if_stale();
         }
@@ -521,6 +543,7 @@ mod tests {
         Shields::with_rules(RULES, Settings::default())
     }
 
+    #[cfg(feature = "download")]
     /// A Shields caching in a fresh directory, for these lists, without a background update.
     fn with_lists(name: &str, lists: Vec<String>) -> Arc<Shields> {
         let dir = std::env::temp_dir().join(format!("axion-shields-{name}-{}", std::process::id()));
@@ -532,6 +555,7 @@ mod tests {
         Arc::new(shields)
     }
 
+    #[cfg(feature = "download")]
     /// Serves a list once over HTTP on a local port; the list's address.
     fn serve_once(body: &'static str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -551,6 +575,7 @@ mod tests {
         format!("http://127.0.0.1:{port}/list.txt")
     }
 
+    #[cfg(feature = "download")]
     #[test]
     fn the_update_goes_idle_running_done() {
         let url = serve_once("||ads.example^\n");
@@ -570,6 +595,7 @@ mod tests {
         assert!(!shields.updating.load(Ordering::Acquire));
     }
 
+    #[cfg(feature = "download")]
     #[test]
     fn an_unreachable_list_ends_in_failed_with_its_address() {
         // A port nothing listens on.
@@ -585,6 +611,7 @@ mod tests {
         assert_eq!(shields.updated_at(), None);
     }
 
+    #[cfg(feature = "download")]
     #[test]
     fn update_now_while_one_runs_starts_no_second_job() {
         let shields = with_lists("twice", vec!["http://127.0.0.1:9/x.txt".into()]);

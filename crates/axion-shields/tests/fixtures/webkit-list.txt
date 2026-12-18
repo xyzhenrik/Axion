@@ -1,0 +1,13 @@
+! Title: fixture for the WebKit content blocker export
+||ads.example^
+||tracker.net^$third-party
+||firstparty-ads.com^$~third-party
+/banner/*$image
+||cdn.example.com/lib.js$script
+@@||ads.example/allowed^
+@@||news.site^$elemhide
+news.site##.ad-slot
+##.sponsored
+news.site#@#.sponsored
+||popads.biz^$popup
+||only-xhr.net^$xmlhttprequest

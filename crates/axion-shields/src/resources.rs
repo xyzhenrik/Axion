@@ -18,6 +18,7 @@ const EMBEDDED_VERSION: &str = include_str!("../resources/resources.version");
 /// Where the downloaded extra set is kept, inside the cache directory.
 const EXTRA_FILE: &str = "resources-extra.json";
 /// Extra sets bigger than this are refused (Brave's is 2 MB).
+#[cfg_attr(not(feature = "download"), allow(dead_code))]
 const MAX_EXTRA_BYTES: u64 = 16 * 1024 * 1024;
 
 /// What is loaded, for the settings page.
@@ -90,6 +91,7 @@ pub(crate) fn load(cache_dir: Option<&Path>) -> ResourceSet {
 
 /// Downloads the extra set from `url` into `cache_dir` (or removes the cached one when `url`
 /// is empty). A download that does not parse as resources is thrown away.
+#[cfg(feature = "download")]
 pub(crate) fn update_extra(agent: &ureq::Agent, url: &str, cache_dir: &Path) {
     let path = cache_dir.join(EXTRA_FILE);
     if url.is_empty() {

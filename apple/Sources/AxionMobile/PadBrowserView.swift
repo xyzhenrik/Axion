@@ -83,7 +83,9 @@
             // The field is its own glass capsule; the item's shared glass background would put
             // glass on glass.
             ToolbarItem(placement: .principal) {
-                AddressField(model: browser, height: 36, width: addressWidth, style: .glass, showsReload: true)
+                AddressField(
+                    model: browser, height: 36, width: addressWidth, style: .glass, showsReload: true,
+                    openSettings: { sheet = .settings })
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {

@@ -7,14 +7,21 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "content-blocking"] }
 base64 = "0.22"
 addr = { version = "0.15", default-features = false, features = ["psl"] }
 serde_json = "1"
 thiserror.workspace = true
 tracing.workspace = true
-ureq = "3"
+ureq = { version = "3", optional = true }
 url = "2"
+
+[features]
+# Downloading the filter lists and resources with `ureq` (rustls, ring). On by default for the
+# desktop browser; the Apple apps turn it off and download with URLSession, so `axion-ffi` builds
+# for iOS and macOS without a C toolchain.
+default = ["download"]
+download = ["dep:ureq"]
 
 [lints]
 workspace = true

@@ -163,7 +163,8 @@
         private var field: some View {
             AddressField(
                 model: browser, height: controlHeight, style: .glass, showsReload: true, fillsWidth: true,
-                collapsesToHost: true, glassID: Self.fieldGlass, glassNamespace: barGlass)
+                collapsesToHost: true, glassID: Self.fieldGlass, glassNamespace: barGlass,
+                openSettings: { sheet = .settings })
         }
 
         /// Back, the field, then one bubble with More (left) and the tab overview (right);

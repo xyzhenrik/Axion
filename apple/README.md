@@ -20,6 +20,7 @@ spec in the local docs).
 | `Sources/AxionMobile/` | the iOS/iPadOS app's views and launch logic, all inside `#if os(iOS)` (an empty module on macOS) |
 | `AxionIOS/project.yml` | XcodeGen spec of the installable iOS app (`AxionIOS.xcodeproj` is generated, not committed) |
 | `AxionIOS/Sources/` | the iOS app's `@main` shell only |
+| `docs-parity.md` | what differs from the desktop browser because of the platform (Shields) |
 | `Tests/AxionUITests/` | XCTest for `BrowserModel`'s tab logic (pin order, mute, `--demo-audio`) with a page host without an engine (SwiftPM, macOS) |
 | `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault) |
 | `scripts/build-core.sh` | Rust static library, Swift bindings, xcframework |
@@ -93,8 +94,8 @@ over it; Edit, Show More and (user decision, 2026-12-18) the site tiles' plates 
 `<profile>/home/backgrounds/`, the desktop's directory) and the row switches. Settings are the
 desktop's `home.*` keys (`show_top_sites`, `show_bookmarks`, `show_reading_list`, `background`,
 `background_dim`, ...) read and saved through the core by `StartPageStore`. The privacy summary
-card is a slot: `StartPageStore.privacySummary` is nil (card hidden, no numbers) until the blocker
-has a real counter. The wallpapers are procedurally drawn, so there is no photographer credit;
+card shows Shields' real lifetime numbers (`StartPageStore.privacySummary` from `ShieldsController`,
+the `home.show_stats` switch); see `docs-parity.md` for how Shields works on WebKit. The wallpapers are procedurally drawn, so there is no photographer credit;
 `StartWallpaper.credit` shows a footer line as soon as one has a name. The Mac bundle script copies
 SwiftPM's `Axion_AxionUI.bundle` into `Contents/Resources`.
 

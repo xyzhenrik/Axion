@@ -180,7 +180,10 @@ public final class BrowserModel {
     public let profile: AxionProfile?
     /// The start page's settings, wallpaper and top sites, shared by every start page tab of the
     /// window (`StartPage`).
-    @ObservationIgnored public private(set) lazy var startPage = StartPageStore(profile: profile)
+    @ObservationIgnored public private(set) lazy var startPage = StartPageStore(profile: profile, shields: shields)
+    /// Shields of the profile (the same for every window of it): content blocker lists per site
+    /// level, the page counters, the lifetime numbers.
+    @ObservationIgnored public let shields: ShieldsController
     /// The search URL (`general.search_url`; `{}` is the query).
     public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
@@ -214,12 +217,16 @@ public final class BrowserModel {
     /// `profile` is nil when it could not be opened (`errorMessage` says why).
     public init(
         profile: AxionProfile?, searchTemplate: String = AddressInput.defaultSearchTemplate,
-        makeHost: @escaping @MainActor () -> any PageHost = { WebKitPageHost() }
+        makeHost: (@MainActor () -> any PageHost)? = nil
     ) {
         self.profile = profile
         self.searchTemplate = searchTemplate
-        self.makeHost = makeHost
+        let shields = ShieldsController.controller(for: profile)
+        self.shields = shields
+        self.makeHost = makeHost ?? { WebKitPageHost(shields: shields) }
         thumbnailFiles?.prune()
+        // Only the real page hosts use Shields (tests bring their own hosts and stay offline).
+        if makeHost == nil { shields.start() }
         newTab()
         reloadLibrary()
     }

@@ -1401,6 +1401,7 @@
 
 # crates/axion-app/src/browser/screens/popovers/shields.rs
 "Shields Settings…" = "Shields-Einstellungen…"
+"Secure Connection" = "Sichere Verbindung"
 "{count} trackers and ads blocked on this page" = "{count} Tracker und Werbung auf dieser Seite blockiert"
 "1 tracker or ad blocked on this page" = "1 Tracker oder Werbung auf dieser Seite blockiert"
 "Trackers on This Webpage" = "Tracker auf dieser Webseite"
