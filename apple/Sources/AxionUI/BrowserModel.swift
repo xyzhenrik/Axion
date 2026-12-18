@@ -962,14 +962,14 @@ public final class BrowserModel {
 
     @ObservationIgnored private var wallpaperSeeds = WallpaperSeeds()
 
-    /// A sharp picture of the shown page, `width` points wide, for the overview's zoom into the
-    /// tab's card (nil: the start page, or a page that is not drawn).
+    /// A sharp picture of the whole visible page (its aspect kept), `width` points wide, for the
+    /// overview's zoom into the tab's card (nil: the start page, or a page that is not drawn).
     public func captureHero(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void) {
         guard let id = selectedTabID, let tab = selectedTab, !tab.isStartPage, let host = hosts[id] else {
             completion(nil)
             return
         }
-        host.takeSnapshot(width: width, completion: completion)
+        host.takeVisibleSnapshot(width: width, completion: completion)
     }
 
     #if os(iOS)

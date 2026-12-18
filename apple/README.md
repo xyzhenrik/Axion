@@ -334,17 +334,26 @@ form of the same content.
   view's `contentOffset` (KVO), clamped to the scrollable range (rubber banding is not a direction)
   and only while the finger or its momentum drives the scroll (a page's own scripted scrolls are
   ignored; reaching the top always counts).
-  The tab overview is a full-screen grid that the page shrinks into its own card (opening) and
-  that zooms the chosen card up to the full page (closing): `OverviewPresenter` is an overlay, not
-  a `fullScreenCover`, because the system's zoom transition scales the whole presented view and
-  cannot land on one card. The zoom draws a snapshot (`BrowserModel.captureHero`, never the live
-  web view) in a frame that animates between the page's rect and the card picture's rect (the
-  cards report theirs in `OverviewCardFrames`); Reduce Motion, a new tab or a card out of view
-  only fade. Its bottom bar has New Tab, the tab sets as the sidebar lists them ("N Tabs", Private, the Tab
-  Groups, New Tab Group) and Done.
+  The tab overview follows Safari on the iPad frame by frame: one picture of the whole visible
+  page (`BrowserModel.captureHero`, `PageHost.takeVisibleSnapshot`, aspect kept) shrinks with one
+  critically damped spring (0.28 s, no bounce) into its own card, corner radius 0 to the card's;
+  the backdrop and bars fade in during the first 100 ms, the other cards fade and grow (0.9 to 1)
+  in place from 100 ms, the titles come last; choosing a card is the reverse (0.2 s). Constants
+  and grid maths are in `AxionUI/TabOverviewLayout.swift` (tested). `OverviewPresenter` is an
+  overlay, not a `fullScreenCover` (the system's zoom scales the whole presented view); both ends
+  of the zoom are in its own space (cards through `OverviewCardAnchors`, the page through
+  `OverviewGeometry`, which the page views report into) and one animated value places the picture
+  (`HeroFrame`). The grid is laid out and scrolled to the card invisibly before the zoom starts;
+  Reduce Motion, a new tab or a card out of view only fade. iPad: landscape cards with the page's
+  aspect, the overview covers the page's column (the sidebar stays), every control at the top
+  (sidebar button while the sidebar is hidden, "...", the Tabs | Private segmented control in the
+  middle, New Tab, search growing into a field, Done in the accent colour). iPhone: portrait
+  cards, search and tab groups at the top, New Tab, Private | N Tabs and Done at the bottom. A
+  horizontal swipe on the grid switches the set; the grid slides in from the segment's side.
 - **Tab pictures** (iPhone layout only; the iPad's regular layout and the Mac have no tab
   overview, so they take none): each card shows a picture of its page (`PageHost.takeSnapshot`,
-  WKWebView `takeSnapshot` of the page's top, 240 pt wide), filled and top aligned; the start page
+  WKWebView `takeSnapshot` of the page's top, 240 pt wide), drawn at the card's width (aspect
+  kept, never stretched) and top aligned; the start page
   tab shows the live start page scaled down; a page not pictured yet shows its own background
   colour, blank. `BrowserModel` pictures the shown page 1.5 s after a load ends and after
   scrolling stops, when the tab is switched away from and when the overview opens. Tabs in the

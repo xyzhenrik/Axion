@@ -21,6 +21,8 @@
         /// The detail column's width; the address field is sized from it so the toolbar never
         /// moves items into its overflow menu.
         @State private var detailWidth: CGFloat = 800
+        /// The tab overview's sidebar button asks for the sidebar here.
+        @Environment(\.overviewGeometry) private var overviewGeometry
 
         init(
             browser: BrowserModel, sheet: Binding<MobileSheet?>, showsOverview: Binding<Bool>, showsSidebar: Bool
@@ -37,6 +39,9 @@
                     .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
             } detail: {
                 BrowserPageView(model: browser)
+                    // The tab overview's zoom starts from (and ends on) this area; the overview
+                    // covers this column only, so the sidebar stays beside it.
+                    .reportsOverviewPage()
                     .safeAreaBar(edge: .top, spacing: 0) {
                         // Safari: no tab bar for a single tab; it slides in with the second tab.
                         // The bar sits on the same solid chrome surface as the toolbar above it
@@ -83,6 +88,9 @@
                     .toolbarColorScheme(isPrivate ? .dark : nil, for: .navigationBar)
                     .animation(.smooth(duration: PrivateGlass.switchDuration), value: isPrivate)
                     .toolbar { padToolbar }
+            }
+            .onChange(of: overviewGeometry?.sidebarRequests ?? 0) {
+                withAnimation(.spring(duration: OverviewZoom.openDuration, bounce: 0)) { columns = .all }
             }
         }
 

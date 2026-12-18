@@ -17,6 +17,8 @@
         @State private var showsOverview = false
         /// True while the tab overview is fully shown (`OverviewPresenter` reports it).
         @State private var overviewOnScreen = false
+        /// Where the page is (the page views report it) for the overview's zoom.
+        @State private var overviewGeometry = OverviewGeometry()
         @Environment(\.horizontalSizeClass) private var sizeClass
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.colorScheme) private var colorScheme
@@ -56,6 +58,7 @@
                 }
             }
             .focusedSceneValue(\.browserModel, browser)
+            .environment(\.overviewGeometry, overviewGeometry)
             // Add Bookmark / Edit Bookmark (its own presentation, apart from the sheets below).
             .background(Color.clear.addBookmarkSheet(browser))
             .sheet(item: $sheet) { which in
@@ -67,7 +70,10 @@
             }
             // The overview zooms out of the page into its card and back (`OverviewPresenter`).
             .overlay {
-                OverviewPresenter(browser: browser, isPresented: $showsOverview) { onScreen in
+                OverviewPresenter(
+                    browser: browser, isPresented: $showsOverview, geometry: overviewGeometry,
+                    accent: session.accentColor ?? .accentColor
+                ) { onScreen in
                     overviewOnScreen = onScreen
                     mobileLog(onScreen ? "tab overview on screen" : "tab overview closed")
                 }

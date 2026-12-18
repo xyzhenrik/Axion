@@ -233,6 +233,9 @@ public protocol PageHost: AnyObject {
     /// request starts at once (before the caller changes what is shown); nil when the page is
     /// not drawn (never shown, no size) or the engine failed.
     func takeSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void)
+    /// Takes a picture of the whole visible page (the view's bounds, its aspect kept), `width`
+    /// points wide, for the overview's zoom out of the page into its card.
+    func takeVisibleSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void)
     /// The icons the loaded page declares (`<link rel="icon">`, Apple touch icons).
     func iconLinks(completion: @escaping @MainActor ([FaviconLink]) -> Void)
     /// The back/forward list, for the saved session (nil before the first page).
@@ -272,6 +275,11 @@ extension PageHost {
     public func navigationHistory() -> PageHistory? {
         guard let url = state.url else { return nil }
         return PageHistory(entries: [SessionHistoryEntry(url: url.absoluteString, title: state.title)], index: 0)
+    }
+
+    /// Without a host of its own: the top of the page.
+    public func takeVisibleSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void) {
+        takeSnapshot(width: width, completion: completion)
     }
 
     public func archivedState() -> Data? { nil }

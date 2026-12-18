@@ -298,6 +298,21 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         }
     }
 
+    public func takeVisibleSnapshot(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void) {
+        let bounds = webView.bounds
+        guard bounds.width > 1, bounds.height > 1, webView.window != nil else {
+            completion(nil)
+            return
+        }
+        let configuration = WKSnapshotConfiguration()
+        // Everything the view shows: the zoom starts from exactly this picture, at its aspect.
+        configuration.rect = bounds
+        configuration.snapshotWidth = NSNumber(value: Double(min(width, bounds.width)))
+        webView.takeSnapshot(with: configuration) { image, _ in
+            MainActor.assumeIsolated { completion(image) }
+        }
+    }
+
     /// Height / width of a snapshot (a tab card is about square; a little taller leaves room
     /// for wider cards on the iPad).
     private static let snapshotAspect: CGFloat = 1.4
