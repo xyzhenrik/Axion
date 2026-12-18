@@ -34,6 +34,8 @@ pub struct SearchField<'a, M> {
     magnifier: bool,
     on_submit: Option<M>,
     on_change: Option<M>,
+    /// The microphone button at the end: (listening, tooltip, click).
+    voice: Option<(bool, Option<(u32, u32)>, Option<M>)>,
 }
 
 impl<M> Ui<M> {
@@ -59,6 +61,7 @@ impl<M> Ui<M> {
             magnifier: true,
             on_submit: None,
             on_change: None,
+            voice: None,
         };
         Builder::new(self, node, widget)
     }
@@ -107,6 +110,14 @@ impl<M> Builder<'_, M, SearchField<'_, M>> {
     /// Pushes `msg` whenever the text changes (the clear button too).
     pub fn on_change(mut self, msg: M) -> Self {
         self.widget_mut().on_change = Some(msg);
+        self
+    }
+
+    /// A microphone button at the field's end (voice search); while `listening` it is accent
+    /// coloured and pulses.
+    pub fn voice(mut self, listening: bool, tip: &str, msg: M) -> Self {
+        let tip = (!tip.is_empty()).then(|| self.ui().push_text(tip));
+        self.widget_mut().voice = Some((listening, tip, Some(msg)));
         self
     }
 }
@@ -186,6 +197,9 @@ impl<M> Widget<M> for SearchField<'_, M> {
             ui.mark_changed();
             events.changed = true;
             ui.set_focus(Some(response.key));
+        }
+        if let Some((listening, tip, msg)) = self.voice.take() {
+            crate::controls::address_field::voice_cell(ui, node, listening, tip, msg);
         }
         editor::focus_ring(ui, node, Corner::Capsule, events.focused);
         if events.changed

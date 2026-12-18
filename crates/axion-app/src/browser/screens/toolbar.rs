@@ -89,6 +89,8 @@ pub(crate) enum Msg {
     Network,
     Circuit,
     ZoomReset,
+    /// The microphone button of the edited field.
+    Voice,
     /// The chevron menu's "New Tab Group" (`true`: with the shown tab).
     NewTabGroup(bool),
     /// The tab group capsule (or its "»" entry): the tab groups popover.
@@ -159,6 +161,8 @@ pub(crate) struct Address {
     pub network: Option<(crate::network::ChipState, bool)>,
     pub circuit: bool,
     pub zoom: Option<String>,
+    /// The microphone button while editing: `Some(listening)`.
+    pub voice: Option<bool>,
     pub rows: Vec<Row>,
     pub selected: Option<usize>,
     /// The indicators that went into the "»" menu (set by [`view`] from the plan).
@@ -313,6 +317,7 @@ pub(crate) fn state(b: &Browser) -> State {
         network: t.network,
         circuit: t.circuit,
         zoom: t.zoom.clone(),
+        voice: b.voice_button(crate::voice::Target::Address),
         private: b.private_mode,
         private_marker: b.private_mode && s.sidebar_toggle,
         rows: b
@@ -1315,6 +1320,13 @@ pub(crate) fn address(ui: &mut Ui<ScreenMsg>, a: &mut Address, width: f32, favic
         })
     };
     let field = if a.not_secure { field.not_secure(tr("Not Secure")) } else { field };
+    let field = match a.voice {
+        Some(listening) => {
+            let tip = if listening { tr("Stop Voice Search") } else { tr("Search by Voice") };
+            field.voice(listening, tip, ScreenMsg::Toolbar(Msg::Voice))
+        }
+        None => field,
+    };
     let r = field.response();
     if r.focused {
         ui.context_menu("address-menu", &r, |m| {
@@ -1476,6 +1488,7 @@ impl Browser {
             Msg::Network => self.toggle_network_popover(),
             Msg::Circuit => self.toggle_circuit_popover(),
             Msg::ZoomReset => self.run(Action::ZoomReset),
+            Msg::Voice => self.voice_toggle(crate::voice::Target::Address),
             Msg::NewTabGroup(with_tab) => {
                 let view = if with_tab { self.active_view() } else { None };
                 self.open_group_sheet(crate::group_sheet::GroupSheetPurpose::New(view));
@@ -1735,6 +1748,7 @@ impl Browser {
     /// Editing ended (Return, Esc, a click elsewhere): the suggestions go.
     fn address_editing_ended(&mut self) {
         self.toolbar_ui.editing = false;
+        self.voice_address_left();
         self.suggestions.hide();
         self.completion_wanted = None;
         self.toolbar_ui.icon_override = None;

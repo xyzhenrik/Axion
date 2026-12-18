@@ -44,6 +44,8 @@ pub(crate) enum Msg {
     Engine,
     /// Return in the search field (the text is the state's `query`).
     Search,
+    /// The microphone button of the search field.
+    Voice,
     /// A tile: open its site (`true`: in a background tab).
     Open(usize, bool),
     /// A right click on a tile (where, pt).
@@ -116,6 +118,8 @@ pub(crate) struct State {
     pub over_picture: bool,
     /// The search field's text (the view edits it; the browser takes it back).
     pub query: String,
+    /// The search field's microphone button: `Some(listening)`.
+    pub voice: Option<bool>,
     /// The top sites' page.
     pub page: usize,
     /// The gear's popover (the view closes it on Esc or a click outside).
@@ -400,46 +404,47 @@ fn search_field(
     let placeholder = tr_fmt!("Search with {engine} or enter website", engine = name);
     let engine_icon = s.engine_icon;
     let host = model.search.icon_host().to_owned();
+    let s_voice = s.voice;
     let field = ui.search_field("search", &mut s.query).glass_capsule(t.search_height);
     // Private tabs get the same field as normal ones (the card above says what the page is).
-    field
-        .glass_appearance()
-        .no_magnifier()
-        .placeholder(&placeholder)
-        .on_submit(send(Msg::Search))
-        .width(width)
-        .children(|ui| {
-            ui.row("engine", |ui| {
-                match engine_icon {
-                    Some((id, size)) => {
-                        let [w, h] = contain(t.engine_icon, size);
-                        ui.picture("icon", Some(id))
-                            .width(w)
-                            .height(h)
-                            .corner(Corner::Radius(t.engine_radius));
-                    }
-                    None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
+    let field =
+        field.glass_appearance().no_magnifier().placeholder(&placeholder).on_submit(send(Msg::Search));
+    let field = match s_voice {
+        Some(listening) => {
+            let tip = if listening { tr("Stop Voice Search") } else { tr("Search by Voice") };
+            field.voice(listening, tip, send(Msg::Voice))
+        }
+        None => field,
+    };
+    field.width(width).children(|ui| {
+        ui.row("engine", |ui| {
+            match engine_icon {
+                Some((id, size)) => {
+                    let [w, h] = contain(t.engine_icon, size);
+                    ui.picture("icon", Some(id)).width(w).height(h).corner(Corner::Radius(t.engine_radius));
                 }
-                glyph(
-                    ui,
-                    "chevron",
-                    Icon::ChevronDown,
-                    Weight::Bold,
-                    t.chevron,
-                    ColorRole::SecondaryLabel.into(),
-                );
-            })
-            .height(t.search_height - 2.0 * t.engine_padding)
-            .padding_x(t.engine_padding)
-            .gap(t.engine_padding)
-            .align(Align::Center)
-            .capsule()
-            .shrink(0.0)
-            .sense(Sense::CLICK | Sense::FOCUS)
-            .shine(Shine::Container)
-            .tooltip(tr("Search engine"))
-            .on_click(send(Msg::Engine));
-        });
+                None => monogram(ui, &host, t.engine_icon, t.engine_radius, TextRole::Callout),
+            }
+            glyph(
+                ui,
+                "chevron",
+                Icon::ChevronDown,
+                Weight::Bold,
+                t.chevron,
+                ColorRole::SecondaryLabel.into(),
+            );
+        })
+        .height(t.search_height - 2.0 * t.engine_padding)
+        .padding_x(t.engine_padding)
+        .gap(t.engine_padding)
+        .align(Align::Center)
+        .capsule()
+        .shrink(0.0)
+        .sense(Sense::CLICK | Sense::FOCUS)
+        .shine(Shine::Container)
+        .tooltip(tr("Search engine"))
+        .on_click(send(Msg::Engine));
+    });
 }
 
 /// A site's letter on a plate of its colour.

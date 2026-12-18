@@ -128,6 +128,7 @@ mod spelling;
 mod start;
 mod start_widgets;
 mod tabgroups;
+mod voice;
 mod volume;
 mod web_select;
 mod window_engine;
@@ -453,6 +454,10 @@ pub struct Browser {
     autofill: crate::autofill::Autofill,
     updater: Shared<Updater>,
     update_alert: UpdateAlert,
+    /// Voice input (the microphone buttons), and whether the alert shown is its question,
+    /// progress or error.
+    voice: crate::voice::Voice,
+    voice_alert: Option<voice::AlertKind>,
     print_dialog: PrintDialog,
     shot: ShotTool,
     snap: capture::CaptureState,
@@ -1053,6 +1058,11 @@ impl Browser {
             autofill: crate::autofill::Autofill::new(),
             updater: process.updater.clone(),
             update_alert,
+            voice: crate::voice::Voice::new(options.waker.clone().map(|w| {
+                let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || w.wake());
+                wake
+            })),
+            voice_alert: None,
             print_dialog,
             shot,
             snap: capture::CaptureState::default(),
@@ -1941,6 +1951,7 @@ impl Browser {
             Action::CloseWindow | Action::MinimizeWindow | Action::ToggleMaximize => {
                 self.window_action(action)
             }
+            Action::VoiceSearch => self.voice_search_action(),
             Action::SearchEverything => {
                 if self.search_panel.is_open() {
                     self.close_search_panel();
@@ -6381,8 +6392,10 @@ impl Browser {
                 self.update_alert.show(view);
             }
             // The restart notice and the confirmations are not the updater's to close.
-            None if self.gpu_confirm || self.crash_offer.is_some() || self.sheet_delete_confirm.is_some() => {
-            }
+            None if self.gpu_confirm
+                || self.crash_offer.is_some()
+                || self.sheet_delete_confirm.is_some()
+                || self.voice_alert.is_some() => {}
             None => self.update_alert.close(),
         }
     }
@@ -6472,6 +6485,10 @@ impl Browser {
     }
 
     fn update_alert_action(&mut self, action: AlertAction) {
+        if self.voice_alert.is_some() {
+            self.voice_alert_answered(action);
+            return;
+        }
         if self.crash_offer.is_some() {
             self.crash_offer_answered(action);
             return;
@@ -9358,6 +9375,7 @@ impl Browser {
         }
         self.sync_page_menu();
         self.dialogs_tick();
+        self.voice_tick();
         self.ext_popup_tick();
 
         self.passwords.borrow_mut().update(&self.config);
