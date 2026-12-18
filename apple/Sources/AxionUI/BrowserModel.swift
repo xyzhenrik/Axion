@@ -266,6 +266,8 @@ public final class BrowserModel {
     /// The Mac toolbar's layout (`[toolbar]` of `config.toml`, the desktop's keys) and its edit
     /// mode.
     @ObservationIgnored public private(set) lazy var toolbar = ToolbarModel(profile: profile)
+    /// The sidebar's Quick Access rows and their edit mode.
+    @ObservationIgnored public private(set) lazy var sidebar = SidebarModel(profile: profile)
     /// The page tools of this window (zoom, Find on Page, print, screenshot, Reader view, the
     /// web inspector).
     @ObservationIgnored public private(set) lazy var tools = PageToolsModel(browser: self, profile: profile)

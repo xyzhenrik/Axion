@@ -26,6 +26,10 @@ public final class StartPageStore {
     /// File names of the added pictures, oldest first.
     public private(set) var customFiles: [String] = []
     public private(set) var topSites: [TopSite] = []
+    /// The tiles are being edited (Mac): they wiggle, show a remove badge and can be reordered.
+    public private(set) var editsTiles = false
+    /// How many removed sites "Restore Removed Sites" would bring back.
+    public private(set) var removedTopSiteCount = 0
     /// The privacy summary card's numbers: Shields' lifetime counters (nil without Shields, then
     /// the card is not drawn). Setting it overrides them (screenshots, tests).
     public var privacySummary: PrivacySummary? {
@@ -68,8 +72,19 @@ public final class StartPageStore {
     public func refresh() {
         refreshSettings()
         if let profile, let history = try? profile.recentHistory(limit: 1000) {
-            setTopSites(TopSites.rank(history, windowDays: config.topSitesWindowDays, limit: Self.expandedTopSites))
+            let ranked = TopSites.rank(history, windowDays: config.topSitesWindowDays, limit: Self.expandedTopSites)
+            let overrides = (try? profile.topSiteOverrides()) ?? []
+            noteRemoved(overrides)
+            setTopSites(
+                Array(
+                    TopSites.applying(overrides, to: ranked, key: { profile.topSiteKey(of: $0) })
+                        .prefix(Self.expandedTopSites)))
         }
+    }
+
+    private func noteRemoved(_ overrides: [TopSiteOverride]) {
+        let count = overrides.filter(\.hidden).count
+        if count != removedTopSiteCount { removedTopSiteCount = count }
     }
 
     /// `refresh()` for a start page that appears: the settings at once, the top sites (a
@@ -86,16 +101,76 @@ public final class StartPageStore {
         Task.detached(priority: .utility) { [weak self] in
             guard let history = try? profile.recentHistory(limit: 1000) else { return }
             let ranked = TopSites.rank(history, windowDays: windowDays, limit: limit)
-            await self?.ranked(ranked, generation: generation)
+            let overrides = (try? profile.topSiteOverrides()) ?? []
+            let shown = Array(
+                TopSites.applying(overrides, to: ranked, key: { profile.topSiteKey(of: $0) }).prefix(limit))
+            await self?.ranked(shown, overrides: overrides, generation: generation)
         }
     }
 
     /// Orders the background rankings: only the newest one's result is kept.
     @ObservationIgnored private var rankGeneration = 0
 
-    private func ranked(_ sites: [TopSite], generation: Int) {
+    private func ranked(_ sites: [TopSite], overrides: [TopSiteOverride], generation: Int) {
         guard generation == rankGeneration else { return }
+        noteRemoved(overrides)
         setTopSites(sites)
+    }
+
+    // MARK: Editing the tiles (Mac)
+
+    public func beginEditingTiles() {
+        editsTiles = true
+    }
+
+    public func endEditingTiles() {
+        editsTiles = false
+    }
+
+    /// Removes a site from the Favourites row (it stays out until restored).
+    public func removeTopSite(_ site: TopSite) {
+        guard let profile, let host = TopSites.host(of: site.url) else { return }
+        do {
+            try profile.hideTopSite(host: host)
+            lastError = nil
+        } catch {
+            lastError = .notSaved
+        }
+        refresh()
+    }
+
+    /// Moves the tile at `url` to where the tile at `target` is. The row is pinned in its new
+    /// order (pinned sites come first, in their order), as the desktop's start page does.
+    public func moveTopSite(url: String, before target: String) {
+        guard let profile else { return }
+        let order = TopSites.moving(topSites, url: url, before: target)
+        guard order != topSites else { return }
+        do {
+            for site in order {
+                guard let host = TopSites.host(of: site.url) else { continue }
+                try profile.unpinTopSite(host: host)
+            }
+            for site in order {
+                guard let host = TopSites.host(of: site.url) else { continue }
+                try profile.pinTopSite(host: host, url: site.url, title: site.title)
+            }
+            lastError = nil
+        } catch {
+            lastError = .notSaved
+        }
+        refresh()
+    }
+
+    /// Brings back every removed site.
+    public func restoreRemovedTopSites() {
+        guard let profile else { return }
+        do {
+            try profile.restoreHiddenTopSites()
+            lastError = nil
+        } catch {
+            lastError = .notSaved
+        }
+        refresh()
     }
 
     private func setTopSites(_ sites: [TopSite]) {

@@ -215,4 +215,92 @@ final class StartPageTests: XCTestCase {
         XCTAssertEqual(store.topSites.first?.url, "https://example.com/")
         XCTAssertEqual(store.topSites.count, 2)
     }
+
+    // MARK: Editing the tiles
+
+    private func site(_ host: String) -> TopSite {
+        TopSite(url: "https://\(host)/", title: host, visits: 1)
+    }
+
+    private func pin(_ host: String, _ position: Int) -> TopSiteOverride {
+        TopSiteOverride(host: host, url: "https://\(host)/", title: host.capitalized, position: position, hidden: false)
+    }
+
+    func testPinnedSitesComeFirstInTheirOrderAndRemovedOnesAreGone() {
+        let ranked = [site("a.com"), site("b.com"), site("c.com")]
+        let overrides = [
+            pin("c.com", 1), pin("d.org", 0),
+            TopSiteOverride(host: "a.com", url: "", title: "", position: 0, hidden: true),
+        ]
+        let shown = TopSites.applying(overrides, to: ranked, key: { $0 })
+        XCTAssertEqual(shown.map(\.url), ["https://d.org/", "https://c.com/", "https://b.com/"])
+    }
+
+    func testAPinnedSiteIsNotListedTwice() {
+        let shown = TopSites.applying([pin("a.com", 0)], to: [site("a.com"), site("b.com")], key: { $0 })
+        XCTAssertEqual(shown.map(\.url), ["https://a.com/", "https://b.com/"])
+    }
+
+    func testTheKeyMatchesSitesOfTheSameDomain() {
+        // `news.example.com` is ranked, the user removed `example.com`: the key is the domain.
+        let key: (String) -> String = { $0.hasSuffix("example.com") ? "example.com" : $0 }
+        let hidden = TopSiteOverride(host: "example.com", url: "", title: "", position: 0, hidden: true)
+        let shown = TopSites.applying([hidden], to: [site("news.example.com"), site("b.com")], key: key)
+        XCTAssertEqual(shown.map(\.url), ["https://b.com/"])
+    }
+
+    func testAPinWithoutAnAddressOpensItsHost() {
+        let bare = TopSiteOverride(host: "x.org", url: "", title: "", position: 0, hidden: false)
+        let shown = TopSites.applying([bare], to: [], key: { $0 })
+        XCTAssertEqual(shown.first?.url, "https://x.org/")
+        XCTAssertEqual(shown.first?.title, "X")
+    }
+
+    func testMovingATileToAnothersPlace() {
+        let sites = [site("a.com"), site("b.com"), site("c.com")]
+        XCTAssertEqual(
+            TopSites.moving(sites, url: "https://c.com/", before: "https://a.com/").map(\.title),
+            ["c.com", "a.com", "b.com"])
+        XCTAssertEqual(
+            TopSites.moving(sites, url: "https://a.com/", before: "https://c.com/").map(\.title),
+            ["b.com", "c.com", "a.com"])
+        XCTAssertEqual(TopSites.moving(sites, url: "https://a.com/", before: "https://a.com/"), sites)
+        XCTAssertEqual(TopSites.moving(sites, url: "https://zzz.com/", before: "https://a.com/"), sites)
+    }
+
+    func testTheHostDropsWww() {
+        XCTAssertEqual(TopSites.host(of: "https://www.Example.com/x"), "example.com")
+        XCTAssertNil(TopSites.host(of: "not a url"))
+    }
+
+    func testRemovingAndRestoringATileThroughTheProfile() throws {
+        let profile = try makeProfile()
+        try profile.recordVisit(url: "https://example.com/a", title: "A")
+        try profile.recordVisit(url: "https://rust-lang.org/", title: "Rust")
+        let store = StartPageStore(profile: profile)
+        XCTAssertEqual(store.topSites.count, 2)
+        let first = try XCTUnwrap(store.topSites.first)
+        store.removeTopSite(first)
+        XCTAssertEqual(store.topSites.count, 1)
+        XCTAssertEqual(store.removedTopSiteCount, 1)
+        store.restoreRemovedTopSites()
+        XCTAssertEqual(store.topSites.count, 2)
+        XCTAssertEqual(store.removedTopSiteCount, 0)
+    }
+
+    func testReorderingPinsTheRowInTheNewOrder() throws {
+        let profile = try makeProfile()
+        try profile.recordVisit(url: "https://example.com/a", title: "A")
+        try profile.recordVisit(url: "https://example.com/b", title: "B")
+        try profile.recordVisit(url: "https://rust-lang.org/", title: "Rust")
+        let store = StartPageStore(profile: profile)
+        let urls = store.topSites.map(\.url)
+        XCTAssertEqual(urls.count, 2)
+        store.moveTopSite(url: urls[1], before: urls[0])
+        XCTAssertEqual(store.topSites.map(\.url), [urls[1], urls[0]])
+        store.beginEditingTiles()
+        XCTAssertTrue(store.editsTiles)
+        store.endEditingTiles()
+        XCTAssertFalse(store.editsTiles)
+    }
 }

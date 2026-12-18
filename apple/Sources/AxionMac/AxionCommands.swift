@@ -52,6 +52,8 @@ struct AxionCommands: Commands {
             // The desktop's "Customize Toolbar…" (it has no keymap action there either).
             Button(t("Customize Toolbar…")) { browser.toolbar.beginEditing() }
                 .disabled(browser.toolbar.isEditing)
+            Button(t("Customize Sidebar…")) { browser.sidebar.beginEditing() }
+                .disabled(browser.sidebar.isEditing)
             Divider()
             item(t("Zoom In"), "zoom_in", enabled: browser.tools.canZoomIn) { browser.tools.zoomIn() }
             item(t("Zoom Out"), "zoom_out", enabled: browser.tools.canZoomOut) { browser.tools.zoomOut() }

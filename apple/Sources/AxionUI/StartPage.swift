@@ -167,6 +167,9 @@ private struct StartPageFooter: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 12)
+            #if os(macOS)
+                tileEditing
+            #endif
             Button(action: edit) {
                 Label(t("Edit"), systemImage: "slider.horizontal.3")
             }
@@ -177,6 +180,30 @@ private struct StartPageFooter: View {
         .padding(.bottom, 14)
     }
 }
+
+#if os(macOS)
+    extension StartPageFooter {
+        /// The Mac's tile edit mode: the tiles wiggle, can be removed and reordered; Done ends it.
+        @ViewBuilder
+        fileprivate var tileEditing: some View {
+            if store.editsTiles {
+                if store.removedTopSiteCount > 0 {
+                    Button(t("Restore Removed Sites")) { store.restoreRemovedTopSites() }
+                        .buttonStyle(.glass)
+                }
+                Button(t("Done")) { store.endEditingTiles() }
+                    .buttonStyle(.glassProminent)
+            } else {
+                Button {
+                    store.beginEditingTiles()
+                } label: {
+                    Label(t("Edit Tiles"), systemImage: "square.grid.2x2")
+                }
+                .buttonStyle(.glass)
+            }
+        }
+    }
+#endif
 
 // MARK: Sections
 
@@ -215,7 +242,12 @@ struct StartPageSections: View {
                         sites: store.topSites.map { SiteTile(url: $0.url, title: $0.title) },
                         limit: config.topSitesCount, expandedLimit: StartPageStore.expandedTopSites,
                         rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $topSitesExpanded,
-                        model: model, remove: nil
+                        model: model, remove: nil,
+                        editing: store.editsTiles,
+                        editRemove: { address in
+                            if let site = store.topSites.first(where: { $0.url == address }) { store.removeTopSite(site) }
+                        },
+                        reorder: { dragged, target in store.moveTopSite(url: dragged, before: target) }
                     ) { open($0) }
                 case .favorites:
                     SiteTiles(
@@ -230,7 +262,14 @@ struct StartPageSections: View {
                             if let bookmark = model.favourites.first(where: { $0.url == address }) {
                                 model.removeBookmark(bookmark)
                             }
-                        }
+                        },
+                        editing: store.editsTiles,
+                        editRemove: { address in
+                            if let bookmark = model.favourites.first(where: { $0.url == address }) {
+                                model.removeBookmark(bookmark)
+                            }
+                        },
+                        reorder: nil
                     ) { open($0) }
                 case .readingList:
                     ReadingListRows(title: t("Reading List"), items: unread) { open($0) }
@@ -269,6 +308,11 @@ private struct SiteTiles: View {
     let model: BrowserModel
     /// Remove from Favourites (nil: the tiles cannot be removed, as the visited sites').
     let remove: ((String) -> Void)?
+    /// The tiles are being edited: they wiggle with a remove badge (`editRemove`) and, where
+    /// `reorder` is set, move by dragging one onto another.
+    let editing: Bool
+    let editRemove: ((String) -> Void)?
+    let reorder: ((_ dragged: String, _ target: String) -> Void)?
     let open: (String) -> Void
     @Environment(\.localizer) private var t
 
@@ -293,7 +337,10 @@ private struct SiteTiles: View {
                     alignment: .leading, spacing: 18
                 ) {
                     ForEach(sites.prefix(shown)) { site in
-                        SiteTileButton(site: site, model: model, remove: remove) { open(site.url) }
+                        SiteTileButton(
+                            site: site, model: model, remove: remove, editing: editing, editRemove: editRemove,
+                            reorder: reorder
+                        ) { open(site.url) }
                     }
                 }
             }
@@ -318,12 +365,32 @@ private struct SiteTileButton: View {
     let site: SiteTile
     let model: BrowserModel
     let remove: ((String) -> Void)?
+    let editing: Bool
+    let editRemove: ((String) -> Void)?
+    let reorder: ((_ dragged: String, _ target: String) -> Void)?
     let action: () -> Void
     @Environment(\.localizer) private var t
 
     private let side: CGFloat = 64
 
     var body: some View {
+        if editing {
+            button
+                .allowsHitTesting(false)
+                .overlay(alignment: .topLeading) {
+                    if let editRemove {
+                        ToolbarRemoveBadge(name: site.title) { editRemove(site.url) }
+                            .offset(x: 4, y: -2)
+                    }
+                }
+                .toolbarWiggle(seed: abs(site.url.hashValue) % 16)
+                .modifier(TileReorder(url: site.url, reorder: reorder))
+        } else {
+            button
+        }
+    }
+
+    private var button: some View {
         Button(action: action) {
             VStack(spacing: 7) {
                 icon
@@ -451,5 +518,25 @@ struct PrivacySummaryCard: View {
             Text(label).font(.caption).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Dragging a tile onto another moves it there (the start page's edit mode).
+private struct TileReorder: ViewModifier {
+    let url: String
+    let reorder: ((_ dragged: String, _ target: String) -> Void)?
+
+    func body(content: Content) -> some View {
+        if let reorder {
+            content
+                .draggable(url)
+                .dropDestination(for: String.self) { items, _ in
+                    guard let dragged = items.first, dragged != url else { return false }
+                    reorder(dragged, url)
+                    return true
+                }
+        } else {
+            content
+        }
     }
 }

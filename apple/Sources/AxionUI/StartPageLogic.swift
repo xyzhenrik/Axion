@@ -131,6 +131,12 @@ public struct TopSite: Identifiable, Hashable, Sendable {
     public let title: String
     public let visits: Int
 
+    public init(url: String, title: String, visits: Int) {
+        self.url = url
+        self.title = title
+        self.visits = visits
+    }
+
     public var id: String { url }
 }
 
@@ -174,6 +180,48 @@ public enum TopSites {
         return ranked.prefix(limit).map {
             TopSite(url: "\($0.scheme)://\($0.host)/", title: siteName(host: $0.host), visits: $0.visits)
         }
+    }
+
+    /// The host of a tile's address without a leading `www.` (nil: no host).
+    public static func host(of address: String) -> String? {
+        guard let host = URL(string: address)?.host?.lowercased(), !host.isEmpty else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// `ranked` with the user's pins and removals (the core's `top_sites` table, the desktop's
+    /// too): the pinned sites first in their order, the removed ones gone, the rest as ranked.
+    /// `key` is the site's key in that table (its registrable domain).
+    public static func applying(
+        _ overrides: [TopSiteOverride], to ranked: [TopSite], key: (String) -> String
+    ) -> [TopSite] {
+        let hidden = Set(overrides.filter(\.hidden).map { key($0.host) })
+        let pinned = overrides.filter { !$0.hidden }.sorted { $0.position < $1.position }
+        let pinnedKeys = Set(pinned.map { key($0.host) })
+        var out = pinned.map { pin -> TopSite in
+            TopSite(
+                url: pin.url.isEmpty ? "https://\(pin.host)/" : pin.url,
+                title: pin.title.isEmpty ? siteName(host: pin.host) : pin.title, visits: 0)
+        }
+        for site in ranked {
+            guard let siteHost = TopSites.host(of: site.url) else { continue }
+            let siteKey = key(siteHost)
+            if hidden.contains(siteKey) || pinnedKeys.contains(siteKey) { continue }
+            out.append(site)
+        }
+        return out
+    }
+
+    /// `sites` with the tile at `url` moved to the place the tile at `target` has (the others
+    /// make room: dragging a tile to the left of another puts it in front of it, to the right
+    /// behind it); unchanged when either is missing or they are the same.
+    public static func moving(_ sites: [TopSite], url: String, before target: String) -> [TopSite] {
+        guard url != target, let from = sites.firstIndex(where: { $0.url == url }),
+            let to = sites.firstIndex(where: { $0.url == target })
+        else { return sites }
+        var out = sites
+        let moved = out.remove(at: from)
+        out.insert(moved, at: to)
+        return out
     }
 
     /// The name of a site under its tile: the last label of the host before the top level domain

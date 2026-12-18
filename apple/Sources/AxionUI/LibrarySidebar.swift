@@ -69,14 +69,16 @@ public struct LibrarySidebar: View {
                     }
                 }
             }
-            Section(t("Quick Access")) {
-                quickRow(t("Bookmarks"), "book", .blue) { panel = .bookmarks }
-                quickRow(t("Reading List"), "eyeglasses", .purple) { panel = .readingList }
-                quickRow(t("History"), "clock", .pink) { panel = .history }
-                quickRow(t("Playlist"), "list.and.film", .red) { panel = .playlist }
-                quickRow(t("Downloads"), "arrow.down.circle", .orange) { panel = .downloads }
-                quickRow(t("Passwords"), "key", .yellow) { panel = .passwords }
-                quickRow(t("Settings"), "gearshape", .green, action: openSettings)
+            Section {
+                if model.sidebar.isEditing {
+                    editingRows
+                } else {
+                    ForEach(model.sidebar.layout.shown, id: \.self) { row in
+                        quickRow(for: row)
+                    }
+                }
+            } header: {
+                quickAccessHeader
             }
         }
         .listStyle(.sidebar)
@@ -185,6 +187,104 @@ public struct LibrarySidebar: View {
                     TabMenuItems(model: model, tab: tab)
                 }
             }
+        }
+    }
+
+    /// "Quick Access"; on the Mac its menu has "Customize Sidebar…" (the sidebar's edit mode).
+    @ViewBuilder
+    private var quickAccessHeader: some View {
+        #if os(macOS)
+            Text(t("Quick Access"))
+                .contextMenu {
+                    Button(t("Customize Sidebar…")) { model.sidebar.beginEditing() }
+                        .disabled(model.sidebar.isEditing)
+                }
+        #else
+            Text(t("Quick Access"))
+        #endif
+    }
+
+    private func quickInfo(_ row: QuickAccessRow) -> (title: String, symbol: String, color: Color) {
+        switch row {
+        case .bookmarks: return (t("Bookmarks"), "book", .blue)
+        case .readingList: return (t("Reading List"), "eyeglasses", .purple)
+        case .history: return (t("History"), "clock", .pink)
+        case .playlist: return (t("Playlist"), "list.and.film", .red)
+        case .downloads: return (t("Downloads"), "arrow.down.circle", .orange)
+        case .passwords: return (t("Passwords"), "key", .yellow)
+        case .settings: return (t("Settings"), "gearshape", .green)
+        }
+    }
+
+    private func open(_ row: QuickAccessRow) {
+        switch row {
+        case .bookmarks: panel = .bookmarks
+        case .readingList: panel = .readingList
+        case .history: panel = .history
+        case .playlist: panel = .playlist
+        case .downloads: panel = .downloads
+        case .passwords: panel = .passwords
+        case .settings: openSettings()
+        }
+    }
+
+    private func quickRow(for row: QuickAccessRow) -> some View {
+        let info = quickInfo(row)
+        return quickRow(info.title, info.symbol, info.color) { open(row) }
+    }
+
+    /// The edit mode: the rows wiggle with a remove badge and move by dragging; the hidden ones
+    /// are listed with a plus to bring them back.
+    @ViewBuilder
+    private var editingRows: some View {
+        let shown = model.sidebar.layout.shown
+        ForEach(Array(shown.enumerated()), id: \.element) { index, row in
+            let info = quickInfo(row)
+            HStack(spacing: 8) {
+                ToolbarRemoveBadge(name: info.title) { model.sidebar.remove(row) }
+                Label {
+                    Text(info.title)
+                } icon: {
+                    Image(systemName: info.symbol).foregroundStyle(info.color)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+            }
+            .toolbarWiggle(seed: index)
+            .draggable(row.rawValue)
+            .dropDestination(for: String.self) { items, _ in
+                guard let id = items.first, let dragged = QuickAccessRow(rawValue: id), dragged != row else {
+                    return false
+                }
+                model.sidebar.move(dragged, to: row)
+                return true
+            }
+            .contextMenu {
+                Button(t("Move Up")) { model.sidebar.shift(row, by: -1) }
+                    .disabled(index == 0)
+                Button(t("Move Down")) { model.sidebar.shift(row, by: 1) }
+                    .disabled(index == shown.count - 1)
+                Button(t("Hide Button")) { model.sidebar.remove(row) }
+            }
+        }
+        ForEach(model.sidebar.layout.hidden, id: \.self) { row in
+            let info = quickInfo(row)
+            HStack(spacing: 8) {
+                Button {
+                    model.sidebar.add(row)
+                } label: {
+                    Image(systemName: "plus.circle.fill").foregroundStyle(.green)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t("Add {name}").replacingOccurrences(of: "{name}", with: info.title))
+                Text(info.title).foregroundStyle(.secondary)
+            }
+        }
+        HStack {
+            Button(t("Reset to Default")) { model.sidebar.reset() }
+            Spacer()
+            Button(t("Done")) { model.sidebar.endEditing() }
+                .buttonStyle(.borderedProminent)
         }
     }
 
