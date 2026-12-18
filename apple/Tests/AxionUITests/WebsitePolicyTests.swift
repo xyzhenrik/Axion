@@ -199,7 +199,7 @@ final class SuggestionSourcesTests: XCTestCase {
     func testHistoryCanBeLeftOut() {
         var options = AddressBarOptions()
         options.suggestHistory = false
-        XCTAssertEqual(kinds(options, query: "mar"), [.searchFor, .topHit])
+        XCTAssertEqual(kinds(options, query: "mar"), [.topHit, .searchFor])
         XCTAssertEqual(kinds(options, query: ""), [], "no recently visited sites either")
     }
 
@@ -207,13 +207,13 @@ final class SuggestionSourcesTests: XCTestCase {
         var options = AddressBarOptions()
         options.suggestBookmarks = false
         // The history hit becomes the first one.
-        XCTAssertEqual(kinds(options, query: "vis"), [.searchFor, .topHit])
+        XCTAssertEqual(kinds(options, query: "vis"), [.topHit, .searchFor])
         XCTAssertEqual(kinds(options, query: ""), [.recentlyVisited])
     }
 
     func testBothOnKeepsEverything() {
         let options = AddressBarOptions()
-        XCTAssertEqual(kinds(options, query: "x"), [.searchFor, .topHit, .history])
+        XCTAssertEqual(kinds(options, query: "x"), [.topHit, .searchFor, .history], "Safari order: the top hit first")
         XCTAssertEqual(kinds(options, query: ""), [.recentlyVisited])
     }
 

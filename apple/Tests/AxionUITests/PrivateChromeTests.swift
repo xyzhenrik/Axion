@@ -55,13 +55,16 @@ final class PrivateChromeModelTests: XCTestCase {
         BrowserModel(profile: nil, makeHost: { ChromeHost() })
     }
 
-    func testTheChromeIsPrivateOnlyWhileAPrivateTabIsShown() {
+    func testTheChromeIsPrivateOnlyWhileAPrivateTabIsShown() throws {
         let model = makeModel()
         model.newTab()
         XCTAssertFalse(model.showsPrivateChrome)
         model.newPrivateTab()
         XCTAssertTrue(model.showsPrivateChrome)
-        model.newTab()
+        // New Tab in the private set opens another private tab (as in Safari); selecting a normal
+        // tab brings the normal bars back.
+        let normal = try XCTUnwrap(model.tabs.first { !$0.isPrivate })
+        model.select(normal.id)
         XCTAssertFalse(model.showsPrivateChrome, "a normal tab brings the normal bars back")
     }
 }
