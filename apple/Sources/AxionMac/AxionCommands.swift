@@ -27,6 +27,9 @@ struct AxionCommands: Commands {
         CommandGroup(after: .toolbar) {
             item(t("Reload Page"), "reload", enabled: browser.canReload) { browser.reload() }
             item(t("Stop Loading"), "stop", enabled: browser.isLoading) { browser.stopLoading() }
+            // No shortcut: the keymap has no action for it.
+            Button(t("Website Settings")) { browser.showsWebsiteSettings = true }
+                .disabled(browser.websiteSettingsSite == nil)
             Divider()
         }
         CommandMenu(t("History")) {

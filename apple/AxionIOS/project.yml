@@ -54,7 +54,10 @@ targets:
         NSFaceIDUsageDescription: Axion uses Face ID to unlock your saved passwords.
         # Voice search in the address field: the microphone and the system's speech recognition
         # (on-device where the language supports it). Translated in Resources/<lang>.lproj.
-        NSMicrophoneUsageDescription: Axion uses the microphone to hear what you want to search for.
+        NSMicrophoneUsageDescription: Axion uses the microphone for voice search and for websites you allow.
+        # Websites that ask for the camera or the location (Settings > Websites decides who may).
+        NSCameraUsageDescription: Websites you allow can use the camera.
+        NSLocationWhenInUseUsageDescription: Websites you allow can use your location.
         NSSpeechRecognitionUsageDescription: Axion turns what you say into text for voice search.
         # Downloads are saved in Documents/Downloads: the Files app shows them under
         # "On My iPhone > Axion" with these two keys.

@@ -73,7 +73,7 @@ port are not upgraded).
 | `shields.debounce_redirects` | new key (default on); Apple and desktop |
 | `security.https_mode`, `https_fallback_s`, `https_fallback_minutes` | works for top-level navigations |
 | `shields.block_redirects` | partly: see below |
-| `shields.block_popups` | pages cannot open windows at all in the stand-in host (no `createWebViewWith`); the core call `allowPopup` is ready for when that is added |
+| `shields.block_popups` | works for windows a page opens (`createWebViewWith`, opened as a tab): `allowPopup` decides unless the site own pop-up choice (Website Settings) says otherwise; see the Settings section below |
 | `shields.page_list_max` | works (hosts kept per page); `popover_list_rows` not used (the panel shows three) |
 | `home.show_stats` | works: the privacy card shows when Shields exists |
 
@@ -143,7 +143,7 @@ Differences that come from the platform:
   and Retry starts it again (a paused one resumes). iOS may also suspend a backgrounded app: downloads
   continue only while the system keeps the app running (no background `URLSession` yet).
 - The page's `window.open(blobUrl)` and downloads started by `createWebViewWith` pages are not caught
-  (the stand-in host opens no windows).
+  (the host opens such windows as plain tabs, which download nothing by themselves).
 
 ## Bookmarks and History
 
@@ -175,3 +175,102 @@ Differences that come from the platform:
 - The panels are sheets (Quick Access), not pages; there is no separate bookmark manager window.
 - On iOS and iPadOS reordering by `onMove` needs the Edit button; the Mac drags directly.
 - Files go through the system file importer and exporter (no fixed file name or folder).
+
+## Settings: every key shown on Apple takes effect
+
+Rule: a key the Apple Settings show must change behaviour; a key that cannot apply to WebKit or the
+Apple apps is hidden. Hidden keys are `desktop_only` in the schema (`NOT_ON_APPLE` in
+`crates/axion-config/src/labels.rs` lists each with its reason, a Rust test keeps the list honest);
+keys without a row are hidden too, except `APPLE_RAW_KEYS` (the "Show All Keys" list of Advanced
+shows only those). `mobile_only` keys (the iPhone toolbar) show on iOS and iPadOS only
+(`SettingsSchema(mobile:)`).
+
+How it is wired: `AppleSettings` (`AxionKit/AppleSettings.swift`) is the snapshot of `config.toml`;
+`AppleSettings.policy(for:)` maps it and a site's own choices (`SiteOverrides`, the profile's
+per-site table, read through `axion-ffi` `sites.rs`) to plain values (`PagePolicy`), which
+`WebKitPageHost` applies. `AppleSettingsController` (`AxionUI`, one per profile) holds the snapshot,
+the sites' table and the compiled content rule lists, and tells the page hosts on every change
+(`BrowserModel.appleSettingsChanged()`, called next to `shields.settingsChanged()` by the Mac app and
+`MobileSession`). The mapping is pure and tested in `AppleSettingsTests`.
+
+Legend: "before" is what happened at the start of this work (saved to `config.toml`, no effect unless
+noted); "now" is applied.
+
+### Applied
+
+| Key | Before | Now |
+|---|---|---|
+| `preferences.fonts.size` | ignored | page zoom x size/16 (`WKWebView.pageZoom`), together with the zoom |
+| `preferences.fonts.minimum_size` | ignored | `WKPreferences.minimumFontSize` |
+| `preferences.accessibility.force_dark` | ignored | the web view's appearance is dark: pages that follow `prefers-color-scheme` turn dark (WebKit has no forced dark mode) |
+| `zoom.default_percent`, `zoom.remember_per_site` | ignored | default zoom; a site's own zoom (Website Settings) when remembered |
+| `tabs.open_links_in_background` | ignored | `target=_blank` links and pages' `window.open` after a click open a tab (`createWebViewWith`); in the background unless off |
+| `network.navigation_timeout_seconds` | ignored | `URLRequest.timeoutInterval` of loads the app starts (0: WebKit's limit) |
+| `general.language` | ignored (the system's) | the interface language, live (Mac: scenes read it; iOS: `MobileSession.localizer`); `--lang` wins |
+| `input.swipe_navigation` | ignored | `allowsBackForwardNavigationGestures` |
+| `input.pinch_zoom` | ignored | Mac `allowsMagnification`, iOS the scroll view's pinch recogniser |
+| `address.suggest_history`, `address.suggest_bookmarks` | ignored | the suggestion list (`SuggestionPlan`) leaves those hits and the recently visited row out |
+| `preferences.search_engines.keywords` | ignored | `@keyword query` in the address field searches that engine (built-in and the user's own, `SearchKeyword`) |
+| `security.send_gpc` | ignored | `navigator.globalPrivacyControl` is true (user script in every frame). WKWebView cannot add the `Sec-GPC` header |
+| `safe_browsing.enabled` | ignored | `WKPreferences.isFraudulentWebsiteWarningEnabled` (WebKit's own check; `axion-safebrowsing` is not in `axion-ffi`) |
+| `data.clear_cookies_on_quit` | ignored | the default website data store is emptied at the next launch before a page loads (a quit cannot wait). Today's tabs use non-persistent stores anyway, so nothing survives a quit; the key matters once tabs persist |
+| `devtools.enabled` | ignored | `WKWebView.isInspectable` (Safari's Develop menu) |
+| `preferences.site.javascript` + per site | ignored | `WKWebpagePreferences.allowsContentJavaScript` per navigation (reload to apply) |
+| `preferences.site.images` + per site | ignored | content rule list (`block`, image and svg-document) with `if-top-url` / `unless-top-url` for the sites |
+| `preferences.site.cookies` + per site | ignored | content rule list (`block-cookies`) the same way. Shields' third-party rule stays on top |
+| `preferences.site.popups` + per site | ignored | `allow`: script popups open too (`javaScriptCanOpenWindowsAutomatically`); an own `block` shows the notice "Pop-up blocked on site" (Open / Always Allow); otherwise Shields decides (`shields.block_popups`, `allowPopup`) and a click opens |
+| `preferences.site.autoplay` | ignored | `mediaTypesRequiringUserActionForPlayback`; read when a tab's web view is made, so open tabs keep the old value. Not per site (the configuration cannot change) |
+| `permissions.camera`, `permissions.microphone` + per site | ignored | `requestMediaCapturePermissionFor`: a remembered yes grants, no or default Block denies, Ask is WebKit's own prompt (as in Safari). Needs `NSCameraUsageDescription` (added to both plists) |
+| `permissions.location` + per site | ignored | Block (or a site's no): a script makes the page's geolocation fail with PERMISSION_DENIED. Ask: WebKit's / the system's prompt. A site's yes only skips the script |
+
+Per-site "Website Settings" (new): the View menu on the Mac, the More sheet on iPhone, a toolbar
+button on iPad. It edits the same per-site table as the desktop's Settings › Websites
+(`content.javascript`, `content.images`, `content.popups`, `content.cookies`, `zoom` as Chromium's
+zoom level, and the remembered camera, microphone and location decisions) plus an Apple-only
+`content.desktop_site` (`desktop` / `mobile`: `preferredContentMode`, default: the system's choice).
+"Reset Website" removes them. Not offered per site: autoplay (see above), images are applied by a
+rule list, so a change reloads the page.
+
+### Applied before this work (unchanged)
+
+`general.search_url` and `preferences.search_engines.custom` (+ `max_custom`), `address.recent_searches`
+(+ `_max`), `address.suggest_per_section`, `address.voice_*`, `tabs.show_audio_indicator`,
+`tabs.restore_session`, `window.restore_windows`, `home.show_top_sites`, `home.show_bookmarks`,
+`home.bookmark_count`, `home.show_reading_list`, `home.show_stats`, `home.background*`,
+`home.top_sites_*`, `home.max_backgrounds`, `home.fetch_missing_site_icons`,
+`sidebar.reading_list_mark_read_on_open`, `passwords.lock_after_minutes`, `passwords.generator_*`,
+`passwords.clear_clipboard_seconds`, `layout.phone_bar_*` (iOS only now), the `shields.*` and
+`security.https_*` keys (table above), the `downloads.*` keys and `pdf.viewer` (table above).
+
+### Hidden on Apple (and why)
+
+| Keys | Why |
+|---|---|
+| `general.homepage`, `links.external_in_new_window`, `preferences.languages.spellcheck` | no Home button; the system opens links from other apps; WKWebView has no spell checking switch |
+| `preferences.fonts.standard`, `serif`, `sans_serif`, `fixed`, `fixed_size` | WKWebView cannot change a page's font families or the fixed-width size |
+| `preferences.accessibility.force_dark_skip_dark_pages`, `increase_contrast`, `reduce_motion`, `announce_downloads` | WebKit cannot tell dark pages; contrast and motion follow the system's switches; the system announces notifications |
+| `layout.tab_bar`, `layout.hide_single_tab_bar`, `tabs.keep_width_while_closing`, `middle_click_closes_tab`, `new_tab_joins_group`, `group_chips_in_bar`, `remember_site_mute` | the Apple tab bar has one layout; desktop tab strip behaviour |
+| `tabs.close_after_days` | tabs keep no last-used date yet (a follow-up: `lastViewed` is in the session) |
+| `tabs.freeze_after_minutes`, `discard_after_minutes`, `limit_memory`, `keep_media_awake`, `preferences.performance.energy_saver` | WebKit and the system suspend, free and power-manage pages |
+| `home.show_search`, `show_clock`, `clock_format`, `show_notes`, `show_weather`, `weather_*`, `show_greeting`, `greeting_variety`, `background_rotation`, `live_wallpapers`, `neutral_ground` | the Apple start page has favourites, bookmarks, reading list, Shields statistics and one background |
+| `safe_browsing.check_subframes`, `heuristics` | WebKit's own check has no such options |
+| `privacy.lock_private_tabs`, `privacy.prompt_unlock_on_open` | private tabs are not locked on Apple |
+| `passwords.offer_to_save`, `passwords.autofill`, `autofill.*`, `passkeys.*` | no page AutoFill on Apple yet; passkeys are the system's |
+| `permissions.screen_sharing`, `notifications`, `clipboard`, `other`, `preferences.site.insecure_content` | WKWebView has no screen sharing or web notifications; WebKit asks for the clipboard itself and always blocks insecure active content |
+| `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (resume, autoadvance, volume, downloads, quick action, timeouts), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing card, Playlist playback and video downloader are desktop features |
+| `address.suggest_tabs`, `address.suggest_downloads` | the Apple list has no such sections |
+| `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
+| `sync.*` | Sync is not in the Apple apps yet |
+| `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |
+| `translation.translate_changes`, `reader.*` | no page translation or Reader view on Apple yet |
+| every key without a row except `APPLE_RAW_KEYS` | tuning values of the desktop UI and engine |
+
+### Not covered
+
+- JavaScript dialogs (`alert`, `confirm`, `prompt`) and file upload panels still need `WKUIDelegate`
+  handlers (not part of settings).
+- A pop-up a script opens without a click is dropped by WebKit with no signal, so there is no notice
+  for it (unless popups are allowed). A window the app opens for `window.open` is a plain tab: the
+  opener cannot script it, and `window.open('')` (about:blank) is ignored.
+- The tab's website data store is non-persistent today (STAND-IN host): cookies and sign-ins are not
+  kept between tabs or launches. Cookie keys act on what a page does within a session.

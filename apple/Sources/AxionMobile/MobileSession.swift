@@ -21,7 +21,8 @@
     @MainActor
     @Observable
     public final class MobileSession {
-        public let localizer: Localizer
+        /// The interface language (`--lang`, else Settings > Language, read again after a change).
+        public private(set) var localizer: Localizer
         public let settings: SettingsModel
         let profile: AxionProfile?
         let openError: String?
@@ -69,6 +70,7 @@
 
             let settingsModel = SettingsModel(configDirectory: options.configDirectory)
             settings = settingsModel
+            localizer = Self.resolveLocalizer(options, settingsModel)
 
             // The CI's test mode (debug builds only) keeps the vault in memory: the simulator
             // has no passcode, so the Keychain item could not be protected.
@@ -202,7 +204,13 @@
                 loadAllTabsTimeout: options.loadAllTabsTimeout, delay: options.sheetAfter)
         }
 
+        private static func resolveLocalizer(_ options: MobileLaunchOptions, _ settings: SettingsModel) -> Localizer {
+            options.language.map(Localizer.init(language:))
+                ?? Localizer.chosen(setting: settings.value("general.language")?.stringValue)
+        }
+
         private func settingsChanged() {
+            localizer = Self.resolveLocalizer(options, settings)
             do {
                 try profile?.reloadConfig()
             } catch {
@@ -223,6 +231,9 @@
             // The Shields keys (level, lists, options) take effect at once.
             browsers.first?.model?.shields.settingsChanged()
             browsers.first?.model?.downloadsController.reloadSettings()
+            // The web views follow the settings that are not Shields': text size, JavaScript,
+            // images, cookies, pop-ups, permissions, gestures, keyword search...
+            browsers.first?.model?.appleSettingsChanged()
         }
     }
 
@@ -257,10 +268,14 @@
         case settings
         /// The iPhone's More sheet (Settings first, page actions, Quick Access).
         case more
+        /// The open page's site with its own choices (the More sheet's and the iPad toolbar's
+        /// Website Settings).
+        case websiteSettings
 
         var id: String {
             switch self {
             case .more: "more"
+            case .websiteSettings: "website-settings"
             case .quickAccess(let panel): "quick-access-" + panel.rawValue
             case .settings: "settings"
             }

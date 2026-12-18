@@ -23,6 +23,10 @@ public struct AddressBarOptions: Equatable, Sendable {
     /// `address.suggest_per_section`: rows of a suggestion section (the matching recent
     /// searches while typing, the recently visited sites on an empty field).
     public var suggestPerSection = 3
+    /// `address.suggest_history` and `address.suggest_bookmarks`: whether the list draws from
+    /// the visited pages and the bookmarks.
+    public var suggestHistory = true
+    public var suggestBookmarks = true
     /// `address.voice_input`: the microphone button.
     public var voiceInput = true
     /// `address.voice_silence_seconds`: voice search ends after this much silence.
@@ -43,6 +47,8 @@ public struct AddressBarOptions: Equatable, Sendable {
         if let max = value("address.recent_searches_max")?.intValue { recentSearchesMax = Int(clamping: max) }
         if let rows = value("address.suggest_per_section")?.intValue { suggestPerSection = Int(clamping: rows) }
         if let on = value("address.voice_input")?.boolValue { voiceInput = on }
+        if let on = value("address.suggest_history")?.boolValue { suggestHistory = on }
+        if let on = value("address.suggest_bookmarks")?.boolValue { suggestBookmarks = on }
         if let seconds = value("address.voice_silence_seconds")?.doubleValue, seconds > 0 {
             voiceSilence = seconds
         }
@@ -107,6 +113,15 @@ public struct SuggestionPlan: Equatable, Sendable {
     ) -> SuggestionPlan {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let perSection = max(options.suggestPerSection, 1)
+        // The sources the user switched off give no rows (the first hit may be one of them).
+        let hits = hits.filter {
+            switch $0.kind {
+            case .history: return options.suggestHistory
+            case .bookmark: return options.suggestBookmarks
+            default: return true
+            }
+        }
+        let history = options.suggestHistory ? history : []
         var sections: [Section] = []
         func add(_ kind: Kind, _ rows: [Row]) {
             if !rows.isEmpty { sections.append(Section(kind: kind, rows: rows)) }

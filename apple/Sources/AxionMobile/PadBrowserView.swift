@@ -49,6 +49,7 @@
                                 .padding(12)
                         }
                     }
+                    .popupNotice(browser)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.width
                     } action: { width in
@@ -108,6 +109,12 @@
                 } label: {
                     Label(t("New Tab"), systemImage: "plus")
                 }
+                Button {
+                    sheet = .websiteSettings
+                } label: {
+                    Label(t("Website Settings"), systemImage: "slider.horizontal.3")
+                }
+                .disabled(browser.websiteSettingsSite == nil)
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {

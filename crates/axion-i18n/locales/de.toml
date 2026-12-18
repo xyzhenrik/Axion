@@ -2766,3 +2766,10 @@
 "The folder and its {n} bookmarks are deleted." = "Der Ordner und seine {n} Lesezeichen werden gelöscht."
 "The Last Hour" = "Die letzte Stunde"
 "Today and Yesterday" = "Heute und gestern"
+# apple/Sources/AxionUI/WebsiteSettingsView.swift
+"Website Settings" = "Website-Einstellungen"
+"Website Version" = "Version der Website"
+"Desktop" = "Desktop"
+"Mobile" = "Mobil"
+"Open a website to change its settings." = "Öffne eine Website, um ihre Einstellungen zu ändern."
+"Pop-up blocked on {site}" = "Pop-up auf {site} blockiert"

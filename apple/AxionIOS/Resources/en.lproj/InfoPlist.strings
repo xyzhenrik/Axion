@@ -1,6 +1,10 @@
 /* The Face ID prompt's purpose string (Info.plist NSFaceIDUsageDescription). */
 "NSFaceIDUsageDescription" = "Axion uses Face ID to unlock your saved passwords.";
 /* The microphone prompt's purpose string (Info.plist NSMicrophoneUsageDescription). */
-"NSMicrophoneUsageDescription" = "Axion uses the microphone to hear what you want to search for.";
+"NSMicrophoneUsageDescription" = "Axion uses the microphone for voice search and for websites you allow.";
+/* The camera prompt's purpose string (Info.plist NSCameraUsageDescription). */
+"NSCameraUsageDescription" = "Websites you allow can use the camera.";
+/* The location prompt's purpose string (Info.plist NSLocationWhenInUseUsageDescription). */
+"NSLocationWhenInUseUsageDescription" = "Websites you allow can use your location.";
 /* The speech recognition prompt's purpose string (Info.plist NSSpeechRecognitionUsageDescription). */
 "NSSpeechRecognitionUsageDescription" = "Axion turns what you say into text for voice search.";
