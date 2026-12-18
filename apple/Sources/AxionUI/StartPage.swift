@@ -178,7 +178,7 @@ struct StartPageSections: View {
     var body: some View {
         let config = store.config
         let sections = StartPageLayout.sections(
-            config, topSites: store.topSites.count, bookmarks: model.bookmarks.count,
+            config, topSites: store.topSites.count, bookmarks: model.favourites.count,
             unreadReadingList: unread.count, summary: store.privacySummary)
         VStack(alignment: .leading, spacing: 30) {
             ForEach(sections, id: \.self) { section in
@@ -195,7 +195,8 @@ struct StartPageSections: View {
                 case .favorites:
                     SiteTiles(
                         title: t("Bookmarks"),
-                        sites: model.bookmarks.map { SiteTile(url: $0.url, title: $0.displayTitle) },
+                        // The bookmarks outside every folder (the Favourites folder of the Bookmarks panel).
+                        sites: model.favourites.map { SiteTile(url: $0.url, title: $0.displayTitle) },
                         limit: config.bookmarkCount, expandedLimit: 24,
                         rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $bookmarksExpanded
                     ) { open($0) }

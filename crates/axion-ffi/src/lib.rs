@@ -19,12 +19,14 @@ use axion_i18n::Language;
 use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
+mod bookmarks;
 mod library;
 mod passwords;
 mod session;
 mod settings;
 mod shields;
 
+pub use bookmarks::BookmarkImportCounts;
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
     PasswordEntryRecord, PasswordInput, PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE,

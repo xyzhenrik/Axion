@@ -62,8 +62,8 @@
                 item(t("Open Location"), "focus_address_bar") { $0.focusAddressField() }
             }
             CommandMenu(t("Bookmarks")) {
-                item(t("Add Bookmark"), "bookmark_page", enabled: browser?.canReload == true) {
-                    $0.toggleBookmark()
+                item(t("Add Bookmark"), "bookmark_page", enabled: browser?.canAddBookmark == true) {
+                    $0.beginAddBookmark()
                 }
                 item(
                     t("Add to Reading List"), "add_to_reading_list",

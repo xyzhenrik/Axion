@@ -144,3 +144,34 @@ Differences that come from the platform:
   continue only while the system keeps the app running (no background `URLSession` yet).
 - The page's `window.open(blobUrl)` and downloads started by `createWebViewWith` pages are not caught
   (the stand-in host opens no windows).
+
+## Bookmarks and History
+
+Core: `crates/axion-store` (`bookmark_folders.rs`: folder tree, move, order; `delete_history_host`),
+`crates/axion-import` (Netscape HTML reader and writer, reused) and `crates/axion-ffi` (`bookmarks.rs`).
+Swift: `AxionKit/BookmarkTree.swift` (folder paths, tree, move rules, drag ordering),
+`AxionKit/HistoryGrouping.swift` (days, clear ranges, site host), `AxionKit/AxionProfile+Library.swift`
+(wrappers), `AxionUI/BrowserModel+Bookmarks.swift`, `BookmarksView.swift` (panel, Add/Edit sheet, Move to
+sheet), `HistoryView.swift`.
+
+| Desktop (bookmark manager, History sheet) | Apple |
+|---|---|
+| Folders as paths ("Dev / Rust") in `bookmarks.folder_path`, no folder table | same data; create, rename, move, delete (with its bookmarks), nesting. A folder without bookmarks is remembered in the `meta` key `bookmark_folders` (the desktop ignores it) |
+| Top level = "bookmarks bar" | called **Favourites** on Apple; its bookmarks are the start page's "Bookmarks" tiles (the desktop's start page ranks all bookmarks by visits instead) |
+| Edit title, address, folder; the address of another bookmark is refused | Edit sheet (same fields and rule), Add Bookmark sheet with folder picker and "New Folder…"; a page that is bookmarked already opens its edit form |
+| Search | filters title, address and folder (every word) |
+| Order of bookmarks (`position`) | drag a row in front of another or onto a folder (`draggable` / `dropDestination`, Mac and iPad), `onMove` in Edit mode (iPhone), "Move to…" sheet and swipe on every device; a folder cannot go into its own subtree (refused in Swift and in the core) |
+| Export HTML | Netscape HTML through `fileExporter` (Favourites go in the Bookmarks Bar folder); JSON and CSV export stay desktop only |
+| Import HTML / JSON | `fileImporter` (Netscape HTML, Chromium JSON, Firefox backup, Axion JSON), merged by address, summary alert; the file's site icons are not imported |
+| Open all | "Open All in Tabs" on a folder and on Favourites (web pages only, subfolders after the folder's own bookmarks; the first tab is shown) |
+| History by day, search | one row per page and day under Today / Yesterday / dates; the day is the user's (the core gets the UTC offset of the moment, so a day across a DST change can be an hour off at its edge) |
+| Delete one entry, delete a site | "Delete" removes the page with all its visits (every day, as on the desktop); "Delete All from {site}" removes the site's pages (`www.` ignored, a port counts) |
+| Clear history by range | Safari's four: the last hour, today, today and yesterday, all time (`clear_history_since`; a page also visited before the range stays, with its last visit corrected) |
+| Private tabs record nothing | same rule (`BrowserModel.pageChanged`) |
+| Command-D (`bookmark_page`) | opens the Add Bookmark sheet (Mac menu, iPad keyboard, iPhone More menu); the Mac's Bookmarks and History menus also list "Show All Bookmarks" / "Show All History" (`show_bookmarks`, `show_history`) |
+
+Differences that come from the platform:
+
+- The panels are sheets (Quick Access), not pages; there is no separate bookmark manager window.
+- On iOS and iPadOS reordering by `onMove` needs the Edit button; the Mac drags directly.
+- Files go through the system file importer and exporter (no fixed file name or folder).

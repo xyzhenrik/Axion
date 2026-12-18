@@ -78,18 +78,7 @@ public struct QuickAccessView: View {
     private var content: some View {
         switch kind {
         case .bookmarks:
-            if model.bookmarks.isEmpty {
-                empty(t("No Bookmarks"), "book", t("Bookmarks you add appear here."))
-            } else {
-                List {
-                    ForEach(model.bookmarks) { bookmark in
-                        row(bookmark.displayTitle, bookmark.url)
-                            .contextMenu {
-                                Button(t("Delete")) { model.removeBookmark(bookmark) }
-                            }
-                    }
-                }
-            }
+            BookmarksView(model: model, dismiss: dismiss)
         case .readingList:
             if model.readingList.isEmpty {
                 empty(t("Nothing here yet"), "eyeglasses", nil)
@@ -111,15 +100,7 @@ public struct QuickAccessView: View {
                 }
             }
         case .history:
-            if model.history.isEmpty {
-                empty(t("No History"), "clock", t("Pages you visit appear here."))
-            } else {
-                List {
-                    ForEach(model.history) { item in
-                        row(item.displayTitle, item.url)
-                    }
-                }
-            }
+            HistoryView(model: model, dismiss: dismiss)
         case .playlist:
             if model.playlist.isEmpty {
                 empty(
@@ -159,31 +140,6 @@ public struct QuickAccessView: View {
         } description: {
             if let description { Text(description) }
         }
-    }
-
-    /// A page's row (the site's icon, title, address): a click opens it in the selected tab and
-    /// closes the panel.
-    private func row(_ title: String, _ address: String) -> some View {
-        Button {
-            if let url = URL(string: address) { model.open(url) }
-            dismiss()
-        } label: {
-            HStack(spacing: 8) {
-                FaviconView(address: address, size: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).lineLimit(1)
-                    Text(address)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help(address)
     }
 
     // MARK: Reading List

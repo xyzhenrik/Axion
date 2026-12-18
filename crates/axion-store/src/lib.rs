@@ -428,6 +428,7 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+mod bookmark_folders;
 mod bookmarks_edit;
 mod export;
 mod reading_list;
@@ -436,6 +437,7 @@ mod session_windows;
 pub use session_recovery::{recovery_dumps, write_recovery_dump};
 pub use session_windows::{SessionWindow, WindowBounds};
 pub mod search;
+pub use bookmark_folders::{FOLDER_SEPARATOR, clean_folder_name, clean_folder_path, is_inside};
 pub use export::ExportBookmark;
 pub use reading_list::{ReadingFilter, ReadingItem, normalize_reading_url};
 
@@ -851,6 +853,12 @@ impl Store {
     pub fn clear_history_since(&self, since: i64) -> Result<()> {
         self.conn.execute("DELETE FROM visits WHERE at >= ?1", [since])?;
         self.conn.execute("DELETE FROM urls WHERE id NOT IN (SELECT DISTINCT url_id FROM visits)", [])?;
+        // A page that was visited before `since` too is last visited then, not at a deleted visit.
+        self.conn.execute(
+            "UPDATE urls SET last_visit = (SELECT MAX(at) FROM visits WHERE url_id = urls.id)
+             WHERE last_visit >= ?1",
+            [since],
+        )?;
         Ok(())
     }
 

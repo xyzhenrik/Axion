@@ -974,6 +974,7 @@ version = "0.9.3"
 dependencies = [
  "axion-config",
  "axion-i18n",
+ "axion-import",
  "axion-shields",
  "axion-store",
  "axion-vault",

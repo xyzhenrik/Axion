@@ -129,8 +129,16 @@ public final class BrowserModel {
     public internal(set) var recentSearches: [String] = []
     /// The address field's settings (`address.*`, `layout.phone_bar_style`).
     public var addressBar = AddressBarOptions()
-    public private(set) var bookmarks: [Bookmark] = []
-    public private(set) var history: [HistoryItem] = []
+    public internal(set) var bookmarks: [Bookmark] = []
+    /// Every bookmark folder as a path ("Dev / Rust"), parents included (`bookmarkTree`).
+    public internal(set) var bookmarkFolders: [String] = []
+    /// The History panel's list: one entry per page and day, newest first, filtered by
+    /// `historyQuery` (`loadHistory(query:)`).
+    public internal(set) var historyEntries: [HistoryItem] = []
+    public internal(set) var historyQuery = ""
+    /// The Add Bookmark sheet (Command-D, the toolbar button), nil while it is closed.
+    public var addBookmarkDraft: AddBookmarkDraft? = nil
+    public internal(set) var history: [HistoryItem] = []
     /// The download list (running, paused and ended downloads), newest first.
     public var downloads: [DownloadItem] { downloadsController.items }
     /// The Playlist's videos.
@@ -1016,9 +1024,10 @@ public final class BrowserModel {
     public func reloadLibrary() {
         guard let profile else { return }
         do {
-            bookmarks = try profile.bookmarks()
+            try refreshBookmarks(profile)
             history = try profile.recentHistory(limit: 50)
             downloadsController.reload()
+            historyEntries = try profile.historyByDay(query: historyQuery)
             playlist = try profile.playlist()
             readingList = try profile.readingList()
             loadRecentSearches()
@@ -1109,7 +1118,9 @@ public final class BrowserModel {
         return bookmarks.contains { $0.url == url }
     }
 
-    /// Adds the selected page to the bookmarks, or removes it when it is already there.
+    /// Adds the selected page to the bookmarks (in Favourites), or removes it when it is already
+    /// there. The toolbar, the menus and Command-D use `beginAddBookmark()` (the sheet with the
+    /// folder picker) instead.
     public func toggleBookmark() {
         guard let profile, let page = selectedTab?.page, let url = page.url?.absoluteString else { return }
         do {
@@ -1118,7 +1129,7 @@ public final class BrowserModel {
             } else {
                 try profile.addBookmark(url: url, title: page.title)
             }
-            bookmarks = try profile.bookmarks()
+            try refreshBookmarks(profile)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1148,7 +1159,7 @@ public final class BrowserModel {
         guard let profile else { return }
         do {
             try profile.removeBookmark(id: bookmark.id)
-            bookmarks = try profile.bookmarks()
+            try refreshBookmarks(profile)
         } catch {
             errorMessage = error.localizedDescription
         }

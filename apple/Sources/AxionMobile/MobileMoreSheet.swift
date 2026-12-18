@@ -31,12 +31,16 @@
                             sheet = nil
                         }
                         row(
-                            browser.isSelectedPageBookmarked ? t("Remove Bookmark") : t("Add Bookmark"),
+                            browser.isSelectedPageBookmarked ? t("Edit Bookmark") : t("Add Bookmark"),
                             browser.isSelectedPageBookmarked ? "book.fill" : "book",
-                            enabled: browser.selectedTab?.isStartPage == false
+                            enabled: browser.canAddBookmark
                         ) {
-                            browser.toggleBookmark()
                             sheet = nil
+                            // The next sheet opens once this one is gone.
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 450_000_000)
+                                browser.beginAddBookmark()
+                            }
                         }
                         row(t("Add to Reading List"), "eyeglasses", enabled: browser.canAddSelectedToReadingList) {
                             browser.addSelectedToReadingList()
