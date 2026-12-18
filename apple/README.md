@@ -88,7 +88,7 @@ and commit the output; `AppIcon/preview.png` is a flat preview without glass).
 (`Sources/AxionUI/Resources/Wallpapers`, copies of `assets/wallpapers`, the same names as
 `home.background` on the desktop) or the user's own photo, with the top sites (real icons from
 `FaviconStore`, ranked from the history by `TopSites`), the bookmarks and the unread Reading List
-over it; only Edit and Show More are Liquid Glass. Edit opens `StartPageEditor`: wallpaper picker
+over it; Edit, Show More and (user decision, 2026-12-18) the site tiles' plates are Liquid Glass. Edit opens `StartPageEditor`: wallpaper picker
 (PhotosPicker on iOS, file importer on the Mac; photos are downscaled to 3072 px JPEG into
 `<profile>/home/backgrounds/`, the desktop's directory) and the row switches. Settings are the
 desktop's `home.*` keys (`show_top_sites`, `show_bookmarks`, `show_reading_list`, `background`,
@@ -159,7 +159,7 @@ never to content:
   `WKScriptMessageHandler`) and, while the tab is muted, sets `muted` on every media element
   (new ones through a MutationObserver that only runs while muted). Web Audio and media
   elements never put into the document are not seen.
-- **Content**: the start page has no glass (tiles and lists are content); only its background has
+- **Content**: the start page's lists are content, but its site tiles are interactive glass plates by user decision (2026-12-18; one `GlassEffectContainer` per row group, the favicon on a continuous rounded square, labels keep their shadow); its background has
   `backgroundExtensionEffect()` so it continues under the floating sidebar and toolbar. Floating
   messages (suggestions under the field, the error banner) are `glassEffect(.regular)`.
 - **Site icons** (`AxionUI/FaviconStore.swift`, keys and disk cache in `AxionKit/ImageCache.swift`):
