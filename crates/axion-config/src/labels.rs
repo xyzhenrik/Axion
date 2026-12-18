@@ -710,7 +710,8 @@ fn build() -> Vec<KeyLabel> {
         config_only("voice.vad_margin_db", tr_mark("Speech loudness above noise")).desktop_only(),
         config_only("voice.vad_min_level_db", tr_mark("Quietest speech")).desktop_only(),
         config_only("voice.vad_min_speech_ms", tr_mark("Shortest speech")).desktop_only(),
-        config_only("voice.download_timeout_seconds", tr_mark("Speech model download timeout")).desktop_only(),
+        config_only("voice.download_timeout_seconds", tr_mark("Speech model download timeout"))
+            .desktop_only(),
         config_only("address.recent_searches_max", tr_mark("Recent searches remembered")),
         config_only("tabs.keep_width_while_closing", tr_mark("Keep tab widths while closing")),
         config_only("tabs.middle_click_closes_tab", tr_mark("Middle click closes tabs")),

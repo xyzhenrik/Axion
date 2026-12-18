@@ -35,7 +35,7 @@ pub struct SearchField<'a, M> {
     on_submit: Option<M>,
     on_change: Option<M>,
     /// The microphone button at the end: (listening, tooltip, click).
-    voice: Option<(bool, Option<(u32, u32)>, Option<M>)>,
+    voice: Option<crate::controls::address_field::VoiceButton<M>>,
 }
 
 impl<M> Ui<M> {

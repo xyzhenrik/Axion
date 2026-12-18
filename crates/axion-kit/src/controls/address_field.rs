@@ -57,6 +57,8 @@ pub struct AddressTips<'a> {
     pub stop: &'a str,
 }
 
+/// The microphone button: (listening, tooltip range, click).
+pub(crate) type VoiceButton<M> = (bool, Option<(u32, u32)>, Option<M>);
 /// Builds the suggestions panel's rows.
 type Suggestions<'a, M> = Box<dyn FnOnce(&mut Ui<M>) + 'a>;
 /// Builds extra cells at the right end (indicators); returns how many it built.
@@ -85,7 +87,7 @@ pub struct AddressField<'a, M> {
     /// Reader, page menu, Translate, Reload, Stop.
     tips: [Option<(u32, u32)>; 5],
     /// The microphone button shown while editing: (listening, tooltip, click).
-    voice: Option<(bool, Option<(u32, u32)>, Option<M>)>,
+    voice: Option<VoiceButton<M>>,
 }
 
 impl<M> Ui<M> {

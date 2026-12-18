@@ -178,6 +178,7 @@ impl Voice {
     }
 
     /// Whether the user is being asked about the download.
+    #[cfg(test)]
     pub(crate) fn awaiting_consent(&self) -> bool {
         matches!(self.phase, Phase::Consent(_))
     }
