@@ -229,6 +229,8 @@ final class SettingsSchemaTests: XCTestCase {
         XCTAssertTrue(schema.entries.contains { $0.kind == .bool && $0.defaultValue.boolValue != nil })
         // The Mac app leaves out keys of the Linux and Windows interface.
         XCTAssertFalse(schema.sections.flatMap(\.groups).flatMap(\.entries).contains { $0.key == "window.decorations" })
+        // The Apple apps follow the system appearance: no theme row.
+        XCTAssertFalse(schema.sections.flatMap(\.groups).flatMap(\.entries).contains { $0.key == "appearance.theme" })
         // German names come from the catalog.
         XCTAssertEqual(Localizer(language: "de")(pause.label), "Tabs pausieren nach")
     }

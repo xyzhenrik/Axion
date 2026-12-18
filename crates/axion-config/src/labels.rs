@@ -329,7 +329,9 @@ fn build() -> Vec<KeyLabel> {
             choice(ThemeMode::Light, tr_mark("Light")),
             choice(ThemeMode::Dark, tr_mark("Dark")),
             choice(ThemeMode::Auto, tr_mark("Auto")),
-        ]),
+        ])
+        // The Apple apps always follow the system appearance.
+        .desktop_only(),
         row("glass.style", "appearance", "", tr_mark("Effects"))
             .choices(vec![
                 choice(GlassStyle::Liquid, tr_mark("Liquid Glass")),

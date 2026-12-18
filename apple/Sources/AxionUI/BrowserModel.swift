@@ -588,13 +588,24 @@ public final class BrowserModel {
     /// Keeps a picture as JPEG (small in memory); a non-private tab's also goes to disk, named
     /// after the page's address, so a relaunch shows it at once.
     private func storeThumbnail(_ image: PlatformImage?, of id: UUID, url: URL) {
-        guard let image, let tab = tabs.first(where: { $0.id == id }), tab.page.url == url,
-            let jpeg = Self.jpegData(image, quality: ThumbnailMetrics.jpegQuality),
-            let compact = PlatformImage(data: jpeg)
-        else { return }
+        guard let image, let tab = tabs.first(where: { $0.id == id }), tab.page.url == url else { return }
+        let isPrivate = tab.isPrivate
+        // The JPEG round trip runs off the main thread: it used to run while the tab overview
+        // zoomed open and made that animation drop frames.
+        Task.detached(priority: .utility) { [weak self] in
+            guard let jpeg = Self.jpegData(image, quality: ThumbnailMetrics.jpegQuality),
+                let compact = PlatformImage(data: jpeg)
+            else { return }
+            await self?.publishThumbnail(compact, jpeg: jpeg, of: id, url: url, isPrivate: isPrivate)
+        }
+    }
+
+    /// The main-thread end of `storeThumbnail`: keeps the encoded picture and writes its file.
+    private func publishThumbnail(_ compact: PlatformImage, jpeg: Data, of id: UUID, url: URL, isPrivate: Bool) {
+        guard let tab = tabs.first(where: { $0.id == id }), tab.page.url == url else { return }
         thumbnails[id] = compact
         freshThumbnails.insert(id)
-        guard !tab.isPrivate, let files = thumbnailFiles, let name = ThumbnailKey.fileName(for: url) else { return }
+        guard !isPrivate, let files = thumbnailFiles, let name = ThumbnailKey.fileName(for: url) else { return }
         if let old = thumbnailFileOfTab[id], old != name { removeThumbnailFile(old, except: id) }
         files.write(jpeg, as: name)
         thumbnailFileOfTab[id] = name
@@ -627,7 +638,7 @@ public final class BrowserModel {
         if !shared { thumbnailFiles?.remove(name) }
     }
 
-    private static func jpegData(_ image: PlatformImage, quality: CGFloat) -> Data? {
+    private nonisolated static func jpegData(_ image: PlatformImage, quality: CGFloat) -> Data? {
         #if os(macOS)
             guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else {
                 return nil
@@ -973,6 +984,26 @@ public final class BrowserModel {
                 try profile.removeBookmark(id: existing.id)
             } else {
                 try profile.addBookmark(url: url, title: page.title)
+            }
+            bookmarks = try profile.bookmarks()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// The addresses of `tabs` that show a page (the start page has none), in order.
+    public func links(of tabs: [BrowserTab]) -> [URL] {
+        tabs.compactMap { $0.isStartPage ? nil : $0.page.url }
+    }
+
+    /// Bookmarks every page of `tabs` that is not bookmarked yet.
+    public func addBookmarks(for tabs: [BrowserTab]) {
+        guard let profile else { return }
+        do {
+            let known = Set(bookmarks.map(\.url))
+            for tab in tabs where !tab.isStartPage {
+                guard let url = tab.page.url?.absoluteString, !known.contains(url) else { continue }
+                _ = try profile.addBookmark(url: url, title: tab.page.title)
             }
             bookmarks = try profile.bookmarks()
         } catch {

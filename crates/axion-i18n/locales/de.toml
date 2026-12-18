@@ -111,6 +111,8 @@
 "Tabs" = "Tabs"
 "Today" = "Heute"
 "{n} Tab" = "{n} Tab"
+"Copy {n} Links" = "{n} Links kopieren"
+"Add Bookmarks for {n} Tabs" = "Lesezeichen für {n} Tabs hinzufügen"
 "{n} Tabs" = "{n} Tabs"
 
 # crates/axion-app/src/context_menu.rs
