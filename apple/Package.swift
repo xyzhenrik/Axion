@@ -9,6 +9,8 @@
 //
 // Targets:
 //   AxionFFI   the generated bindings (nothing hand-written)
+//   AxionActivity  the download Live Activity's attributes and content state (iOS; plain values
+//              elsewhere), shared by the app and the widget extension
 //   AxionKit   Swift wrappers with plain Swift types; the only target that imports AxionFFI
 //   AxionUI    SwiftUI views and view models shared by macOS and iOS/iPadOS
 //   AxionMac   the macOS app (an executable; scripts/bundle-app.sh wraps it into Axion.app)
@@ -26,6 +28,7 @@ let package = Package(
     name: "Axion",
     platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
+        .library(name: "AxionActivity", targets: ["AxionActivity"]),
         .library(name: "AxionKit", targets: ["AxionKit"]),
         .library(name: "AxionUI", targets: ["AxionUI"]),
         .library(name: "AxionMobile", targets: ["AxionMobile"]),
@@ -46,17 +49,18 @@ let package = Package(
                 .linkedLibrary("iconv"),
             ]
         ),
+        .target(name: "AxionActivity"),
         .target(name: "AxionKit", dependencies: ["AxionFFI"]),
         // The start page's wallpapers (Resources/Wallpapers: copies of assets/wallpapers, about
         // 0.9 MB in all) are a resource folder of this target.
         .target(
-            name: "AxionUI", dependencies: ["AxionKit"],
+            name: "AxionUI", dependencies: ["AxionKit", "AxionActivity"],
             resources: [.copy("Resources/Wallpapers")]),
-        .target(name: "AxionMobile", dependencies: ["AxionKit", "AxionUI"]),
+        .target(name: "AxionMobile", dependencies: ["AxionKit", "AxionUI", "AxionActivity"]),
         .executableTarget(name: "AxionMac", dependencies: ["AxionKit", "AxionUI"]),
         .testTarget(name: "AxionKitTests", dependencies: ["AxionKit"]),
         // BrowserModel's tab logic (pin order, mute) with a page host without an engine.
-        .testTarget(name: "AxionUITests", dependencies: ["AxionKit", "AxionUI"]),
+        .testTarget(name: "AxionUITests", dependencies: ["AxionKit", "AxionUI", "AxionActivity"]),
     ],
     swiftLanguageModes: [.v5]
 )

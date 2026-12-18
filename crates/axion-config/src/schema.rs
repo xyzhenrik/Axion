@@ -1453,6 +1453,9 @@ pub struct Downloads {
     /// A notification when a download finishes or fails (the Apple apps; the system asks for
     /// permission when the first download starts).
     pub notify_when_finished: bool,
+    /// Download progress as a Live Activity on the Lock Screen and in the Dynamic Island (iPhone
+    /// app only; the activity updates while the app runs).
+    pub live_activity: bool,
 }
 
 impl Default for Downloads {
@@ -1468,6 +1471,7 @@ impl Default for Downloads {
             drag_out: true,
             finish_watchdog_seconds: 5,
             notify_when_finished: true,
+            live_activity: true,
         }
     }
 }

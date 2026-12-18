@@ -2739,11 +2739,13 @@
 "Show in Finder" = "Im Finder zeigen"
 "Quick Look" = "Übersicht"
 "{n} active" = "{n} aktiv"
+"{n} downloads" = "{n} Downloads"
 
 # crates/axion-config/src/labels.rs
 "Download folder" = "Download-Ordner"
 "Open safe files after downloading" = "Sichere Dateien nach dem Download öffnen"
 "Notify when a download finishes" = "Benachrichtigen, wenn ein Download fertig ist"
+"Show download progress on the Lock Screen" = "Download-Fortschritt auf dem Sperrbildschirm zeigen"
 
 # apple/Sources/AxionUI/BookmarksView.swift, HistoryView.swift (Bookmarks and History panels)
 "All History" = "Gesamter Verlauf"

@@ -319,6 +319,12 @@ fn build() -> Vec<KeyLabel> {
             tr_mark("Notify when a download finishes"),
         ),
         row(
+            "downloads.live_activity",
+            "general",
+            downloads,
+            tr_mark("Show download progress on the Lock Screen"),
+        ),
+        row(
             "downloads.save_without_dialog",
             "general",
             downloads,
@@ -874,6 +880,7 @@ pub const MOBILE_ONLY: &[&str] = &[
     "layout.phone_bar_minimize_distance",
     "layout.phone_bar_restore_distance",
     "layout.phone_bar_top_zone",
+    "downloads.live_activity",
 ];
 
 /// Keys without a row of their own that the Apple apps apply (the "All keys" list of their

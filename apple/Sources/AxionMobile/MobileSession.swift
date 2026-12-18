@@ -37,6 +37,8 @@
         @ObservationIgnored private var launchURLsConsumed = false
         @ObservationIgnored private var launchActionsConsumed = false
         @ObservationIgnored private var browsers: [WeakBrowser] = []
+        /// Download progress on the Lock Screen and in the Dynamic Island.
+        @ObservationIgnored private var downloadActivity: DownloadLiveActivity?
 
         /// Reads the launch arguments and opens the profile.
         public static func launch() -> MobileSession {
@@ -127,6 +129,13 @@
                     mobileLog("vault test mode: \(store.state), \(store.entries.count) entries shown")
                 }
             }
+            // `downloads.live_activity`: the controller is the one every window's pages share.
+            let activity = DownloadLiveActivity(
+                controller: DownloadsController.controller(for: opened), localizer: { [weak self] in
+                    self?.localizer ?? Localizer.preferred()
+                })
+            downloadActivity = activity
+            activity.start()
         }
 
         /// `home.fetch_missing_site_icons` (the desktop's key): may icons of sites not visited

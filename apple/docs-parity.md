@@ -130,6 +130,7 @@ Core: `crates/axion-store` (`downloads` table, migration 24) and `crates/axion-f
 | `downloads.open_safe_files` | Mac: images, PDFs, text, audio and video open when done. Not on iOS |
 | `downloads.remove_list_items`, `downloads.list_limit` | applied when the list is read at launch ("on quit" = at the next start) |
 | `downloads.notify_when_finished` | new key (default on): local notification when a download finishes or fails |
+| `downloads.live_activity` | new key (default on, iPhone and iPad only): download progress as a Live Activity on the Lock Screen and in the Dynamic Island; updates only while the app runs. Hidden on the Mac |
 | `downloads.show_site_icons`, `downloads.drag_out`, `downloads.finish_watchdog_seconds` | not used |
 | `pdf.viewer = download` | PDFs are saved instead of shown |
 

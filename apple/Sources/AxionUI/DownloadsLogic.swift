@@ -219,6 +219,8 @@ public struct DownloadSettings: Equatable, Sendable {
     public var openSafeFiles = false
     /// A notification when a download finishes or fails.
     public var notifyWhenFinished = true
+    /// iOS: download progress as a Live Activity (Lock Screen, Dynamic Island).
+    public var liveActivity = true
     /// How many ended downloads the list keeps.
     public var listLimit = 500
     /// `manually`, `after_one_day` or `on_quit`.
@@ -234,6 +236,7 @@ public struct DownloadSettings: Equatable, Sendable {
         if case .bool(let flag)? = values["downloads.ask_where_to_save"] { askWhereToSave = flag }
         if case .bool(let flag)? = values["downloads.open_safe_files"] { openSafeFiles = flag }
         if case .bool(let flag)? = values["downloads.notify_when_finished"] { notifyWhenFinished = flag }
+        if case .bool(let flag)? = values["downloads.live_activity"] { liveActivity = flag }
         if case .int(let count)? = values["downloads.list_limit"] { listLimit = max(Int(clamping: count), 1) }
         if case .string(let text)? = values["downloads.remove_list_items"] { removeListItems = text }
         if case .string(let text)? = values["pdf.viewer"] { pdfAsDownload = text == "download" }

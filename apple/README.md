@@ -628,8 +628,23 @@ settings, list policy, status lines), `DownloadNotifier.swift` (UserNotification
   notification (no banner while the app is in front); a tap opens the file (Mac) or the Downloads screen.
   `UNUserNotificationCenter` is only touched when the process is a `.app` bundle, so `swift run` and the
   tests never ask.
-- **For a Live Activity later**: `DownloadsController.items`, `.live` (speed, time left), `.runningCount`
-  and `.overallFraction` are `@Observable`.
+- **Live Activity** (iOS, `downloads.live_activity`, default on, `mobile_only`): download progress on the
+  Lock Screen and in the Dynamic Island (compact: ring and percent; expanded: name, bar, "x of y MB · z min
+  left" and a Pause/Resume button). `AxionMobile/DownloadLiveActivity.swift` observes
+  `DownloadsController` (`items`, `live`, `settings`), starts one activity for all running downloads, sends
+  an update at most once a second, ends with a "Download Complete" (or "Download Failed") state that stays
+  4 s, and ends at once on cancel or when the setting goes off. The rules (mapping, outcome, throttling) are
+  pure code in `AxionUI/DownloadActivityLogic.swift` (`DownloadActivityMapper`, tested in
+  `DownloadActivityTests`). The attributes and content state are the package target `AxionActivity`; the
+  widget extension target `AxionWidgets` (`AxionIOS/AxionWidgets`, embedded in `PlugIns`, bundle id
+  `org.axionbrowser.Axion.AxionWidgets`) draws the views from the content state; the texts come ready
+  translated from the app. The Pause button is `AxionIOS/Shared/DownloadsPauseIntent.swift`, a
+  `LiveActivityIntent` compiled into both targets: the system runs it in the app's process, where it posts
+  a notification the coordinator turns into pause/resume. Limits: no push server, so the activity updates
+  **only while the app runs** (iOS suspends it soon after it leaves the foreground; the activity then keeps
+  its last state, and an activity left by a killed run is ended at the next launch). Sideloading: the
+  extension is one more App ID (`<app id>.AxionWidgets`); a free Apple ID allows 10 App IDs per week, and
+  the IPA must keep `Payload/AxionIOS.app/PlugIns/AxionWidgets.appex` (both workflows check it).
 - The demo downloads (`--seed-demo`) are CI-only and stay behind that flag; nothing seeds the list
   otherwise.
 
