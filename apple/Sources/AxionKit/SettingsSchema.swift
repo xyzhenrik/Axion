@@ -188,6 +188,8 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
     public let desktopOnly: Bool
     /// Only matters to the iPhone and iPad apps (the Mac app leaves it out).
     public let mobileOnly: Bool
+    /// Not used by the iPhone and iPad apps (the Mac app shows it).
+    public let notOnMobile: Bool
 
     enum CodingKeys: String, CodingKey {
         case key, section, kind, label, labeled, category, group, choices, range, editor
@@ -195,6 +197,7 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
         case choicesFrom = "choices_from"
         case desktopOnly = "desktop_only"
         case mobileOnly = "mobile_only"
+        case notOnMobile = "not_on_mobile"
     }
 
     public init(from decoder: Decoder) throws {
@@ -214,6 +217,7 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
         editor = (try? c.decodeIfPresent(SettingEditor.self, forKey: .editor)) ?? nil
         desktopOnly = try c.decodeIfPresent(Bool.self, forKey: .desktopOnly) ?? false
         mobileOnly = try c.decodeIfPresent(Bool.self, forKey: .mobileOnly) ?? false
+        notOnMobile = try c.decodeIfPresent(Bool.self, forKey: .notOnMobile) ?? false
     }
 
     public var id: String { key }
@@ -282,6 +286,7 @@ public struct SettingsSchema: Sendable {
         self.categories = categories
         let shown = entries.filter {
             !$0.category.isEmpty && (includeDesktopOnly || !$0.desktopOnly) && (mobile || !$0.mobileOnly)
+                && (!mobile || !$0.notOnMobile)
         }
         sections = categories.compactMap { category in
             let rows = shown.filter { $0.category == category.id }

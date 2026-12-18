@@ -2144,6 +2144,13 @@ pub struct Address {
     /// A microphone button in the address field and the start page's search field to speak a
     /// search (the Apple apps, with the system's speech recognition).
     pub voice_input: bool,
+    /// Ask the current search engine for suggestions while typing and list them under the Top
+    /// Hit (the Apple apps; the typed text goes to the engine, never in a private tab).
+    pub search_suggestions: bool,
+    /// The most search engine suggestions listed.
+    pub search_suggestions_max: u32,
+    /// A suggestion request starts this long after the last keystroke (ms).
+    pub search_suggestions_debounce_ms: u32,
     /// Voice search ends after this many seconds of silence once words were heard.
     pub voice_silence_seconds: f32,
     /// Voice search gives up after this many seconds if nothing was said.
@@ -2168,6 +2175,9 @@ impl Default for Address {
             recent_searches: true,
             recent_searches_max: 25,
             voice_input: true,
+            search_suggestions: true,
+            search_suggestions_max: 5,
+            search_suggestions_debounce_ms: 150,
             voice_silence_seconds: 1.5,
             voice_start_timeout_seconds: 6.0,
         }

@@ -316,6 +316,7 @@ final class AppleSettingsSchemaTests: XCTestCase {
     private static let json = """
         [{"key":"a.shared","section":"a","kind":"bool","default":true,"label":"S","labeled":true,"category":"one","group":""},
          {"key":"a.phone","section":"a","kind":"bool","default":true,"label":"P","labeled":true,"category":"one","group":"","mobile_only":true},
+         {"key":"a.mac","section":"a","kind":"bool","default":true,"label":"M","labeled":true,"category":"one","group":"","not_on_mobile":true},
          {"key":"a.hidden","section":"a","kind":"bool","default":true,"label":"H","labeled":true,"category":"one","group":"","desktop_only":true},
          {"key":"a.raw","section":"a","kind":"bool","default":true,"label":"Raw","labeled":false,"category":"one","group":"","desktop_only":true}]
         """
@@ -327,7 +328,7 @@ final class AppleSettingsSchemaTests: XCTestCase {
     }
 
     func testMobileOnlyKeysShowOnlyOnMobile() throws {
-        XCTAssertEqual(try keys(mobile: false), ["a.shared"])
+        XCTAssertEqual(try keys(mobile: false), ["a.shared", "a.mac"])
         XCTAssertEqual(try keys(mobile: true), ["a.shared", "a.phone"])
     }
 

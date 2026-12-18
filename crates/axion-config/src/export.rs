@@ -61,6 +61,8 @@ pub struct SchemaEntry {
     pub desktop_only: bool,
     /// The key only matters to the iPhone and iPad apps.
     pub mobile_only: bool,
+    /// The key is not used by the iPhone and iPad apps.
+    pub not_on_mobile: bool,
 }
 
 /// `freeze_after_minutes` becomes `Freeze after minutes`.
@@ -104,6 +106,7 @@ fn entry(path: &str, leaf: &Value) -> SchemaEntry {
             editor: row.editor.or_else(|| labels::default_editor(path)),
             desktop_only: row.desktop_only,
             mobile_only: row.mobile_only,
+            not_on_mobile: row.not_on_mobile,
         },
         None => SchemaEntry {
             key: path.to_owned(),
@@ -122,6 +125,7 @@ fn entry(path: &str, leaf: &Value) -> SchemaEntry {
             // to the desktop.
             desktop_only: !labels::apple_raw_key(path),
             mobile_only: false,
+            not_on_mobile: false,
         },
     }
 }

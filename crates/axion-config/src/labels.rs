@@ -193,6 +193,8 @@ pub struct KeyLabel {
     pub desktop_only: bool,
     /// The key only matters to the iPhone and iPad apps (the Mac app and the desktop leave it out).
     pub mobile_only: bool,
+    /// The key is not used by the iPhone and iPad apps (the Mac app and the desktop show it).
+    pub not_on_mobile: bool,
 }
 
 fn row(key: &'static str, category: &'static str, group: &'static str, label: &'static str) -> KeyLabel {
@@ -207,6 +209,7 @@ fn row(key: &'static str, category: &'static str, group: &'static str, label: &'
         editor: None,
         desktop_only: false,
         mobile_only: false,
+        not_on_mobile: false,
     }
 }
 
@@ -630,6 +633,7 @@ fn build() -> Vec<KeyLabel> {
         row("address.suggest_history", "search", suggestions, tr_mark("Suggest from history")),
         row("address.suggest_bookmarks", "search", suggestions, tr_mark("Suggest from bookmarks")),
         row("address.inline_autocomplete", "search", suggestions, tr_mark("Complete addresses while typing")),
+        row("address.search_suggestions", "search", suggestions, tr_mark("Suggest searches from the search engine")),
         row("address.suggest_tabs", "search", suggestions, tr_mark("Suggest open tabs")),
         row("address.suggest_downloads", "search", suggestions, tr_mark("Suggest downloads")),
         row("address.recent_searches", "search", suggestions, tr_mark("Remember recent searches")),
@@ -727,6 +731,8 @@ fn build() -> Vec<KeyLabel> {
         config_only("voice.download_timeout_seconds", tr_mark("Speech model download timeout"))
             .desktop_only(),
         config_only("address.recent_searches_max", tr_mark("Recent searches remembered")),
+        config_only("address.search_suggestions_max", tr_mark("Search engine suggestions listed")),
+        config_only("address.search_suggestions_debounce_ms", tr_mark("Search suggestions wait after typing (ms)")),
         config_only("tabs.keep_width_while_closing", tr_mark("Keep tab widths while closing")),
         config_only("tabs.middle_click_closes_tab", tr_mark("Middle click closes tabs")),
         config_only("tabs.new_tab_joins_group", tr_mark("New tabs join the group")),
@@ -790,6 +796,9 @@ fn build() -> Vec<KeyLabel> {
         }
         if MOBILE_ONLY.contains(&label.key) {
             label.mobile_only = true;
+        }
+        if NOT_ON_MOBILE.contains(&label.key) {
+            label.not_on_mobile = true;
         }
     }
     rows
@@ -883,7 +892,6 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     ("playlist.quick_action", "no Playlist button on Apple"),
     ("playlist.delete_files_on_remove", "no Playlist downloads on Apple yet"),
     // Search
-    ("address.suggest_tabs", "the Apple suggestion list has no open tabs section"),
     ("address.suggest_downloads", "the Apple suggestion list has no downloads section"),
     // Keyboard and trackpad
     ("input.ctrl_scroll_zoom", "no Ctrl+scroll zoom in WKWebView"),
@@ -915,6 +923,12 @@ pub const MOBILE_ONLY: &[&str] = &[
     "layout.phone_bar_restore_distance",
     "layout.phone_bar_top_zone",
     "downloads.live_activity",
+];
+
+/// Keys the iPhone and iPad apps do not use (the Mac app does).
+pub const NOT_ON_MOBILE: &[&str] = &[
+    // iOS saves into the Downloads folder the user granted once; only the Mac asks per file.
+    "downloads.ask_where_to_save",
 ];
 
 /// Keys without a row of their own that the Apple apps apply (the "All keys" list of their
