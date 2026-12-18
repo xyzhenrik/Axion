@@ -368,11 +368,84 @@ right zone; drag: dropped where wanted; dropping a toolbar item on the palette r
 | sidebar, back, forward, home, reload, new_tab, share, copy_link, add_bookmark, bookmarks, history, reading_list, playlist, passwords, settings, fullscreen, mute, page_menu, flexible_space, fixed_space | yes |
 | shields | yes (the Shields panel as a popover) |
 | downloads | yes (progress ring; only while there are downloads, or `always_show_downloads`) |
-| tab_groups | partly: a menu with "New Tab Group" (no capsule with the shown group yet) |
-| private_window | opens a private tab (the Mac app has one window) |
-| extensions, tab_overview, reader, translate, zoom_in, zoom_out, print, find, screenshot, devtools, responsive_mode, new_window | gaps: WebKit hosts have no API for them yet (or the single-window scene); they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
+| tab_groups | yes: a capsule with the shown group's glyph (in its colour) and name, a menu to switch, make, ungroup and close groups |
+| private_window | opens a private tab in this window |
+| reader, zoom_in, zoom_out, print, find, screenshot, devtools, new_window | yes, see "Page tools and windows" below |
+| extensions, tab_overview, translate, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
 
 Not done: dragging inside the real toolbar (the tray's row is the drag surface; NSToolbar items
 do not take drops), the desktop's breathing outlines, the start page and sidebar share of "edit
-mode" (the start page already has its own editor sheet; sidebar sections are not reorderable
-on the Mac yet), and the iOS/iPadOS toolbars (they use their own layouts).
+mode" (the start page and the sidebar have their own edit modes, see below), and the iOS/iPadOS toolbars (they use their own layouts).
+
+## Page tools and windows (macOS)
+
+Swift: `AxionUI/PageTools.swift` (pure rules: `ZoomSteps`, `FindProgress`, `ScreenshotNaming`,
+`ReaderPageState`, `TabGroupsCapsule`, the `PageToolsHost` protocol), `PageToolsModel.swift` (one per
+window, `BrowserModel.tools`), `WebKitPageHost+Tools.swift` (the WebKit side), `PageToolsViews.swift`
+(Find bar, notice, menu items), `ReaderController.swift`, `AxionMac/MacWindows.swift`.
+
+| Feature | Mac |
+|---|---|
+| Zoom In / Out / Actual Size (toolbar, View menu, `zoom_in` / `zoom_out` / `zoom_reset`) | steps through Chromium's presets (25 to 500 %); with `zoom.remember_per_site` the level is the site's (the per-site table, same as Website Settings), else the tab's alone; a notice shows the level |
+| Find on Page (`find`, `find_next`, `find_previous`) | WebKit's `find` (select and scroll, wraps), match count from a script over `innerText` (so "3 of 12" is approximate: text WebKit hides from `innerText` is not counted), Match Case, Escape closes |
+| Print (`print`) | `printOperation` (macOS), `UIPrintInteractionController` (iOS code path, no item there) |
+| Screenshot (`screenshot`) | the visible part as PNG, "Screenshot of Entire Page" as a one-page PDF (`createPDF`), both saved to Downloads with a Show in Finder link |
+| Reader (`toggle_reader`, `reader.*`) | the desktop's own `reader.js` through the core (`Settings.reader_*_script`), injected into every top-level document in an isolated content world; its console hook is replaced by a message handler. Menu on the toolbar item: font, theme, text size, column width, line spacing (limits from `reader.min_*` / `max_*` / `*_step`), saved at once to `reader.*`. `reader.remember_per_site` is not used (one look for every site) |
+| Web Inspector (`devtools`, `devtools.enabled`) | toggles `isInspectable`; WebKit has no API to open the inspector inside the app, so it opens from Safari's Develop menu (a notice says so) |
+| New Window (`new_window`, File menu, toolbar) | a `WindowGroup` scene: each window has its own `BrowserModel` (tabs, groups, tools) over the shared profile, settings, vault, Shields and downloads; the session saves every window; menu commands act on the focused window (`@FocusedValue`). Not restored by the system's window restoration; the saved session still comes back in the first window |
+
+Not covered: Responsive Design Mode and "console" / "view source" shortcuts (`devtools_console`,
+`view_source`, `toggle_responsive_mode`).
+
+## Start page and sidebar edit modes (macOS)
+
+The start page's "Edit Tiles" button makes the Favourites and Bookmarks tiles wiggle with red minus
+badges, as the toolbar edit mode does. Favourites tiles are removed (hidden for good until "Restore
+Removed Sites") and reordered by dragging; a reorder pins the row in its new order. This is the
+desktop's own `top_sites` table (`pin_top_site`, `hide_top_site`, ... through the FFI), so both
+browsers show the same Favourites. A removed Bookmarks tile deletes the bookmark. `StartPageStore`,
+`TopSites.applying` / `moving`.
+
+The sidebar's edit mode ("Customize Sidebar..." in the View menu and the Quick Access header's menu)
+reorders (drag, or Move Up / Down) and hides the Quick Access rows, with a plus to bring hidden rows
+back, Reset and Done. The layout is the new key `sidebar.quick_access` (`AxionKit/SidebarLayout.swift`,
+`AxionUI/SidebarModel.swift`); the desktop's sidebar ignores it. The tab sets (Tabs, Private, Tab
+Groups) are not configurable. iOS and iPadOS have no edit modes (user decision) but read the key.
+
+## Keyboard shortcut recorder (macOS)
+
+Settings > Keyboard: click a shortcut, press the keys. The rules are the core's (`capture` and
+`check_binding` of `axion-config` through `capture_shortcut`): Escape cancels, Delete clears, a key that
+types needs a modifier, reserved chords are refused. A chord another action has moves to the new one
+(a notice says from which action). `[keymap]` is written at once (a Mac default is not written);
+Reset puts the default back. `ShortcutRecorder.swift`, `SettingsModel.recordKey`.
+
+## Remaining gaps (work packages)
+
+Everything the Linux and Windows browser has that the Mac app does not yet, with what it needs:
+
+1. **Translate** (`translate`, `translation.*`): `axion-translate` runs Bergamot as WASM inside
+   Chromium's page world with a model download. In WKWebView it needs the same worker, a fetch of the
+   models (URLSession into the profile, with the consent prompt), and a page script that walks and
+   replaces text nodes. Not cheap (the page-side translator is Chromium-specific glue): a work package
+   of its own. Apple's `Translation` framework is the alternative (system languages, no model
+   download), but it offers a SwiftUI sheet, not page translation.
+2. **Extensions** (`extensions`): WebKit takes Safari Web Extensions (`WKWebExtension`, macOS 15.4+),
+   not Chrome `.crx`. Package: load Safari-format extensions from a folder with `WKWebExtensionController`,
+   the extensions toolbar item and popup. Chrome extensions need conversion and are out of scope.
+3. **Own media player and Picture in Picture** (`playlist` has the list only): the page's `<video>`
+   uses WebKit's player (element fullscreen, system PiP button). Package: an AVPlayer based player for
+   the Playlist (DRM, MSE and HLS limits are why the page's own player stays), MPRIS equivalent via
+   `MPNowPlayingInfoCenter`, `media.*` keys.
+4. **Sync** (`axion-sync`): the core crate exists; package: expose it through the FFI, the sign-in and
+   device list in Settings, a background task for the pull.
+5. **Import from other browsers** (`axion-import`): the FFI has bookmark import from files; package:
+   a Settings > Import flow reading the profile folders of Safari, Chrome, Firefox (needs the user to
+   grant the folder in the open panel; Safari's data sits in a protected container).
+6. **Accounts**: the desktop's one-process-per-account with relaunch to switch; the Mac app opens the
+   account given by `--account` or the last one. Package: the account list and "Switch Account"
+   (relaunch) in the menu and Settings, add and remove accounts.
+7. **Tab Overview** (`tab_overview`, `tab_overview` shortcut): the grid of all tabs. The iOS app has
+   one (`AxionMobile/TabOverview.swift`); package: reuse it as a Mac sheet or overlay.
+8. **Responsive Design Mode** and the **task manager**: no WebKit API; Safari's own tools cover them.
+9. **Per-site Reader look** (`reader.remember_per_site`).

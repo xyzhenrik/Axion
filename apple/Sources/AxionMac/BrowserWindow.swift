@@ -159,23 +159,42 @@ struct BrowserWindow: View {
         zone(.right, placement: .primaryAction)
     }
 
-    /// One zone: a glass group per entry (a capsule of several items, or one button), the
-    /// spaces as toolbar spacers (in edit mode as dashed placeholders, so they can be removed).
+    /// One zone: a single toolbar item whose content is the zone's entries (a plain `ForEach`
+    /// of views: a `ForEach` of toolbar content needs a customizable toolbar). Each entry is a
+    /// glass capsule of its items (one button, or several), spaces are gaps (dashed placeholders
+    /// in edit mode, so they can be removed). The item's own shared glass is off, so the capsules
+    /// are the only glass.
     @ToolbarContentBuilder
     private func zone(_ zone: ToolbarZone, placement: ToolbarItemPlacement) -> some ToolbarContent {
+        ToolbarItem(placement: placement) {
+            ZoneView(model: model, zone: zone, actions: toolbarActions)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+/// The entries of one toolbar zone as ordinary views.
+private struct ZoneView: View {
+    let model: BrowserModel
+    let zone: ToolbarZone
+    let actions: ToolbarActions
+
+    var body: some View {
         let editing = model.toolbar.isEditing
-        ForEach(
-            model.toolbar.layout.rendered(zone, showsDownloads: !model.downloads.isEmpty, editing: editing)
-        ) { entry in
-            if entry.isSpace && !editing {
-                ToolbarSpacer(entry.isFlexibleSpace ? .flexible : .fixed, placement: placement)
-            }
-            if !entry.isSpace || editing {
-                ToolbarItemGroup(placement: placement) {
-                    ForEach(entry.cells) { cell in
-                        ToolbarItemView(
-                            item: cell.item, slot: cell.slot, model: model, actions: toolbarActions)
+        let entries = model.toolbar.layout.rendered(
+            zone, showsDownloads: !model.downloads.isEmpty, editing: editing)
+        HStack(spacing: 8) {
+            ForEach(entries, id: \.id) { entry in
+                if entry.isSpace && !editing {
+                    Color.clear.frame(width: entry.isFlexibleSpace ? 24 : 12, height: 1)
+                } else {
+                    HStack(spacing: 2) {
+                        ForEach(entry.cells) { cell in
+                            ToolbarItemView(item: cell.item, slot: cell.slot, model: model, actions: actions)
+                        }
                     }
+                    .padding(.horizontal, entry.isSpace ? 0 : 4)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
             }
         }
