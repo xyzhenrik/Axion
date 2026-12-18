@@ -20,8 +20,8 @@ spec in the local docs).
 | `Sources/AxionMobile/` | the iOS/iPadOS app's views and launch logic, all inside `#if os(iOS)` (an empty module on macOS) |
 | `AxionIOS/project.yml` | XcodeGen spec of the installable iOS app (`AxionIOS.xcodeproj` is generated, not committed) |
 | `AxionIOS/Sources/` | the iOS app's `@main` shell only |
-| `Tests/AxionUITests/` | XCTest for `BrowserModel`'s tab logic (pin order, mute, `--demo-audio`) with a page host without an engine (SwiftPM, macOS) |
-| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault) |
+| `Tests/AxionUITests/` | XCTest for `BrowserModel`'s tab logic (pin order, mute, `--demo-audio`) with a page host without an engine, and the bookmark and history editing over a temp profile (`BookmarkLibraryTests`) (SwiftPM, macOS) |
+| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), the bookmark folder tree, move rules and drag ordering, history day grouping and clear ranges, and the folder, import and export calls (`LibraryTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault) |
 | `scripts/build-core.sh` | Rust static library, Swift bindings, xcframework |
 | `scripts/bundle-app.sh` | `swift build` + `build/Axion.app` (ad-hoc signed) |
 | `AppIcon/` | the app icon: `AppIcon.icon` (layered, Icon Composer), `Assets.xcassets` (what the builds use), `preview.png`; made by `scripts/make-app-icon.sh` |
@@ -121,6 +121,16 @@ never to content:
   Copy Link and Remove from Reading List, the toolbar Clear Read Items; Playlist:
   open page, copy address, remove; Downloads: status line, double click opens the file, Show in
   Folder, Copy Address, Remove from List, Clear List; the iOS apps have no Open/Show in Folder).
+  Bookmarks (`BookmarksView`): the folders as an outline under "Favourites" (the top level, which the
+  start page's Bookmarks tiles show), search, new / rename / move / delete folders (a folder never goes
+  into its own subtree), drag a row onto a folder or in front of another bookmark (Mac, iPad), Edit
+  mode `onMove` and "Move to…" (iPhone), Edit and Add Bookmark sheet with a folder picker (Command-D
+  through the keymap's `bookmark_page`, also the toolbar button), "Open All in Tabs", import and export
+  of Netscape HTML (and JSON on import) through the core (`importBookmarks(text:)`,
+  `exportBookmarksHTML()`). History (`HistoryView`): grouped by day (Today, Yesterday, dates), search,
+  delete one page or all of a site, "Clear History…" by Safari's ranges (`HistoryRange`); private tabs
+  record nothing. Pure logic is in `AxionKit` (`BookmarkTree`, `BookmarkOrdering`, `HistoryGrouping`);
+  differences from the desktop are in `docs-parity.md`.
   Passwords is the password vault (see Passwords below). "Add to Reading List" is in
   every tab menu (`TabMenuItems`, web pages), the Bookmarks menu (keymap action
   `add_to_reading_list`, no default chord), the Mac's and iPad's toolbar and the iPhone's More

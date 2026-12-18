@@ -59,6 +59,7 @@ struct BrowserWindow: View {
         .navigationTitle(model.selectedTab?.displayTitle(t) ?? "Axion")
         .toolbar(removing: .title)
         .toolbar { toolbar }
+        .addBookmarkSheet(model)
         .task {
             guard openSettingsAtLaunch else { return }
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -106,11 +107,11 @@ struct BrowserWindow: View {
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                model.toggleBookmark()
+                model.beginAddBookmark()
             } label: {
                 Label(t("Add Bookmark"), systemImage: model.isSelectedPageBookmarked ? "book.fill" : "book")
             }
-            .disabled(model.selectedTab?.isStartPage != false)
+            .disabled(!model.canAddBookmark)
             .help(t("Add Bookmark"))
             Button {
                 model.addSelectedToReadingList()

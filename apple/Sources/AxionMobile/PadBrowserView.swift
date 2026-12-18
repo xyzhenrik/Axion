@@ -88,13 +88,13 @@
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    browser.toggleBookmark()
+                    browser.beginAddBookmark()
                 } label: {
                     Label(
                         t("Add Bookmark"),
                         systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
                 }
-                .disabled(browser.selectedTab?.isStartPage != false)
+                .disabled(!browser.canAddBookmark)
                 Button {
                     browser.addSelectedToReadingList()
                 } label: {

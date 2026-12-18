@@ -35,9 +35,12 @@ struct AxionCommands: Commands {
             item(t("Start Page"), "go_home") { browser.showStartPage() }
             Divider()
             item(t("Open Location"), "focus_address_bar") { browser.focusAddressField() }
+            Divider()
+            item(t("Show All History"), "show_history") { browser.requestedPanel = .history }
         }
         CommandMenu(t("Bookmarks")) {
-            item(t("Add Bookmark"), "bookmark_page", enabled: browser.canReload) { browser.toggleBookmark() }
+            item(t("Add Bookmark"), "bookmark_page", enabled: browser.canAddBookmark) { browser.beginAddBookmark() }
+            item(t("Show All Bookmarks"), "show_bookmarks") { browser.requestedPanel = .bookmarks }
             item(t("Add to Reading List"), "add_to_reading_list", enabled: browser.canAddSelectedToReadingList) {
                 browser.addSelectedToReadingList()
             }

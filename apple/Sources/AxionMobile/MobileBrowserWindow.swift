@@ -51,6 +51,8 @@
                 }
             }
             .focusedSceneValue(\.browserModel, browser)
+            // Add Bookmark / Edit Bookmark (its own presentation, apart from the sheets below).
+            .background(Color.clear.addBookmarkSheet(browser))
             .sheet(item: $sheet) { which in
                 sheetContent(which, browser: browser)
                     .environment(\.localizer, session.localizer)
