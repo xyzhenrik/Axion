@@ -129,6 +129,9 @@ public final class BrowserModel {
     public var requestedPanel: QuickAccessPanel? = nil
     /// The password vault (Quick Access › Passwords): one per profile, shared by the windows.
     public var vault: VaultStore? = nil
+    /// Saved logins in web pages (AutoFill): the app makes it with the vault; tabs created
+    /// afterwards report their sign-in forms to it.
+    public var autofill: AutofillController? = nil
     /// The last error from the core, shown in the window (nil when everything worked).
     public var errorMessage: String? = nil
     /// Goes up each time something asks for the address field (the "focus address bar"
@@ -327,6 +330,7 @@ public final class BrowserModel {
         if set != .privateTabs, let url = tabs[index].page.url { closedTabs.append(url) }
         hosts[id]?.stopLoading()
         hosts[id] = nil
+        autofill?.forget(tab: id.uuidString)
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
         unloaded[id] = nil
@@ -450,9 +454,65 @@ public final class BrowserModel {
         }
     }
 
+    // MARK: AutoFill
+
+    /// What the selected tab's autofill bar shows (nothing on the start page).
+    public var selectedAutofill: TabAutofill {
+        guard let id = selectedTabID, selectedTab?.isStartPage == false else { return TabAutofill() }
+        return autofill?.state(of: id.uuidString) ?? TabAutofill()
+    }
+
+    /// The user picked a saved login in the bar: it is filled into the selected tab's page.
+    public func fillLogin(_ login: LoginChoice, reason: String) {
+        guard let id = selectedTabID, let autofill, let host = hosts[id] as? AutofillHost else { return }
+        Task {
+            if let script = await autofill.fillScript(
+                tab: id.uuidString, url: host.autofillURL, loginID: login.id, reason: reason)
+            {
+                host.runAutofillScript(script)
+            }
+        }
+    }
+
+    /// The key button of the bar: unlock, then show this site's logins.
+    public func unlockAutofill(reason: String) {
+        guard let id = selectedTabID, let autofill, let host = hosts[id] as? AutofillHost else { return }
+        Task { await autofill.unlockAndOffer(tab: id.uuidString, url: host.autofillURL, reason: reason) }
+    }
+
+    /// "Use Strong Password": fills a new strong password into the page's new-password fields.
+    public func fillStrongPassword() {
+        guard let id = selectedTabID, let autofill, let host = hosts[id] as? AutofillHost else { return }
+        if let script = autofill.strongPasswordScript(tab: id.uuidString, url: host.autofillURL) {
+            host.runAutofillScript(script)
+        }
+    }
+
+    /// The close button of the bar.
+    public func dismissAutofill() {
+        guard let id = selectedTabID, let autofill, let host = hosts[id] as? AutofillHost else { return }
+        autofill.dismiss(tab: id.uuidString, url: host.autofillURL)
+    }
+
+    /// "Save Password" / "Update Password" of the selected tab.
+    public func acceptPasswordSave(reason: String) {
+        guard let id = selectedTabID, let autofill else { return }
+        Task { await autofill.acceptSave(tab: id.uuidString, reason: reason) }
+    }
+
+    /// "Not Now" of the selected tab's save offer.
+    public func declinePasswordSave() {
+        guard let id = selectedTabID, let autofill else { return }
+        autofill.declineSave(tab: id.uuidString)
+    }
+
     private func host(for id: UUID) -> any PageHost {
         if let existing = hosts[id] { return existing }
         let created = makeHost()
+        if let web = created as? WebKitPageHost, let autofill {
+            web.autofillTab = id.uuidString
+            web.autofill = autofill
+        }
         if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
         created.onChange = { [weak self] state, finished in
             self?.pageChanged(id, state: state, finished: finished)

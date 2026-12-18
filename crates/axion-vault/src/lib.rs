@@ -833,6 +833,18 @@ impl Vault {
         Ok(())
     }
 
+    /// The bytes of a portable export (see [`export`]) of every item, encrypted with
+    /// `password`, any password the caller chose. For vaults without a master password (Apple:
+    /// the system-held secret): the desktop restores such a file with "Add from an export" and
+    /// this password. `params` is the Argon2id cost ([`KdfParams::DEFAULT`] in the apps).
+    pub fn export_with_password(&self, password: &str, params: KdfParams) -> Result<Vec<u8>> {
+        self.key()?;
+        if password.is_empty() {
+            return Err(VaultError::EmptyPassword);
+        }
+        export::seal(&self.items, password, params)
+    }
+
     /// Adds the items of an export (made with `password`) to this unlocked vault, encrypted
     /// for this device. Items already here (same contents) are skipped. Returns how many were
     /// added.
@@ -1146,6 +1158,22 @@ mod tests {
         let csv = "name,url,username,password,note\nx,https://x.org,me,pw,\n";
         assert_eq!(v.import_csv(csv).unwrap(), 1);
         assert_eq!(v.import_csv(csv).unwrap(), 0, "duplicates are skipped");
+    }
+
+    #[test]
+    fn export_with_a_chosen_password_round_trips() {
+        let mut v = vault();
+        v.add(login("a.com", "u", "pw-a")).unwrap();
+        v.add(ItemData::Note(Note { title: "t".into(), text: "secret text".into() })).unwrap();
+        assert!(matches!(v.export_with_password("", KdfParams::TEST), Err(VaultError::EmptyPassword)));
+        let bytes = v.export_with_password("export-pass", KdfParams::TEST).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("pw-a"));
+        let mut other = Vault::in_memory(device_a()).unwrap();
+        other.setup_with("other-pass", KdfParams::TEST).unwrap();
+        assert!(matches!(other.import_export(&bytes, "wrong"), Err(VaultError::WrongPassword)));
+        assert_eq!(other.import_export(&bytes, "export-pass").unwrap(), 2);
+        v.lock();
+        assert!(matches!(v.export_with_password("x", KdfParams::TEST), Err(VaultError::Locked)));
     }
 
     #[test]

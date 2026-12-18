@@ -85,6 +85,51 @@ pub fn page_script(settle_ms: u32) -> String {
     SCRIPT.replace("__SETTLE_MS__", &settle_ms.to_string())
 }
 
+/// The script for a `WKWebView` (the Apple apps): the same page script, but it reports through
+/// the message handler `axionVault` (`window.webkit.messageHandlers`, registered in an isolated
+/// content world, so the page can neither read nor forge the messages) instead of the console.
+/// Run it in the top frame only (`forMainFrameOnly`); the messages still start with [`PREFIX`]
+/// so [`parse`] reads them unchanged. Its `fetch` / `XMLHttpRequest` wrappers only see the
+/// isolated world's own requests there, so a submit's HTTP status is never reported and the
+/// verdict comes from the form's disappearance and the navigation (`submission::judge`).
+pub fn page_script_webkit(settle_ms: u32) -> String {
+    page_script(settle_ms).replace(
+        "log(PREFIX + JSON.stringify(message));",
+        "window.webkit.messageHandlers.axionVault.postMessage(PREFIX + JSON.stringify(message));",
+    )
+}
+
+/// The new-password fields of the form a scan found: where a strong password may be
+/// suggested. `confirmation` is the "repeat" field, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewPasswordFields {
+    pub password: usize,
+    pub confirmation: Option<usize>,
+}
+
+/// The first visible form of a scan message with a new password (sign-up, or change-password).
+/// `None` for every other message.
+pub fn new_password_fields(console_message: &str, stored: &[String]) -> Option<NewPasswordFields> {
+    let json = Zeroizing::new(console_message.strip_prefix(PREFIX)?.to_owned());
+    let wire: Wire = serde_json::from_str(&json).ok()?;
+    if wire.e != "scan" {
+        return None;
+    }
+    for g in groups(wire.fields) {
+        if !g.iter().any(|f| f.kind == FieldType::Password && f.focusable) {
+            continue;
+        }
+        let p = formparse::parse(&g, Mode::Filling, stored);
+        if let Some(new) = p.new_password {
+            return Some(NewPasswordFields {
+                password: g[new].index,
+                confirmation: p.confirmation.map(|c| g[c].index),
+            });
+        }
+    }
+    None
+}
+
 /// The fields of the sign-in form to fill, as indices into the page's `<input>` list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Targets {
@@ -445,6 +490,24 @@ mod tests {
         assert!(matches!(parse(&msg(r#"{"e":"typing","i":2}"#), &[]), Some(PageEvent::Typing { index: 2 })));
         assert!(parse("\u{1}axion:{\"e\":\"form\"}", &[]).is_none() && !is_message("\u{1}axion:{}"));
         assert!(parse(&msg("not json"), &[]).is_none());
+    }
+
+    #[test]
+    fn new_password_forms_and_the_webkit_script() {
+        let up = scan(&[
+            (0, "text", "email", "", true),
+            (1, "password", "a", "new-password", true),
+            (2, "password", "b", "new-password", true),
+        ]);
+        let fields = new_password_fields(&up, &[]).unwrap();
+        assert_eq!((fields.password, fields.confirmation), (1, Some(2)));
+        let login = scan(&[(0, "text", "u", "", true), (1, "password", "p", "", true)]);
+        assert!(new_password_fields(&login, &[]).is_none());
+        assert!(new_password_fields(&submit(1, &[(0, "password", "p", "x")]), &[]).is_none());
+        let script = page_script_webkit(800);
+        assert!(script.contains("messageHandlers.axionVault.postMessage(PREFIX"));
+        assert!(!script.contains("log(PREFIX"), "no console channel left");
+        assert!(script.contains("window !== window.top"), "top frame only");
     }
 
     #[test]

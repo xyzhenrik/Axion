@@ -31,6 +31,8 @@
         @ObservationIgnored private var terminateObserver: NSObjectProtocol?
         /// The password vault, shared by every window (Face ID, Touch ID or the passcode).
         let vault: VaultStore
+        /// Saved logins in web pages, shared by every window.
+        let autofill: AutofillController
         @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
         /// The launch URLs and the launch actions go to the first window only.
         @ObservationIgnored private var launchURLsConsumed = false
@@ -83,6 +85,8 @@
             store.apply(settingsModel)
             store.log = { mobileLog($0) }
             vault = store
+            autofill = AutofillController(store: store)
+            autofill.apply(settingsModel)
             // A saved change reaches every window at once.
             settingsModel.onChange = { [weak self] in
                 self?.settingsChanged()
@@ -151,6 +155,7 @@
             let model = BrowserModel(profile: profile, searchTemplate: searchTemplate)
             model.errorMessage = openError
             model.vault = vault
+            model.autofill = autofill
             model.showsAudioIndicator = showsAudioIndicator
             model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
             model.applyAddressBarSettings { settings.value($0) }
@@ -220,6 +225,7 @@
             }
             applyIconSetting()
             vault.apply(settings)
+            autofill.apply(settings)
         }
     }
 

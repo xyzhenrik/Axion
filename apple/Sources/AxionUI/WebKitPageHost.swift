@@ -13,12 +13,26 @@ import WebKit
 /// page) and, while the tab is muted, sets `muted` on every media element (new ones too, through
 /// a MutationObserver that only runs while muted; the page unmuting one is undone). Not covered:
 /// Web Audio and media elements that are never put into the document.
+///
+/// Saved logins (AutoFill, see `AutofillController`): a second script in its own isolated world
+/// (`axion-autofill`) runs in the top frame only, so frames of other origins are never looked at,
+/// and reports through a message handler only that world can see. Fill scripts run in the same
+/// world, so the page's own scripts can neither read the messages nor a password before it sits
+/// in the field the user chose.
 @MainActor
-public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
+public final class WebKitPageHost: NSObject, PageHost, AutofillHost, WKNavigationDelegate {
     private let webView: WKWebView
     private let contentController: WKUserContentController
     /// The isolated world of the media script and its message handler.
     private let mediaWorld = WKContentWorld.world(name: "axion-media")
+    /// The isolated world of the autofill script, its fill scripts and its message handler.
+    private let autofillWorld = WKContentWorld.world(name: "axion-autofill")
+    /// The profile's page autofill (nil: no autofill in this tab). Set before the first page.
+    public var autofill: AutofillController? {
+        didSet { installScripts() }
+    }
+    /// The id the autofill knows this tab by.
+    public var autofillTab = ""
     /// The tab is muted (the media script's flag in every frame and in new documents).
     private var muted = false
     /// The frames running the media script, by the token each one made for itself.
@@ -44,7 +58,9 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         super.init()
         // The proxy holds the host weakly (the controller keeps its handlers strongly).
         contentController.add(MediaMessageProxy(host: self), contentWorld: mediaWorld, name: Self.mediaHandler)
-        installMediaScript()
+        contentController.add(
+            AutofillMessageProxy(host: self), contentWorld: autofillWorld, name: AutofillController.handlerName)
+        installScripts()
         webView.navigationDelegate = self
         #if os(macOS)
             webView.allowsMagnification = true
@@ -81,7 +97,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         guard muted != self.muted else { return }
         self.muted = muted
         // Documents loaded from now on start with the new flag...
-        installMediaScript()
+        installScripts()
         // ...and the frames that are there now get it at once.
         let call = "window.__axionMedia && window.__axionMedia.setMuted(\(muted)); 0"
         for frame in mediaFrames.values {
@@ -199,6 +215,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         // hello from their script).
         mediaFrames = [:]
         audibleFrames = []
+        autofill?.navigated(tab: autofillTab, url: webView.url)
         publish(finished: false)
     }
 
@@ -224,13 +241,37 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     /// The name of the media script's message handler.
     private static let mediaHandler = "axionMedia"
 
-    /// (Re)installs the media script for documents loaded from now on, with the current flag.
-    private func installMediaScript() {
+    /// (Re)installs the user scripts for documents loaded from now on: the media script with the
+    /// current flag, and the autofill script (top frame only) when the tab has an autofill.
+    private func installScripts() {
         contentController.removeAllUserScripts()
         contentController.addUserScript(
             WKUserScript(
                 source: Self.mediaScript(muted: muted), injectionTime: .atDocumentStart,
                 forMainFrameOnly: false, in: mediaWorld))
+        if let autofill {
+            contentController.addUserScript(
+                WKUserScript(
+                    source: autofill.pageScript(), injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true, in: autofillWorld))
+        }
+    }
+
+    // MARK: AutoFill
+
+    public var autofillURL: URL? { webView.url }
+
+    /// Runs a fill script in the page's main frame, in the autofill world (invisible to the
+    /// page's scripts). The script holds a password: it is not kept.
+    public func runAutofillScript(_ script: String) {
+        webView.evaluateJavaScript(script, in: nil, in: autofillWorld, completionHandler: nil)
+    }
+
+    /// A message of the autofill script (WebKit delivers it on the main thread).
+    fileprivate func autofillMessage(_ message: WKScriptMessage) {
+        autofill?.receive(
+            tab: autofillTab, url: webView.url, body: message.body, isMainFrame: message.frameInfo.isMainFrame,
+            frameHost: message.frameInfo.securityOrigin.host)
     }
 
     /// A message of the media script: `hello` (a new document), `audible` (changed), `gone`
@@ -338,6 +379,33 @@ private final class MediaMessageProxy: NSObject, WKScriptMessageHandler {
         MainActor.assumeIsolated {
             guard let host = self.host else { return }
             host.mediaMessage(message)
+        }
+    }
+}
+
+/// What the page autofill needs of a tab's page: its address and a way to run a fill script.
+@MainActor
+public protocol AutofillHost: AnyObject {
+    /// The web view's own address (never one the page claims).
+    var autofillURL: URL? { get }
+    /// Runs a fill script in the main frame, in the autofill world only.
+    func runAutofillScript(_ script: String)
+}
+
+/// Forwards the autofill script's messages to its host without keeping it alive.
+private final class AutofillMessageProxy: NSObject, WKScriptMessageHandler {
+    private weak var host: WebKitPageHost?
+
+    init(host: WebKitPageHost) {
+        self.host = host
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) {
+        MainActor.assumeIsolated {
+            guard let host = self.host else { return }
+            host.autofillMessage(message)
         }
     }
 }

@@ -47,6 +47,18 @@ public struct BrowserPageView: View {
                 StartPage(model: model)
             }
         }
+        // Saved logins and "Save Password?": above the keyboard on iOS, at the top on the Mac.
+        .overlay(alignment: Self.autofillAlignment) {
+            AutofillBar(model: model)
+        }
+    }
+
+    private static var autofillAlignment: Alignment {
+        #if os(macOS)
+            .top
+        #else
+            .bottom
+        #endif
     }
 }
 

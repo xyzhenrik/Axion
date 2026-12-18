@@ -59,5 +59,36 @@ extension VaultStore {
         clipboardClearSeconds = max(0, settings.value("passwords.clear_clipboard_seconds")?.doubleValue ?? 60)
         generatorLength = Int(settings.value("passwords.generator_length")?.intValue ?? 20)
         generatorSymbols = settings.value("passwords.generator_symbols")?.boolValue ?? true
+        weakLength = Int(settings.value("passwords.weak_length")?.intValue ?? 8)
+        strongLength = Int(settings.value("passwords.strong_length")?.intValue ?? 12)
+        cardsAskEveryTime = settings.value("autofill.card_requires_unlock_each_time")?.boolValue ?? true
+        if let groups = RelatedDomains.groups(from: settings.value("passwords.related_domains")),
+            groups != relatedDomains
+        {
+            relatedDomains = groups
+        }
+    }
+}
+
+extension AutofillController {
+    /// Takes the page autofill's keys from the settings (at launch and after every saved
+    /// change): `passwords.autofill`, `offer_to_save`, `two_step_memory_seconds`,
+    /// `decline_memory_seconds`, `fill_recent_seconds`, `login_check_seconds`,
+    /// `submit_settle_ms`, `generator_length` and `generator_symbols`.
+    public func apply(_ settings: SettingsModel) {
+        var next = AutofillConfig()
+        func number(_ key: String, _ fallback: Double) -> Double {
+            settings.value(key)?.doubleValue ?? fallback
+        }
+        next.autofill = settings.value("passwords.autofill")?.boolValue ?? next.autofill
+        next.offerToSave = settings.value("passwords.offer_to_save")?.boolValue ?? next.offerToSave
+        next.twoStepMemorySeconds = number("passwords.two_step_memory_seconds", next.twoStepMemorySeconds)
+        next.declineMemorySeconds = number("passwords.decline_memory_seconds", next.declineMemorySeconds)
+        next.fillRecentSeconds = number("passwords.fill_recent_seconds", next.fillRecentSeconds)
+        next.loginCheckSeconds = number("passwords.login_check_seconds", next.loginCheckSeconds)
+        next.submitSettleMs = Int(number("passwords.submit_settle_ms", Double(next.submitSettleMs)))
+        next.generatorLength = Int(number("passwords.generator_length", Double(next.generatorLength)))
+        next.generatorSymbols = settings.value("passwords.generator_symbols")?.boolValue ?? next.generatorSymbols
+        if next != config { config = next }
     }
 }

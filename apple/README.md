@@ -14,14 +14,14 @@ spec in the local docs).
 | `Package.swift` | SwiftPM package (tools 6.2, Swift 5 language mode), macOS 26+ / iOS 26+ |
 | `Sources/AxionFFI/` | the generated `axion_ffi.swift` (not committed, made by `build-core.sh`) |
 | `Frameworks/AxionCore.xcframework` | `libaxion_ffi.a` per platform (macOS; with `AXION_APPLE_PLATFORMS` also iOS device and iOS Simulator) + header + module map (not committed) |
-| `Sources/AxionKit/` | Swift wrappers with plain Swift types (`AxionProfile`, `AxionSettings`, `SettingsSchema`, `Shortcut`, the settings editors' logic in `SettingsEditors`, the site icon and thumbnail cache keys and files in `ImageCache`, the password vault `VaultStore` with its Keychain secret in `VaultSecretStore`); the only target importing `AxionFFI` |
+| `Sources/AxionKit/` | Swift wrappers with plain Swift types (`AxionProfile`, `AxionSettings`, `SettingsSchema`, `Shortcut`, the settings editors' logic in `SettingsEditors`, the site icon and thumbnail cache keys and files in `ImageCache`, the password vault `VaultStore` with its Keychain secret in `VaultSecretStore`, its other item kinds, password check and export in `VaultItems`, the page autofill in `PageAutofill`); the only target importing `AxionFFI` |
 | `Sources/AxionUI/` | shared SwiftUI (macOS and iOS): `BrowserModel`, address field + suggestions, tab bar, start page, sidebar, Settings from the schema (`SettingsRootView`, `SettingsPane`), `PageHost` (page snapshots), `FaviconStore` + `FaviconView` (site icons), demo data, error banner |
 | `Sources/AxionMac/` | the macOS app: scenes, menu commands (`AxionCommands`), toolbar, launch options, CI capture mode |
 | `Sources/AxionMobile/` | the iOS/iPadOS app's views and launch logic, all inside `#if os(iOS)` (an empty module on macOS) |
 | `AxionIOS/project.yml` | XcodeGen spec of the installable iOS app (`AxionIOS.xcodeproj` is generated, not committed) |
 | `AxionIOS/Sources/` | the iOS app's `@main` shell only |
 | `Tests/AxionUITests/` | XCTest for `BrowserModel`'s tab logic (pin order, mute, `--demo-audio`) with a page host without an engine (SwiftPM, macOS) |
-| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault) |
+| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault, `VaultItemsTests` and `PageAutofillTests`) |
 | `scripts/build-core.sh` | Rust static library, Swift bindings, xcframework |
 | `scripts/bundle-app.sh` | `swift build` + `build/Axion.app` (ad-hoc signed) |
 | `AppIcon/` | the app icon: `AppIcon.icon` (layered, Icon Composer), `Assets.xcassets` (what the builds use), `preview.png`; made by `scripts/make-app-icon.sh` |
@@ -476,9 +476,42 @@ Mac the account password), as other apps do. There is no master password on Appl
   `light-passwords-locked`, `light-passwords`, `dark-passwords`; iPhone and iPad see above.
   XCTests: `AxionKitTests/VaultStoreTests` (first use, add, reveal, search, edit, delete, lock and
   unlock, cancelled prompt, idle lock, lost secret, another secret) over the real core.
-- **Follow-ups**: filling saved logins into WKWebView pages (and saving new ones from sign-in
-  forms), passkeys, cards, addresses and notes, exporting from the Apple apps, and the
-  AutoFill credential provider extension are not part of this.
+- **Cards, addresses, secure notes** (`VaultItems.swift`, `VaultItemViews.swift`): a picker
+  above the list switches between Passwords, Cards, Addresses and Secure Notes (the desktop's
+  four sections; `VaultStore.selectedKind`, `items`). Lists show a title and a second line that is
+  never a secret (a card: its last four digits). A card's number and security code (and editing a
+  card) ask for Face ID / Touch ID / the passcode again every time while
+  `autofill.card_requires_unlock_each_time` is on (default); a cancelled prompt shows nothing.
+  Notes and addresses are read on demand and wiped when the view or the lock goes.
+- **Password check** (⋯ › Password Check…): reused (grouped by the logins that share one), weak
+  and commonly used passwords, computed in the core on the unlocked vault
+  (`PasswordVault.securityIssues`, `passwords.weak_length` / `strong_length`); nothing is looked up
+  online and the desktop has no breach lookup either.
+- **Export** (⋯ › Export Passwords…): a warning, a password the user chooses for the file, one more
+  Face ID / Touch ID, then the desktop's encrypted export format (everything: logins, cards,
+  addresses, notes); the desktop restores it with "Add from an export". There is no plain-text
+  (CSV) export on either platform. CSV import (Chrome, Edge, Brave, Firefox, Bitwarden) stays.
+- **AutoFill in pages** (`PageAutofill.swift`, `WebKitPageHost`, `AutofillBar.swift`, rules in
+  `crates/axion-ffi/src/autofill.rs`): a page script in the isolated content world
+  `axion-autofill` runs in the top frame only and reports the sign-in forms through a message
+  handler the page cannot see (nothing reaches frames of other origins; `AutofillMessageGate`
+  also checks the message's frame origin against the tab's URL). The core's form parser decides
+  what is a sign-in, sign-up or change-password form. A sign-in form shows a bar (above the
+  keyboard on iOS, at the top of the page on the Mac) with this site's saved logins
+  (`passwords.related_domains` widen "this site"); while locked it shows a key button that asks
+  for Face ID / Touch ID only when tapped. Choosing a login hands the page a fill script built
+  for that login and host; a login of another site is never filled. After a submit the core
+  judges whether the sign-in worked (the form is gone, no error shown, the page navigated); only
+  then "Save Password?" / "Update Password?" appears ("Not Now" is remembered for
+  `passwords.decline_memory_seconds`). A wrong password is never offered. A new-password field
+  shows "Use Strong Password" (the generator's rules, `passwords.generator_length` / `generator_symbols`)
+  and fills the confirmation field too. Keys: `passwords.autofill`, `offer_to_save`,
+  `two_step_memory_seconds`, `decline_memory_seconds`, `fill_recent_seconds`,
+  `login_check_seconds`, `submit_settle_ms`. XCTests: `AxionKitTests/PageAutofillTests`,
+  `VaultItemsTests`; the rules are Rust tests in `axion-ffi`'s `autofill.rs`.
+- **Parity and gaps**: see [docs-parity.md](docs-parity.md). Still open: AutoFill of addresses and
+  cards in pages, passkeys, the AutoFill credential provider extension, and a popup anchored under
+  the focused field.
 
 ## Session restore (macOS, iPadOS, iOS)
 

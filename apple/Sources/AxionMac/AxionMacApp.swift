@@ -53,6 +53,9 @@ struct AxionMacApp: App {
         }
         vault.apply(settingsModel)
         model.vault = vault
+        let autofill = AutofillController(store: vault)
+        autofill.apply(settingsModel)
+        model.autofill = autofill
         // Session restore, before the window shows: the saved tabs (`tabs.restore_session` and
         // the desktop's startup plan) replace the start page. The Mac app has one browser
         // window, so every saved window's tabs come back in it.
@@ -85,6 +88,7 @@ struct AxionMacApp: App {
                 settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
             model.applyAddressBarSettings { settingsModel.value($0) }
             model.vault?.apply(settingsModel)
+            model.autofill?.apply(settingsModel)
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
             }

@@ -18,15 +18,20 @@ use axion_i18n::Language;
 use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
+mod autofill;
 mod library;
 mod passwords;
 mod session;
 mod settings;
 
+pub use autofill::{
+    AutofillAction, AutofillSettings, AutofillStep, LoginAutofill, SaveOutcome, default_autofill_settings,
+};
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
-    PasswordEntryRecord, PasswordInput, PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE,
-    delete_passwords_vault, generate_password, passwords_vault_exists,
+    AddressFields, CardFields, NoteFields, PasswordEntryRecord, PasswordInput, PasswordIssueRecord,
+    PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE, VaultItemKind, VaultItemRecord,
+    default_related_domains, delete_passwords_vault, generate_password, passwords_vault_exists,
 };
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 
