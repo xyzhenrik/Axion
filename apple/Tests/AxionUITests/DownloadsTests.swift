@@ -265,9 +265,10 @@ final class DownloadsTests: XCTestCase {
     }
 
     private func makeController(
-        profile: AxionProfile?, notifier: RecordingNotifier = RecordingNotifier()
+        profile: AxionProfile?, notifier: RecordingNotifier? = nil
     ) -> DownloadsController {
-        let controller = DownloadsController(profile: profile, notifier: notifier, localizer: en)
+        let controller = DownloadsController(
+            profile: profile, notifier: notifier ?? RecordingNotifier(), localizer: en)
         controller.directoryOverride = directory.appendingPathComponent("Downloads")
         return controller
     }

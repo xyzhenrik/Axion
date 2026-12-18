@@ -10,11 +10,11 @@ import Foundation
 /// Requests made from script are handled by `ShieldsRequestScript` (asked before they are made),
 /// cross-origin script, image and frame addresses by `ShieldsStatsScript`; the counter counts
 /// every address once.
-enum ShieldsScripts {
-    static let handler = ShieldsStatsScript.handler
+public enum ShieldsScripts {
+    public static let handler = ShieldsStatsScript.handler
 
     /// The reporter (isolated world, all frames, document start).
-    static func reporter() -> String {
+    public static func reporter() -> String {
         #"""
         (() => {
           if (window.__axionShields) { return; }

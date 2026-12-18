@@ -249,6 +249,18 @@ final class BrowserModelTabTests: XCTestCase {
 /// real profile in a directory of its own.
 @MainActor
 final class BrowserModelReadingListTests: XCTestCase {
+    private var log = HostLog()
+
+    private func makeModel() -> BrowserModel {
+        let log = HostLog()
+        self.log = log
+        return BrowserModel(profile: nil) {
+            let host = FakePageHost()
+            log.hosts.append(host)
+            return host
+        }
+    }
+
     private var directory: URL!
 
     override func setUpWithError() throws {
