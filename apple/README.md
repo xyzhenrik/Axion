@@ -20,8 +20,9 @@ spec in the local docs).
 | `Sources/AxionMobile/` | the iOS/iPadOS app's views and launch logic, all inside `#if os(iOS)` (an empty module on macOS) |
 | `AxionIOS/project.yml` | XcodeGen spec of the installable iOS app (`AxionIOS.xcodeproj` is generated, not committed) |
 | `AxionIOS/Sources/` | the iOS app's `@main` shell only |
-| `Tests/AxionUITests/` | XCTest for `BrowserModel`'s tab logic (pin order, mute, `--demo-audio`) with a page host without an engine (SwiftPM, macOS) |
-| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault, `VaultItemsTests` and `PageAutofillTests`) |
+| `docs-parity.md` | what differs from the desktop browser because of the platform (Shields) |
+| `Tests/AxionUITests/` | XCTest for `BrowserModel`'s tab logic (pin order, mute, `--demo-audio`) with a page host without an engine, and the bookmark and history editing over a temp profile (`BookmarkLibraryTests`) (SwiftPM, macOS) |
+| `Tests/AxionKitTests/` | XCTest for the wrappers (temp profile, bookmarks, search everything, schema, settings read/write round trip, shortcuts, `tr`, the settings pickers computed from the user's own lists and the list editors' logic (`SettingsEditorsTests`), the bookmark folder tree, move rules and drag ordering, history day grouping and clear ranges, and the folder, import and export calls (`LibraryTests`), site icon keys and candidates, thumbnail file names, the image file cache, `VaultStore` with the in-memory secret store over the real vault, `VaultItemsTests` and `PageAutofillTests`) |
 | `scripts/build-core.sh` | Rust static library, Swift bindings, xcframework |
 | `scripts/bundle-app.sh` | `swift build` + `build/Axion.app` (ad-hoc signed) |
 | `AppIcon/` | the app icon: `AppIcon.icon` (layered, Icon Composer), `Assets.xcassets` (what the builds use), `preview.png`; made by `scripts/make-app-icon.sh` |
@@ -47,6 +48,13 @@ Rules carried over from the Rust side:
   valid?) are in the core and reach Swift through `axion-ffi` (`checkSearchEngine`), never
   duplicated in Swift. A Swift-only control kind is a bug in the schema path: add it to
   `labels.rs` and `export.rs` first.
+- A key the Settings show must take effect. Keys that WebKit or the Apple apps cannot apply are
+  hidden (`NOT_ON_APPLE` in `crates/axion-config/src/labels.rs`, with the reason; keys that only
+  the iPhone and iPad use are `mobile_only`). Keys that web views follow are read once in
+  `AppleSettings` (AxionKit) and mapped to WebKit values in `AppleSettings.policy(for:)`, with a
+  site's own choices (the profile's per-site table, same as the desktop) on top;
+  `AppleSettingsController` (AxionUI) applies them to every page host. The table of every key is
+  in `docs-parity.md`. Adding a settings row means adding it to that table, or hiding it.
 - Keyboard shortcuts come from the core's keymap (`AxionSettings.shortcuts()`, the Mac form of
   `[keymap]`: Ctrl is Command, Alt is Option, Super is Control, with Safari's own defaults where
   they differ, see `crates/axion-config/src/shortcuts.rs`). Never write a chord in Swift; only
@@ -88,13 +96,13 @@ and commit the output; `AppIcon/preview.png` is a flat preview without glass).
 (`Sources/AxionUI/Resources/Wallpapers`, copies of `assets/wallpapers`, the same names as
 `home.background` on the desktop) or the user's own photo, with the top sites (real icons from
 `FaviconStore`, ranked from the history by `TopSites`), the bookmarks and the unread Reading List
-over it; only Edit and Show More are Liquid Glass. Edit opens `StartPageEditor`: wallpaper picker
+over it; Edit, Show More and (user decision, 2026-12-18) the site tiles' plates are Liquid Glass. Edit opens `StartPageEditor`: wallpaper picker
 (PhotosPicker on iOS, file importer on the Mac; photos are downscaled to 3072 px JPEG into
 `<profile>/home/backgrounds/`, the desktop's directory) and the row switches. Settings are the
 desktop's `home.*` keys (`show_top_sites`, `show_bookmarks`, `show_reading_list`, `background`,
 `background_dim`, ...) read and saved through the core by `StartPageStore`. The privacy summary
-card is a slot: `StartPageStore.privacySummary` is nil (card hidden, no numbers) until the blocker
-has a real counter. The wallpapers are procedurally drawn, so there is no photographer credit;
+card shows Shields' real lifetime numbers (`StartPageStore.privacySummary` from `ShieldsController`,
+the `home.show_stats` switch); see `docs-parity.md` for how Shields works on WebKit. The wallpapers are procedurally drawn, so there is no photographer credit;
 `StartWallpaper.credit` shows a footer line as soon as one has a name. The Mac bundle script copies
 SwiftPM's `Axion_AxionUI.bundle` into `Contents/Resources`.
 
@@ -119,8 +127,17 @@ never to content:
   with the unread dot, the site's icon, title and host; a tap opens it and marks it read, swipe
   right marks it read or unread, swipe left removes it, the menu has Open, Mark as Read / Unread,
   Copy Link and Remove from Reading List, the toolbar Clear Read Items; Playlist:
-  open page, copy address, remove; Downloads: status line, double click opens the file, Show in
-  Folder, Copy Address, Remove from List, Clear List; the iOS apps have no Open/Show in Folder).
+  open page, copy address, remove; Downloads: see "Downloads" below).
+  Bookmarks (`BookmarksView`): the folders as an outline under "Favourites" (the top level, which the
+  start page's Bookmarks tiles show), search, new / rename / move / delete folders (a folder never goes
+  into its own subtree), drag a row onto a folder or in front of another bookmark (Mac, iPad), Edit
+  mode `onMove` and "Move to…" (iPhone), Edit and Add Bookmark sheet with a folder picker (Command-D
+  through the keymap's `bookmark_page`, also the toolbar button), "Open All in Tabs", import and export
+  of Netscape HTML (and JSON on import) through the core (`importBookmarks(text:)`,
+  `exportBookmarksHTML()`). History (`HistoryView`): grouped by day (Today, Yesterday, dates), search,
+  delete one page or all of a site, "Clear History…" by Safari's ranges (`HistoryRange`); private tabs
+  record nothing. Pure logic is in `AxionKit` (`BookmarkTree`, `BookmarkOrdering`, `HistoryGrouping`);
+  differences from the desktop are in `docs-parity.md`.
   Passwords is the password vault (see Passwords below). "Add to Reading List" is in
   every tab menu (`TabMenuItems`, web pages), the Bookmarks menu (keymap action
   `add_to_reading_list`, no default chord), the Mac's and iPad's toolbar and the iPhone's More
@@ -159,7 +176,7 @@ never to content:
   `WKScriptMessageHandler`) and, while the tab is muted, sets `muted` on every media element
   (new ones through a MutationObserver that only runs while muted). Web Audio and media
   elements never put into the document are not seen.
-- **Content**: the start page has no glass (tiles and lists are content); only its background has
+- **Content**: the start page's lists are content, but its site tiles are interactive glass plates by user decision (2026-12-18; one `GlassEffectContainer` per row group, the favicon on a continuous rounded square, labels keep their shadow); its background has
   `backgroundExtensionEffect()` so it continues under the floating sidebar and toolbar. Floating
   messages (suggestions under the field, the error banner) are `glassEffect(.regular)`.
 - **Site icons** (`AxionUI/FaviconStore.swift`, keys and disk cache in `AxionKit/ImageCache.swift`):
@@ -263,20 +280,36 @@ form of the same content.
   (`MobileCommands`, with a hardware keyboard or pointer) has New Tab, New Private Tab, New
   Window, Close Tab, History, Bookmarks and Tabs with the keymap's shortcuts (the Mac form, as on
   macOS), acting on the focused window (`focusedSceneValue`).
-- **iPhone** (compact width): Safari on iOS 26. The bottom bar is a Liquid Glass `safeAreaBar`
-  (so the page lays out above it and above the keyboard; the start page scrolls under it with
-  the system's scroll edge effect) in one of two styles, `layout.phone_bar_style` (Settings >
-  Tabs > iPhone toolbar, applied live): **compact** (default): Back, the Smart Search field
-  (`AddressField`, the site's name while idle, the whole address while editing), the tab
-  overview button (long press: New Tab, New Private Tab, Close Tab) and More (a sheet: Settings
-  first, page actions, the sidebar's Quick Access rows); **large**: the field in a capsule of its
-  own with a row below it: Back, Forward, Share, Bookmarks, the tab overview and More. While the
-  field is edited the buttons give way to Cancel. The horizontal bar swipe (`BarSwipe`) works in
-  both (the large bar's catcher strip is taller). Scrolling a page down minimizes the bar
-  to a small glass capsule with the site's name (`BrowserModel.barsMinimized`, fed by the start
-  page's and WKWebView's scroll offsets); scrolling up, the page's top or a tap brings it back.
-  The tab overview is a full-screen grid that zooms out of the page (`navigationTransition(.zoom)`);
-  its bottom bar has New Tab, the tab sets as the sidebar lists them ("N Tabs", Private, the Tab
+- **iPhone** (compact width): Safari on iOS 26. The bottom bar is Liquid Glass bubbles **floating
+  over the page** (no `safeAreaBar`, no plate behind them): the web view extends under the bar to
+  the screen's bottom (its scroll view keeps a bottom inset the height of the bar, so the last
+  lines scroll clear of it; `BrowserModel.setBottomObscuredInset`), the start page scrolls under it
+  and keeps its Edit button above it. One `GlassEffectContainer` with a `glassEffectID` per bubble
+  morphs everything as one piece (Motion tokens `swap` and `addressFocus`). Two styles,
+  `layout.phone_bar_style` (Settings > Tabs > iPhone toolbar, applied live): **compact** (default):
+  Back, the Smart Search field (`AddressField`, the site's name while idle, the whole address while
+  editing) and one bubble with More (left, a sheet: Settings first, page actions, the sidebar's
+  Quick Access rows) and the tab overview (right; long press: New Tab, New Private Tab, Close
+  Tab); **large**: the field in a capsule of its own with three bubbles below it: Back | Forward,
+  Share | Bookmarks, More | Tabs. While the field is edited the buttons give way to Cancel and the
+  suggestion list covers the whole screen, behind the keyboard too, with the field above the
+  keyboard. The horizontal bar swipe (`BarSwipe`) works in both styles (the large bar's catcher
+  strip is taller) and on the minimized capsule (only on the capsule, not on the page beside it).
+  **Scrolling** as in Safari: a page scrolled down minimizes the bar to a small capsule with the
+  site's name near the bottom edge (the field's glass morphs into it); scrolling up, the top of the
+  page, a new page or tab, or a tap brings it back. The rule is `BarScrollTracker` (hysteresis,
+  tunables `layout.phone_bar_minimize_distance`, `layout.phone_bar_restore_distance`,
+  `layout.phone_bar_top_zone`, Settings > Advanced). `WebKitPageHost` feeds it from the scroll
+  view's `contentOffset` (KVO), clamped to the scrollable range (rubber banding is not a direction)
+  and only while the finger or its momentum drives the scroll (a page's own scripted scrolls are
+  ignored; reaching the top always counts).
+  The tab overview is a full-screen grid that the page shrinks into its own card (opening) and
+  that zooms the chosen card up to the full page (closing): `OverviewPresenter` is an overlay, not
+  a `fullScreenCover`, because the system's zoom transition scales the whole presented view and
+  cannot land on one card. The zoom draws a snapshot (`BrowserModel.captureHero`, never the live
+  web view) in a frame that animates between the page's rect and the card picture's rect (the
+  cards report theirs in `OverviewCardFrames`); Reduce Motion, a new tab or a card out of view
+  only fade. Its bottom bar has New Tab, the tab sets as the sidebar lists them ("N Tabs", Private, the Tab
   Groups, New Tab Group) and Done.
 - **Tab pictures** (iPhone layout only; the iPad's regular layout and the Mac have no tab
   overview, so they take none): each card shows a picture of its page (`PageHost.takeSnapshot`,
@@ -385,14 +418,15 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   (`org.axionbrowser.Axion` is used for both the Mac and the iOS app for now, which allows a
   universal purchase but is not settled), the default-browser entitlement
   (`com.apple.developer.web-browser`) and its review, privacy labels.
-- **Website data**: the stand-in `WebKitPageHost` keeps no website data (non-persistent store), so
-  logins do not survive a relaunch. A real browser needs a persistent store per account, plus
-  Shields via `WKContentRuleList`; how they map to Axion's accounts is open.
+- **Website data**: normal tabs use one persistent store per account (`WebsiteDataManager`,
+  `WKWebsiteDataStore(forIdentifier:)`, id in the profile folder), private tabs a non-persistent one per
+  private session; Shields via `WKContentRuleList`. Clear Browsing Data and Website Data are in
+  Settings > Privacy. How Axion's accounts map to Apple's profiles is still open.
 
 ### Not done yet (iOS phase 1 limits)
 
-- No reader, downloads, share sheet or pull-to-refresh; private tabs are local to the window and
-  never saved.
+- No reader, page share sheet or pull-to-refresh; private tabs are local to the window and
+  never saved. (Downloads are real: see Downloads below.)
 - Demo data (`--seed-demo`, `--demo-tabs`) is CI-only: the Playlist's YouTube entry and the
   download list's `example.org` files are made-up addresses (their rows show file and status
   glyphs, never a page or icon); the Reading List's four pages are real sites (their favicons
@@ -408,7 +442,12 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   lists "Recent Searches" (magnifier, arrow to put one into the field, "Clear All") and "Recently
   Visited" sites; typing lists "Search for ...", the matching recent searches, then the core's
   hits (Top Hit, Bookmarks, History). Site rows show the real icon (`FaviconView`); only search
-  rows have a magnifier. On the iPhone it fills the area above the keyboard, on the Mac and iPad
+  rows have a magnifier. Visited sites (Recently Visited, History hits) are one row per site:
+  `mangoclient.com` and `mangoclient.com/blog` collapse into one row (`SuggestionPlan.collapsingSites`:
+  the site's front page when it was visited, else its most recent page; the row shows the site's
+  name under the title, and the Top Hit's site is not repeated); recent searches are not collapsed.
+  On the iPhone it covers the whole screen (opaque, behind the keyboard too) with its rows above the
+  field's bar, on the Mac and iPad
   it is a glass card under the field (`axionAnimation(.popover)`).
 - **Recent searches** live in the profile (`meta.recent_searches` in `axion.sqlite`, core
   `recent_searches`, `add_recent_search`, `remove_recent_search`, `clear_recent_searches` in
@@ -579,3 +618,79 @@ Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow`
   extend under the sidebar.
 - Only arm64 slices: `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (no Intel
   Mac, no Intel simulator).
+
+## Downloads (macOS, iPadOS, iOS)
+
+Files the page saves instead of showing are real downloads. Code: `AxionUI/DownloadsController.swift`
+(the list, `WKDownloadDelegate`, pause / resume / cancel / retry, persistence), `DownloadsLogic.swift`
+(pure: file names, which responses download, state transitions, speed and time left, `downloads.*`
+settings, list policy, status lines), `DownloadNotifier.swift` (UserNotifications),
+`DownloadsView.swift` (the row and the Mac toolbar button), `WebKitPageHost.swift` (the policies).
+
+- **What becomes a download** (`WebKitPageHost`): a navigation action with `shouldPerformDownload`
+  (`<a download>`, "Download Linked File", `blob:` and `data:` links the page made) and a response with
+  `Content-Disposition: attachment`, a type WebKit cannot show (main frame only), or a PDF while
+  `pdf.viewer = download`. Each answers `.download` and arrives through `didBecome download`.
+- **Where it goes**: the Mac: the system's Downloads folder, or `downloads.directory`; with
+  `downloads.ask_where_to_save` a save panel (sheet on the window) asks for each file. iOS and iPadOS:
+  `Documents/Downloads` in the app (`downloads.directory` and the save panel do not apply). The iOS
+  `Info.plist` has `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace`, so the files show in
+  the Files app under On My iPhone > Axion > Downloads. A taken name gets ` 2`, ` 3`... (`DownloadNames`,
+  the Finder's way; names are made safe first: no `/`, `:`, control characters, leading dots).
+- **The list** is the core's `downloads` table, the desktop's (migration 24 adds `received`, `started`
+  and `resume_path`; the desktop's own list query skips running and paused rows). `Profile.beginDownload`
+  and `updateDownload` write progress (at most every two seconds, and at every state change);
+  `Profile.downloads` returns all rows; `clearDownloads` drops only ended ones. At launch a download
+  that was running is failed ("Interrupted when Axion quit"), a paused one stays paused;
+  `downloads.list_limit` and `downloads.remove_list_items` (after one day, on quit = at the next start)
+  trim the ended entries.
+- **Pause** cancels the `WKDownload` and keeps its resume data in `<profile>/downloads/resume/<id>.resume`;
+  **Resume** (and **Retry** of a failed download that has resume data) feeds it to
+  `WKWebView.resumeDownload(fromResumeData:)`. Without resume data, Resume and Retry start the address
+  again (`startDownload(using:)`); a `blob:` or `data:` download cannot be retried (its page is gone).
+  **Cancel** deletes the partial file and the resume data. Resuming gives WebKit a free destination:
+  an empty placeholder is removed, a file with content gets a new name.
+- **UI**: the Downloads screen (sidebar row, iPhone More sheet, iPad sidebar) shows a progress bar,
+  size, speed and time left, the site, and Pause / Resume / Cancel / Retry buttons; Show in Finder
+  (Mac), Quick Look and Share (iOS), Copy Address, Remove from List and Clear List (ended entries only).
+  The Mac toolbar has a downloads button with a progress ring once the list has an entry; a click opens
+  the list in a popover, which also opens when a download starts. The iPhone's More sheet shows the
+  number of downloads that are running or paused.
+- **Notifications** (`downloads.notify_when_finished`, default on): the system's permission prompt
+  appears when the first download starts, not at launch. A finished or failed download posts a local
+  notification (no banner while the app is in front); a tap opens the file (Mac) or the Downloads screen.
+  `UNUserNotificationCenter` is only touched when the process is a `.app` bundle, so `swift run` and the
+  tests never ask.
+- **Live Activity** (iOS, `downloads.live_activity`, default on, `mobile_only`): download progress on the
+  Lock Screen and in the Dynamic Island (compact: ring and percent; expanded: name, bar, "x of y MB · z min
+  left" and a Pause/Resume button). `AxionMobile/DownloadLiveActivity.swift` observes
+  `DownloadsController` (`items`, `live`, `settings`), starts one activity for all running downloads, sends
+  an update at most once a second, ends with a "Download Complete" (or "Download Failed") state that stays
+  4 s, and ends at once on cancel or when the setting goes off. The rules (mapping, outcome, throttling) are
+  pure code in `AxionUI/DownloadActivityLogic.swift` (`DownloadActivityMapper`, tested in
+  `DownloadActivityTests`). The attributes and content state are the package target `AxionActivity`; the
+  widget extension target `AxionWidgets` (`AxionIOS/AxionWidgets`, embedded in `PlugIns`, bundle id
+  `org.axionbrowser.Axion.AxionWidgets`) draws the views from the content state; the texts come ready
+  translated from the app. The Pause button is `AxionIOS/Shared/DownloadsPauseIntent.swift`, a
+  `LiveActivityIntent` compiled into both targets: the system runs it in the app's process, where it posts
+  a notification the coordinator turns into pause/resume. Limits: no push server, so the activity updates
+  **only while the app runs** (iOS suspends it soon after it leaves the foreground; the activity then keeps
+  its last state, and an activity left by a killed run is ended at the next launch). Sideloading: the
+  extension is one more App ID (`<app id>.AxionWidgets`); a free Apple ID allows 10 App IDs per week, and
+  the IPA must keep `Payload/AxionIOS.app/PlugIns/AxionWidgets.appex` (both workflows check it).
+- The demo downloads (`--seed-demo`) are CI-only and stay behind that flag; nothing seeds the list
+  otherwise.
+
+## Back to the start page
+
+A tab whose first page was opened from the start page (a tile, the address field, a suggestion;
+`BrowserTab.startsAtHome`) can go Back to it: `BrowserModel.goBack()` shows the start page over the
+loaded page (`showsHome`; the web view and its back/forward list stay alive) and Forward shows the
+page again; `canGoBack`/`canGoForward` include that step. Tabs made for an address (`newTab(url:)`)
+have no start page behind them, and opening a site from the start page again starts a new history.
+`BrowserPageView` slides the page off to the right (and back) with `AxionMotion.selection`; on the
+iPhone a left-edge pan (`EdgeBackCatcher`, a `UIScreenEdgePanGestureRecognizer` on the window,
+only active while WebKit has nothing to go back to) pulls the page along with the finger
+(`homeSwipeOffset`) and commits by distance or speed (`HomeSwipe.commits`). Session restore: the
+core's tables know nothing of this, so the two flags are saved per tab id in the tab state archive
+(`home.json`, `TabStateArchive.homeMarks`).

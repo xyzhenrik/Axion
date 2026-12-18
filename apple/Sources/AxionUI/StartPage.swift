@@ -6,8 +6,8 @@ import SwiftUI
 /// with the top sites as a row of tiles, the bookmarks and the unread Reading List over it,
 /// and Edit at the bottom (`StartPageEditor`). The same view on the Mac, the iPad and the iPhone.
 ///
-/// The picture and the tiles are content: only the controls (Edit, Show More) are Liquid Glass.
-/// The tile plates are a blurred material so the icons stay readable on any picture.
+/// The picture and the lists are content; the controls (Edit, Show More) and, by user decision
+/// (2026-12-18), the site tiles' plates are Liquid Glass.
 public struct StartPage: View {
     let model: BrowserModel
     @State private var position = ScrollPosition(edge: .top)
@@ -178,7 +178,7 @@ struct StartPageSections: View {
     var body: some View {
         let config = store.config
         let sections = StartPageLayout.sections(
-            config, topSites: store.topSites.count, bookmarks: model.bookmarks.count,
+            config, topSites: store.topSites.count, bookmarks: model.favourites.count,
             unreadReadingList: unread.count, summary: store.privacySummary)
         VStack(alignment: .leading, spacing: 30) {
             ForEach(sections, id: \.self) { section in
@@ -195,7 +195,8 @@ struct StartPageSections: View {
                 case .favorites:
                     SiteTiles(
                         title: t("Bookmarks"),
-                        sites: model.bookmarks.map { SiteTile(url: $0.url, title: $0.displayTitle) },
+                        // The bookmarks outside every folder (the Favourites folder of the Bookmarks panel).
+                        sites: model.favourites.map { SiteTile(url: $0.url, title: $0.displayTitle) },
                         limit: config.bookmarkCount, expandedLimit: 24,
                         rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $bookmarksExpanded
                     ) { open($0) }
@@ -248,15 +249,20 @@ private struct SiteTiles: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.45), radius: 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.fixed(cell), spacing: spacing), count: max(1, min(columns, shown))),
-                spacing: 18
-            ) {
-                ForEach(sites.prefix(shown)) { site in
-                    SiteTileButton(site: site) { open(site.url) }
+            // One container per row group so neighbouring glass plates blend correctly. The grid
+            // is left-aligned (a single tile sits at the leading edge, as on the home screen).
+            GlassEffectContainer(spacing: 2) {
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.fixed(cell), spacing: spacing), count: max(1, min(columns, shown))),
+                    alignment: .leading, spacing: 18
+                ) {
+                    ForEach(sites.prefix(shown)) { site in
+                        SiteTileButton(site: site) { open(site.url) }
+                    }
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if hasMore || expanded {
                 Button {
                     withAnimation(.snappy) { expanded.toggle() }
@@ -271,8 +277,8 @@ private struct SiteTiles: View {
     }
 }
 
-/// A site: its real icon on a blurred plate (a touch icon fills it, a small favicon sits in its
-/// middle, as in Safari), the name under it.
+/// A site: its real icon on an interactive Liquid Glass plate (a touch icon fills it, a small
+/// favicon sits in its middle, as in Safari), the name under it.
 private struct SiteTileButton: View {
     let site: SiteTile
     let action: () -> Void
@@ -300,7 +306,6 @@ private struct SiteTileButton: View {
     private var icon: some View {
         let shape = RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
         return ZStack {
-            shape.fill(.regularMaterial)
             if let image = FaviconStore.shared.image(for: URL(string: site.url)), image.pixelSide >= side * 1.5 {
                 Image(platformImage: image)
                     .resizable()
@@ -312,7 +317,7 @@ private struct SiteTileButton: View {
         }
         .frame(width: side, height: side)
         .clipShape(shape)
-        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+        .glassEffect(.regular.interactive(), in: shape)
     }
 }
 

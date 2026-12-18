@@ -124,7 +124,20 @@ jobs:
           xcrun assetutil --info "$APP/Assets.car" | grep -c AppIcon || true
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" | tee build-logs/app-icons.log
           ls "$APP"/*.lproj/InfoPlist.strings || echo "::warning::no localized InfoPlist.strings in the app"
+          # The Live Activity's widget extension must be embedded in PlugIns (the app has
+          # NSSupportsLiveActivities); it is signed first, then the app.
+          if [ ! -d "$APP/PlugIns/AxionWidgets.appex" ]; then
+            echo "::error::PlugIns/AxionWidgets.appex is missing in the built app"
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$APP/PlugIns/AxionWidgets.appex/Info.plist" | tee build-logs/widget-extension.log
+          live="$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$APP/Info.plist" 2>&1 || true)"
+          if [ "$live" != "true" ]; then
+            echo "::error::NSSupportsLiveActivities is not true in the built Info.plist (got: $live)"
+            exit 1
+          fi
           # Ad-hoc signature so the simulator installs the app on every Xcode version.
+          codesign --force --sign - --timestamp=none "$APP/PlugIns/AxionWidgets.appex" || echo "ad-hoc signing of the extension failed (optional)"
           codesign --force --sign - --timestamp=none "$APP" || echo "ad-hoc signing failed (optional)"
 
       - name: Test AxionKit on the iOS Simulator

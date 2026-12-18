@@ -67,15 +67,27 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
     /// Pinned tabs come first in their set, show only their icon in the tab bar and have no
     /// close button (Unpin first, or Close Tab in their menu). Saved with the session.
     public var isPinned: Bool
+    /// The tab's history began on the start page: its first page was opened from there (a tile,
+    /// the address field), so Back from that page returns to the start page.
+    public var startsAtHome: Bool
+    /// The start page is shown over the tab's loaded page (after Back from its first page);
+    /// Forward shows the page again.
+    public var showsHome: Bool
 
-    public init(id: UUID = UUID(), page: PageState = PageState(), tabSet: TabSet = .normal, isPinned: Bool = false) {
+    public init(
+        id: UUID = UUID(), page: PageState = PageState(), tabSet: TabSet = .normal, isPinned: Bool = false,
+        startsAtHome: Bool = false, showsHome: Bool = false
+    ) {
         self.id = id
         self.page = page
         self.tabSet = tabSet
         self.isPinned = isPinned
+        self.startsAtHome = startsAtHome
+        self.showsHome = showsHome
     }
 
-    public var isStartPage: Bool { page.url == nil }
+    /// The start page is what the tab shows: it has no page, or the page waits behind it.
+    public var isStartPage: Bool { page.url == nil || showsHome }
     /// Private tabs leave no history.
     public var isPrivate: Bool { tabSet == .privateTabs }
     /// Private tabs cannot be pinned (as on the desktop).
@@ -84,6 +96,7 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
     public var showsSpeaker: Bool { page.isPlayingAudio || page.isMuted }
 
     public func displayTitle(_ t: Localizer) -> String {
+        if showsHome { return t("Start Page") }
         if !page.title.isEmpty { return page.title }
         if let host = page.url?.host { return host }
         return t("Start Page")
@@ -116,10 +129,18 @@ public final class BrowserModel {
     public internal(set) var recentSearches: [String] = []
     /// The address field's settings (`address.*`, `layout.phone_bar_style`).
     public var addressBar = AddressBarOptions()
-    public private(set) var bookmarks: [Bookmark] = []
-    public private(set) var history: [HistoryItem] = []
-    /// The download list (ended downloads), newest first.
-    public private(set) var downloads: [DownloadItem] = []
+    public internal(set) var bookmarks: [Bookmark] = []
+    /// Every bookmark folder as a path ("Dev / Rust"), parents included (`bookmarkTree`).
+    public internal(set) var bookmarkFolders: [String] = []
+    /// The History panel's list: one entry per page and day, newest first, filtered by
+    /// `historyQuery` (`loadHistory(query:)`).
+    public internal(set) var historyEntries: [HistoryItem] = []
+    public internal(set) var historyQuery = ""
+    /// The Add Bookmark sheet (Command-D, the toolbar button), nil while it is closed.
+    public var addBookmarkDraft: AddBookmarkDraft? = nil
+    public internal(set) var history: [HistoryItem] = []
+    /// The download list (running, paused and ended downloads), newest first.
+    public var downloads: [DownloadItem] { downloadsController.items }
     /// The Playlist's videos.
     public private(set) var playlist: [PlaylistItem] = []
     /// The Reading List, newest first.
@@ -134,6 +155,12 @@ public final class BrowserModel {
     public var autofill: AutofillController? = nil
     /// The last error from the core, shown in the window (nil when everything worked).
     public var errorMessage: String? = nil
+    /// The page view animates the next switch between the start page and the tab's page
+    /// (Back, Forward, the edge swipe); it clears this when it has.
+    public var homeSwitchAnimated = false
+    /// How far (points) the finger has pulled the page to the right in the edge swipe back to
+    /// the start page; 0 when no swipe is under way.
+    public var homeSwipeOffset: CGFloat = 0
     /// Goes up each time something asks for the address field (the "focus address bar"
     /// shortcut); the field takes the focus when it changes.
     public private(set) var addressFocusRequest = 0
@@ -144,8 +171,11 @@ public final class BrowserModel {
     public var barsMinimized = false
     /// Goes up each time something asks the shown page to scroll down (`--scroll-demo`).
     public private(set) var scrollDemoRequest = 0
-    /// Where the scroll direction last turned (the bars change after `ScrollMetrics.distance`).
-    @ObservationIgnored private var scrollAnchor: CGFloat = 0
+    /// How far the iPhone's bottom bar covers the pages (points above the safe area): web pages
+    /// extend under it and scroll their last lines clear of it.
+    public private(set) var bottomObscuredInset: CGFloat = 0
+    /// The scroll rule behind `barsMinimized` (`layout.phone_bar_*`).
+    @ObservationIgnored private var scrollTracker = BarScrollTracker()
     /// `tabs.show_audio_indicator` (the desktop's key): tabs show a speaker while they play
     /// audio or are muted.
     public var showsAudioIndicator = true
@@ -180,11 +210,28 @@ public final class BrowserModel {
     public let profile: AxionProfile?
     /// The start page's settings, wallpaper and top sites, shared by every start page tab of the
     /// window (`StartPage`).
-    @ObservationIgnored public private(set) lazy var startPage = StartPageStore(profile: profile)
+    @ObservationIgnored public private(set) lazy var startPage = StartPageStore(profile: profile, shields: shields)
+    /// Shields of the profile (the same for every window of it): content blocker lists per site
+    /// level, the page counters, the lifetime numbers.
+    @ObservationIgnored public let shields: ShieldsController
+    /// The profile's downloads (the same for every window of it): the list with progress, and
+    /// what pause, resume, cancel and retry do.
+    @ObservationIgnored public let downloadsController: DownloadsController
+    /// The settings the web views follow and every site's own choices (Website Settings).
+    @ObservationIgnored public let appleSettings: AppleSettingsController
+    /// A window a page asked for that was blocked (the notice offers to open it).
+    public var blockedPopup: BlockedPopup? = nil
+    /// The Website Settings sheet is open (the Mac's View menu, the iPhone's More sheet).
+    public var showsWebsiteSettings = false
     /// The search URL (`general.search_url`; `{}` is the query).
     public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
     private let makeHost: @MainActor () -> any PageHost
+    /// Makes the host of a private tab (its own non-persistent website data).
+    private let makePrivateHost: @MainActor () -> any PageHost
+    /// The web views' data stores: one persistent store per account for normal tabs, one
+    /// non-persistent store per private session (see `WebsiteDataManager`).
+    public let websiteData: WebsiteDataManager
 
     /// Pictures of the tabs' pages for the tab overview, by tab (JPEG-backed images, so they
     /// stay small in memory). Only while `capturesThumbnails` is on.
@@ -211,15 +258,42 @@ public final class BrowserModel {
     /// How often the background pass tried a tab (a page that never draws is given up on).
     @ObservationIgnored private var backgroundAttempts: [UUID: Int] = [:]
 
-    /// `profile` is nil when it could not be opened (`errorMessage` says why).
+    /// `profile` is nil when it could not be opened (`errorMessage` says why). `makeHost` /
+    /// `makePrivateHost` replace the WebKit hosts (tests); without `makePrivateHost`, private
+    /// tabs use `makeHost` too.
     public init(
         profile: AxionProfile?, searchTemplate: String = AddressInput.defaultSearchTemplate,
-        makeHost: @escaping @MainActor () -> any PageHost = { WebKitPageHost() }
+        makeHost: (@MainActor () -> any PageHost)? = nil,
+        makePrivateHost: (@MainActor () -> any PageHost)? = nil
     ) {
         self.profile = profile
         self.searchTemplate = searchTemplate
-        self.makeHost = makeHost
+        let shields = ShieldsController.controller(for: profile)
+        self.shields = shields
+        let downloads = DownloadsController.controller(for: profile)
+        downloadsController = downloads
+        let appearance = AppleSettingsController.controller(for: profile)
+        appleSettings = appearance
+        let data = WebsiteDataManager(profileDirectory: profile?.profileDirectory)
+        websiteData = data
+        let normalFactory: @MainActor () -> any PageHost =
+            makeHost ?? {
+                WebKitPageHost(
+                    dataStore: data.normalStore, shields: shields, downloads: downloads, appearance: appearance)
+            }
+        let privateFactory: @MainActor () -> any PageHost =
+            makePrivateHost ?? makeHost ?? {
+                WebKitPageHost(
+                    dataStore: data.privateSessionStore, shields: shields, downloads: downloads,
+                    appearance: appearance)
+            }
+        self.makeHost = normalFactory
+        self.makePrivateHost = privateFactory
+        downloads.onShowDownloads = { [weak self] in self?.requestedPanel = .downloads }
+        downloads.onError = { [weak self] message in self?.errorMessage = message }
         thumbnailFiles?.prune()
+        // Only the real page hosts use Shields (tests bring their own hosts and stay offline).
+        if makeHost == nil { shields.start() }
         newTab()
         reloadLibrary()
     }
@@ -251,7 +325,7 @@ public final class BrowserModel {
         tabs.append(tab)
         setSelection(tab.id)
         if let url {
-            open(url)
+            open(url, fromStartPage: false)
         } else {
             syncAddress()
         }
@@ -267,8 +341,9 @@ public final class BrowserModel {
 
     private func setSelection(_ id: UUID) {
         if selectedTabID != id {
-            barsMinimized = false
-            scrollAnchor = 0
+            resetBarScroll()
+            homeSwitchAnimated = false
+            homeSwipeOffset = 0
             // The page that is switched away from is still drawn: picture it now.
             if let previous = selectedTabID { captureThumbnail(of: previous) }
             if backgroundRenderTab == id { backgroundRenderTab = nil }
@@ -324,12 +399,36 @@ public final class BrowserModel {
         newTab()
     }
 
+    /// A link of a page's context menu in a new tab of the same set: shown, or loading in the
+    /// background (the tab that asked stays selected).
+    private func openLink(_ url: URL, from id: UUID, background: Bool) {
+        guard let openerTab = tabs.first(where: { $0.id == id }) else { return }
+        let tab = BrowserTab(tabSet: openerTab.tabSet)
+        tabs.append(tab)
+        if background {
+            guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            tabs[index].page.url = url
+            host(for: tab.id).load(url)
+            sessionChanged()
+        } else {
+            setSelection(tab.id)
+            open(url, fromStartPage: false)
+        }
+    }
+
+    /// Stops a tab's host and drops it (open dialogs are answered first).
+    private func discardHost(of id: UUID) {
+        guard let host = hosts[id] else { return }
+        host.stopLoading()
+        (host as? any PageUIHost)?.tearDown()
+        hosts[id] = nil
+    }
+
     public func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let set = tabs[index].tabSet
         if set != .privateTabs, let url = tabs[index].page.url { closedTabs.append(url) }
-        hosts[id]?.stopLoading()
-        hosts[id] = nil
+        discardHost(of: id)
         autofill?.forget(tab: id.uuidString)
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
@@ -338,6 +437,8 @@ public final class BrowserModel {
         tabs.remove(at: index)
         sessionChanged()
         if selectedInSet[set] == id { selectedInSet[set] = nil }
+        // The last private tab ends the private session: its cookies and storage go with it.
+        if set == .privateTabs, !tabs.contains(where: { $0.isPrivate }) { websiteData.resetPrivateSession() }
         let left = members(of: set)
         if left.isEmpty {
             // An empty group goes away; the last private tab ends private browsing.
@@ -508,12 +609,19 @@ public final class BrowserModel {
 
     private func host(for id: UUID) -> any PageHost {
         if let existing = hosts[id] { return existing }
-        let created = makeHost()
+        let isPrivateTab = tabs.first(where: { $0.id == id })?.isPrivate == true
+        let created = isPrivateTab ? makePrivateHost() : makeHost()
         if let web = created as? WebKitPageHost, let autofill {
             web.autofillTab = id.uuidString
             web.autofill = autofill
         }
         if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
+        if let ui = created as? any PageUIHost {
+            ui.onCloseRequest = { [weak self] in self?.close(id) }
+            ui.onOpenInNewTab = { [weak self] url, background in
+                self?.openLink(url, from: id, background: background)
+            }
+        }
         created.onChange = { [weak self] state, finished in
             self?.pageChanged(id, state: state, finished: finished)
         }
@@ -522,6 +630,15 @@ public final class BrowserModel {
             self.pageScrolled(to: offset)
             // Pictured again once the scrolling has stopped.
             self.scheduleThumbnail(of: id)
+        }
+        created.setObscuredBottom(bottomObscuredInset)
+        if let opening = created as? any WindowOpeningHost {
+            opening.onOpenWindow = { [weak self] url, opener in
+                self?.pageOpenedWindow(url, from: id, opener: opener)
+            }
+            opening.onBlockedPopup = { [weak self] url, opener in
+                self?.pageBlockedPopup(url, opener: opener)
+            }
         }
         hosts[id] = created
         return created
@@ -535,6 +652,10 @@ public final class BrowserModel {
         page.isPlayingAudio = state.isPlayingAudio || demoAudibleTabs.contains(id)
         let before = tabs[index].page
         tabs[index].page = page
+        // Another address, or a page that starts loading: the bar expands.
+        if id == selectedTabID, before.url != page.url || (!before.isLoading && page.isLoading) {
+            resetBarScroll()
+        }
         if finished || before.url != page.url || before.title != page.title {
             sessionChanged()
         }
@@ -596,6 +717,24 @@ public final class BrowserModel {
         if let id = selectedTabID { captureThumbnail(of: id) }
     }
 
+    /// A sharp picture of the shown page, `width` points wide, for the overview's zoom into the
+    /// tab's card (nil: the start page, or a page that is not drawn).
+    public func captureHero(width: CGFloat, completion: @escaping @MainActor (PlatformImage?) -> Void) {
+        guard let id = selectedTabID, let tab = selectedTab, !tab.isStartPage, let host = hosts[id] else {
+            completion(nil)
+            return
+        }
+        host.takeSnapshot(width: width, completion: completion)
+    }
+
+    #if os(iOS)
+        /// Where the shown page's view is in the window (nil: no page view is on screen).
+        public func pageFrameInWindow() -> CGRect? {
+            guard let id = selectedTabID, let view = hosts[id]?.view, view.window != nil else { return nil }
+            return view.convert(view.bounds, to: nil)
+        }
+    #endif
+
     /// Waits (at most `timeout`) until every tab that shows a page has a picture taken in this
     /// launch (`--load-all-tabs`); returns how many have one, of how many.
     public func waitForThumbnails(timeout: Duration) async -> (ready: Int, total: Int) {
@@ -648,13 +787,24 @@ public final class BrowserModel {
     /// Keeps a picture as JPEG (small in memory); a non-private tab's also goes to disk, named
     /// after the page's address, so a relaunch shows it at once.
     private func storeThumbnail(_ image: PlatformImage?, of id: UUID, url: URL) {
-        guard let image, let tab = tabs.first(where: { $0.id == id }), tab.page.url == url,
-            let jpeg = Self.jpegData(image, quality: ThumbnailMetrics.jpegQuality),
-            let compact = PlatformImage(data: jpeg)
-        else { return }
+        guard let image, let tab = tabs.first(where: { $0.id == id }), tab.page.url == url else { return }
+        let isPrivate = tab.isPrivate
+        // The JPEG round trip runs off the main thread: it used to run while the tab overview
+        // zoomed open and made that animation drop frames.
+        Task.detached(priority: .utility) { [weak self] in
+            guard let jpeg = Self.jpegData(image, quality: ThumbnailMetrics.jpegQuality),
+                let compact = PlatformImage(data: jpeg)
+            else { return }
+            await self?.publishThumbnail(compact, jpeg: jpeg, of: id, url: url, isPrivate: isPrivate)
+        }
+    }
+
+    /// The main-thread end of `storeThumbnail`: keeps the encoded picture and writes its file.
+    private func publishThumbnail(_ compact: PlatformImage, jpeg: Data, of id: UUID, url: URL, isPrivate: Bool) {
+        guard let tab = tabs.first(where: { $0.id == id }), tab.page.url == url else { return }
         thumbnails[id] = compact
         freshThumbnails.insert(id)
-        guard !tab.isPrivate, let files = thumbnailFiles, let name = ThumbnailKey.fileName(for: url) else { return }
+        guard !isPrivate, let files = thumbnailFiles, let name = ThumbnailKey.fileName(for: url) else { return }
         if let old = thumbnailFileOfTab[id], old != name { removeThumbnailFile(old, except: id) }
         files.write(jpeg, as: name)
         thumbnailFileOfTab[id] = name
@@ -687,7 +837,7 @@ public final class BrowserModel {
         if !shared { thumbnailFiles?.remove(name) }
     }
 
-    private static func jpegData(_ image: PlatformImage, quality: CGFloat) -> Data? {
+    private nonisolated static func jpegData(_ image: PlatformImage, quality: CGFloat) -> Data? {
         #if os(macOS)
             guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else {
                 return nil
@@ -782,36 +932,30 @@ public final class BrowserModel {
 
     // MARK: Scrolling
 
-    private enum ScrollMetrics {
-        /// Near the top of a page the bars always show.
-        static let topZone: CGFloat = 44
-        /// How far a page must scroll in one direction before the bars change.
-        static let distance: CGFloat = 24
+    /// Tells every page how far the bottom bar covers it (0 where the bar is not over the page).
+    public func setBottomObscuredInset(_ inset: CGFloat) {
+        guard abs(inset - bottomObscuredInset) > 0.5 else { return }
+        bottomObscuredInset = inset
+        for host in hosts.values { host.setObscuredBottom(inset) }
     }
 
     /// The shown page (or the start page) scrolled to `offset` points from its top: scrolling
     /// down minimizes the bars, scrolling up or reaching the top shows them again.
     public func pageScrolled(to offset: CGFloat) {
-        if offset <= ScrollMetrics.topZone {
-            if barsMinimized { barsMinimized = false }
-            scrollAnchor = offset
-            return
-        }
-        if barsMinimized {
-            if offset < scrollAnchor - ScrollMetrics.distance {
-                barsMinimized = false
-                scrollAnchor = offset
-            } else if offset > scrollAnchor {
-                scrollAnchor = offset
-            }
-        } else {
-            if offset > scrollAnchor + ScrollMetrics.distance {
-                barsMinimized = true
-                scrollAnchor = offset
-            } else if offset < scrollAnchor {
-                scrollAnchor = offset
-            }
-        }
+        guard scrollTracker.update(offset: offset, options: addressBar.barScroll) else { return }
+        barsMinimized = scrollTracker.isMinimized
+    }
+
+    /// Brings the minimized bar back (a tap on its capsule, the field being edited).
+    public func expandBars() {
+        scrollTracker.expand()
+        barsMinimized = false
+    }
+
+    /// A new page or tab: the bar is expanded and counts the scrolling from the top again.
+    public func resetBarScroll() {
+        scrollTracker.reset()
+        barsMinimized = false
     }
 
     /// Scrolls the shown page down by most of a screen (`--scroll-demo`).
@@ -822,9 +966,29 @@ public final class BrowserModel {
 
     // MARK: Navigation
 
+    /// Opens `url` in the selected tab. From the start page this begins the tab's history there:
+    /// Back from the page returns to the start page (`startsAtHome`).
     public func open(_ url: URL) {
+        open(url, fromStartPage: true)
+    }
+
+    /// `fromStartPage` false (a tab made for the address) leaves no start page behind the page.
+    private func open(_ url: URL, fromStartPage: Bool) {
         if selectedTabID == nil { newTab() }
         guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if fromStartPage, tabs[index].isStartPage {
+            // A page opened from the start page starts a new history there: the page that waited
+            // behind the start page (and its forward list) goes.
+            if tabs[index].showsHome {
+                hosts[id]?.stopLoading()
+                hosts[id] = nil
+                dropThumbnail(of: id)
+                demoAudibleTabs.remove(id)
+                tabs[index].page = PageState(isMuted: tabs[index].page.isMuted)
+                tabs[index].showsHome = false
+            }
+            tabs[index].startsAtHome = true
+        }
         tabs[index].page.url = url
         isEditingAddress = false
         addressTyped = false
@@ -837,8 +1001,20 @@ public final class BrowserModel {
         scheduleBackgroundThumbnails()
     }
 
-    /// Opens what the address field holds (an address or a search).
+    /// Opens what the address field holds (an address or a search). A keyword of a search
+    /// engine (`preferences.search_engines.keywords`) before the query searches that engine.
     public func submitAddress() {
+        if appleSettings.settings.searchKeywords,
+            let address = SearchKeyword.address(for: addressText, engines: appleSettings.searchEngines),
+            let url = URL(string: address)
+        {
+            let query = addressText.trimmingCharacters(in: .whitespaces)
+            if let space = query.firstIndex(of: " ") {
+                rememberSearch(query[query.index(after: space)...].trimmingCharacters(in: .whitespaces))
+            }
+            open(url)
+            return
+        }
         guard let input = AddressInput.parse(addressText),
             let url = input.destination(searchTemplate: searchTemplate)
         else { return }
@@ -846,15 +1022,154 @@ public final class BrowserModel {
         open(url)
     }
 
+    // MARK: Windows pages open
+
+    /// A page opened a window (a link with `target=_blank`, `window.open` after a click): a new tab
+    /// next to the page's own. `tabs.open_links_in_background` leaves the shown tab selected.
+    private func pageOpenedWindow(_ url: URL, from id: UUID, opener: URL?) {
+        guard let openerTab = tabs.first(where: { $0.id == id }) else { return }
+        blockedPopup = nil
+        let tab = BrowserTab(tabSet: openerTab.tabSet)
+        tabs.append(tab)
+        let background = appleSettings.settings.opensLinksInBackground && id == selectedTabID
+        if background {
+            guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            tabs[index].page.url = url
+            host(for: tab.id).load(url)
+            sessionChanged()
+        } else {
+            setSelection(tab.id)
+            open(url, fromStartPage: false)
+        }
+    }
+
+    /// A page asked for a window that the site's choice or Shields refused: the notice offers it.
+    private func pageBlockedPopup(_ url: URL, opener: URL?) {
+        guard let site = opener.flatMap({ SiteHost.key(of: $0.absoluteString) }) ?? url.host else { return }
+        blockedPopup = BlockedPopup(site: site, url: url)
+    }
+
+    /// The notice's "Open": opens the window this once.
+    public func openBlockedPopup() {
+        guard let popup = blockedPopup else { return }
+        blockedPopup = nil
+        newTab(url: popup.url)
+    }
+
+    /// The notice's "Always Allow": the site's pop-ups are allowed from now on, and this one opens.
+    public func allowBlockedPopupsForSite() {
+        guard let popup = blockedPopup else { return }
+        appleSettings.setChoice(SiteSettingKey.popups, .allow, site: popup.site)
+        openBlockedPopup()
+    }
+
+    public func dismissBlockedPopup() {
+        blockedPopup = nil
+    }
+
+    // MARK: Website Settings
+
+    /// The selected page's site key (`example.com`); nil on the start page and pages without a host.
+    public var websiteSettingsSite: String? {
+        guard let tab = selectedTab, !tab.isStartPage, let url = tab.page.url else { return nil }
+        return SiteHost.key(of: url.absoluteString)
+    }
+
+    /// The selected page's origin (`https://example.com`), where permissions are remembered.
+    public var websiteSettingsOrigin: String? {
+        guard let tab = selectedTab, !tab.isStartPage, let url = tab.page.url else { return nil }
+        return SiteHost.origin(of: url.absoluteString)
+    }
+
+    /// A choice of the Website Settings sheet changed: the page loads again when it needs to
+    /// for the choice to show (JavaScript, images, cookies, the desktop site).
+    public func websiteSettingNeedsReload() {
+        selectedHost?.reload()
+    }
+
+    /// Settings were saved: the web views follow them. (Called next to `shields.settingsChanged()`.)
+    public func appleSettingsChanged() {
+        appleSettings.reload()
+    }
+
     public func open(_ result: SearchResult) {
         if let url = URL(string: result.url) { open(url) }
     }
 
-    public func goBack() { selectedHost?.goBack() }
-    public func goForward() { selectedHost?.goForward() }
+    /// Back: the page's previous entry; from the first page of a tab that began on the start
+    /// page, the start page (the page stays loaded behind it, so Forward returns to it).
+    public func goBack() {
+        guard let tab = selectedTab, !tab.showsHome else { return }
+        if !tab.page.canGoBack, tab.startsAtHome, tab.page.url != nil {
+            goHome(animated: true)
+        } else {
+            selectedHost?.goBack()
+        }
+    }
 
-    public var canGoBack: Bool { selectedTab?.page.canGoBack == true }
-    public var canGoForward: Bool { selectedTab?.page.canGoForward == true }
+    /// Forward: from the start page back to the page behind it, else the page's next entry.
+    public func goForward() {
+        guard let tab = selectedTab else { return }
+        if tab.showsHome {
+            leaveHome(animated: true)
+        } else {
+            selectedHost?.goForward()
+        }
+    }
+
+    public var canGoBack: Bool {
+        guard let tab = selectedTab, !tab.showsHome else { return false }
+        return tab.page.canGoBack || (tab.startsAtHome && tab.page.url != nil)
+    }
+
+    public var canGoForward: Bool {
+        guard let tab = selectedTab else { return false }
+        return tab.showsHome || tab.page.canGoForward
+    }
+
+    /// The left-edge swipe on the iPhone can return to the start page: Back would do so and
+    /// WebKit's own back gesture has nothing to go back to.
+    public var canSwipeBackToHome: Bool {
+        guard let tab = selectedTab, !tab.showsHome, tab.startsAtHome, tab.page.url != nil else { return false }
+        return !tab.page.canGoBack
+    }
+
+    /// Shows the start page over the selected tab's page, which stays loaded.
+    /// `animated`: the page view slides the page away (`BrowserPageView`).
+    public func goHome(animated: Bool = false) {
+        guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }),
+            tabs[index].startsAtHome, !tabs[index].showsHome, tabs[index].page.url != nil
+        else { return }
+        tabs[index].showsHome = true
+        homeSwitchAnimated = animated
+        isEditingAddress = false
+        addressTyped = false
+        suggestions = []
+        resetBarScroll()
+        syncAddress()
+        sessionChanged()
+    }
+
+    /// Shows the page that waits behind the start page again.
+    public func leaveHome(animated: Bool = false) {
+        guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }), tabs[index].showsHome
+        else { return }
+        tabs[index].showsHome = false
+        homeSwitchAnimated = animated
+        resetBarScroll()
+        syncAddress()
+        sessionChanged()
+    }
+
+    /// The tabs' start page links, for the saved session (`TabStateArchive`); private tabs and
+    /// tabs without a page are left out.
+    public func homeMarks() -> [UUID: HomeMark] {
+        var marks: [UUID: HomeMark] = [:]
+        for tab in tabs where tab.startsAtHome && !tab.isPrivate && tab.page.url != nil {
+            marks[tab.id] = HomeMark(startsAtHome: true, showsHome: tab.showsHome)
+        }
+        return marks
+    }
     /// A page is shown (the start page has nothing to reload).
     public var canReload: Bool { selectedTab?.isStartPage == false }
     public var isLoading: Bool { selectedTab?.page.isLoading == true }
@@ -876,8 +1191,7 @@ public final class BrowserModel {
     /// Back to the start page in the selected tab (a fresh tab replaces it).
     public func showStartPage() {
         guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        hosts[id]?.stopLoading()
-        hosts[id] = nil
+        discardHost(of: id)
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
         unloaded[id] = nil
@@ -891,7 +1205,7 @@ public final class BrowserModel {
 
     /// The field shows the page address while not editing.
     public func syncAddress() {
-        addressText = selectedTab?.page.url?.absoluteString ?? ""
+        addressText = selectedTab.flatMap { $0.showsHome ? nil : $0.page.url }?.absoluteString ?? ""
     }
 
     // MARK: Search and library
@@ -922,9 +1236,10 @@ public final class BrowserModel {
     public func reloadLibrary() {
         guard let profile else { return }
         do {
-            bookmarks = try profile.bookmarks()
+            try refreshBookmarks(profile)
             history = try profile.recentHistory(limit: 50)
-            downloads = try profile.downloads()
+            downloadsController.reload()
+            historyEntries = try profile.historyByDay(query: historyQuery)
             playlist = try profile.playlist()
             readingList = try profile.readingList()
             loadRecentSearches()
@@ -933,25 +1248,15 @@ public final class BrowserModel {
         }
     }
 
+    /// Removes an entry from the download list (a running one is cancelled first; a finished
+    /// download's file stays).
     public func removeDownload(_ download: DownloadItem) {
-        guard let profile else { return }
-        do {
-            try profile.removeDownload(id: download.id)
-            downloads = try profile.downloads()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        downloadsController.remove(download.id)
     }
 
-    /// Empties the download list (the files stay).
+    /// Empties the download list of its ended entries (the files stay).
     public func clearDownloads() {
-        guard let profile else { return }
-        do {
-            try profile.clearDownloads()
-            downloads = try profile.downloads()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        downloadsController.clearEnded()
     }
 
     public func removePlaylistItem(_ item: PlaylistItem) {
@@ -1025,7 +1330,9 @@ public final class BrowserModel {
         return bookmarks.contains { $0.url == url }
     }
 
-    /// Adds the selected page to the bookmarks, or removes it when it is already there.
+    /// Adds the selected page to the bookmarks (in Favourites), or removes it when it is already
+    /// there. The toolbar, the menus and Command-D use `beginAddBookmark()` (the sheet with the
+    /// folder picker) instead.
     public func toggleBookmark() {
         guard let profile, let page = selectedTab?.page, let url = page.url?.absoluteString else { return }
         do {
@@ -1033,6 +1340,26 @@ public final class BrowserModel {
                 try profile.removeBookmark(id: existing.id)
             } else {
                 try profile.addBookmark(url: url, title: page.title)
+            }
+            try refreshBookmarks(profile)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// The addresses of `tabs` that show a page (the start page has none), in order.
+    public func links(of tabs: [BrowserTab]) -> [URL] {
+        tabs.compactMap { $0.isStartPage ? nil : $0.page.url }
+    }
+
+    /// Bookmarks every page of `tabs` that is not bookmarked yet.
+    public func addBookmarks(for tabs: [BrowserTab]) {
+        guard let profile else { return }
+        do {
+            let known = Set(bookmarks.map(\.url))
+            for tab in tabs where !tab.isStartPage {
+                guard let url = tab.page.url?.absoluteString, !known.contains(url) else { continue }
+                _ = try profile.addBookmark(url: url, title: tab.page.title)
             }
             bookmarks = try profile.bookmarks()
         } catch {
@@ -1044,7 +1371,7 @@ public final class BrowserModel {
         guard let profile else { return }
         do {
             try profile.removeBookmark(id: bookmark.id)
-            bookmarks = try profile.bookmarks()
+            try refreshBookmarks(profile)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1109,7 +1436,12 @@ public final class BrowserModel {
                     url: url, title: url == nil ? "" : saved.title,
                     canGoBack: !history.isEmpty && historyIndex > 0,
                     canGoForward: !history.isEmpty && historyIndex < history.count - 1)
-                restoredTabs.append(BrowserTab(id: tabID, page: page, tabSet: set, isPinned: saved.isPinned))
+                var restoredTab = BrowserTab(id: tabID, page: page, tabSet: set, isPinned: saved.isPinned)
+                if url != nil, let mark = tabStates?.homeMark(of: tabID), mark.startsAtHome {
+                    restoredTab.startsAtHome = true
+                    restoredTab.showsHome = mark.showsHome
+                }
+                restoredTabs.append(restoredTab)
                 if let url {
                     restoredUnloaded[tabID] = UnloadedTab(url: url, history: history, historyIndex: historyIndex)
                 }
@@ -1212,7 +1544,7 @@ public final class BrowserModel {
     /// WebKit's state of every loaded tab that is not private, by tab (for `TabStateArchive`).
     public func archivedTabStates() -> [UUID: Data] {
         var states: [UUID: Data] = [:]
-        for tab in tabs where !tab.isPrivate && !tab.isStartPage && unloaded[tab.id] == nil {
+        for tab in tabs where !tab.isPrivate && tab.page.url != nil && unloaded[tab.id] == nil {
             if let data = hosts[tab.id]?.archivedState() { states[tab.id] = data }
         }
         return states

@@ -6,10 +6,13 @@
 //! thread while the UI changes per-site levels. Decisions take the *page* URL (the tab's
 //! top-level page), because levels are per site.
 
+pub mod cosmetic;
+pub mod debounce;
 mod lists;
 mod resources;
 pub mod site;
 pub mod tracking;
+pub mod webkit;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -38,6 +41,9 @@ pub struct Settings {
     pub block_popups: bool,
     pub block_redirects: bool,
     pub strip_tracking_parameters: bool,
+    /// Skip known tracking redirectors (`https://l.facebook.com/l.php?u=...`): go to the address
+    /// they point at.
+    pub debounce_redirects: bool,
     pub block_third_party_cookies: bool,
     /// Hosts (and their subdomains) that may always get cookies, even as a third party.
     pub sign_in_hosts: Vec<String>,
@@ -56,6 +62,7 @@ impl Default for Settings {
             block_popups: true,
             block_redirects: true,
             strip_tracking_parameters: true,
+            debounce_redirects: true,
             block_third_party_cookies: true,
             sign_in_hosts: Vec::new(),
             lists: Vec::new(),
@@ -154,6 +161,7 @@ pub struct Shields {
     status: Mutex<UpdateStatus>,
     engines: RwLock<Arc<lists::Engines>>,
     ready: AtomicBool,
+    #[cfg_attr(not(feature = "download"), allow(dead_code))]
     updating: AtomicBool,
     settings: RwLock<Settings>,
     /// Per-site levels, keyed by [`site::host`].
@@ -176,8 +184,23 @@ impl Shields {
             sites: RwLock::new(HashMap::new()),
             cache,
         });
+        #[cfg(feature = "download")]
         shields.update_if_stale();
         shields
+    }
+
+    /// A Shields over engines compiled elsewhere, caching in `dir` (the Apple export, which
+    /// downloads the lists itself).
+    pub(crate) fn with_engines(engines: lists::Engines, settings: Settings, dir: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(UpdateStatus::Idle),
+            engines: RwLock::new(Arc::new(engines)),
+            ready: AtomicBool::new(true),
+            updating: AtomicBool::new(false),
+            settings: RwLock::new(settings),
+            sites: RwLock::new(HashMap::new()),
+            cache: lists::ListCache::new(dir),
+        })
     }
 
     /// A Shields with these filter rules and no cache, for tests.
@@ -200,6 +223,7 @@ impl Shields {
     }
 
     /// Starts a background download when the lists are missing, stale or changed.
+    #[cfg(feature = "download")]
     pub fn update_if_stale(self: &Arc<Self>) {
         let (lists, interval) = {
             let s = read(&self.settings);
@@ -212,6 +236,7 @@ impl Shields {
     }
 
     /// Downloads the lists again in the background, unless an update is already running.
+    #[cfg(feature = "download")]
     pub fn update_now(self: &Arc<Self>) {
         if self.updating.swap(true, Ordering::AcqRel) {
             return;
@@ -229,6 +254,7 @@ impl Shields {
     }
 
     /// The update itself (on its thread): ends in `Done` or `Failed`.
+    #[cfg(feature = "download")]
     fn run_update(&self) {
         let lists = read(&self.settings).lists.clone();
         let resources_url = read(&self.settings).resources_url.clone();
@@ -271,8 +297,10 @@ impl Shields {
     }
 
     pub fn set_settings(self: &Arc<Self>, settings: Settings) {
+        #[cfg(feature = "download")]
         let lists_changed = read(&self.settings).lists != settings.lists;
         *write(&self.settings) = settings;
+        #[cfg(feature = "download")]
         if lists_changed {
             self.update_if_stale();
         }
@@ -320,20 +348,39 @@ impl Shields {
     /// Decides one network request from a page (any thread).
     pub fn check_request(&self, url: &str, page_url: &str, kind: ResourceKind) -> Verdict {
         let page_url = if page_url.is_empty() { url } else { page_url };
+        self.check_request_from(url, page_url, page_url, kind)
+    }
+
+    /// Like [`Shields::check_request`] for a request made by the frame at `frame_url` of the
+    /// tab showing `page_url`: the frame decides what is third-party, the page's site the level.
+    pub fn check_request_from(
+        &self,
+        url: &str,
+        frame_url: &str,
+        page_url: &str,
+        kind: ResourceKind,
+    ) -> Verdict {
+        let page_url = if page_url.is_empty() { url } else { page_url };
+        let frame_url = if frame_url.is_empty() { page_url } else { frame_url };
         let level = self.level(page_url);
         if level == Level::Off {
             return Verdict::Allow;
         }
         if kind == ResourceKind::Document {
-            // Whether to load the page at all is decided in `allow_navigation`.
-            return match read(&self.settings).strip_tracking_parameters {
-                true => {
-                    tracking::strip(url, level == Level::Aggressive).map_or(Verdict::Allow, Verdict::Rewrite)
-                }
-                false => Verdict::Allow,
+            // Whether to load the page at all is decided in `allow_navigation`. What is
+            // rewritten: a tracking redirector's target, then the tracking parameters.
+            let (debounce, strip) = {
+                let settings = read(&self.settings);
+                (settings.debounce_redirects, settings.strip_tracking_parameters)
             };
+            let debounced = if debounce { debounce::target(url) } else { None };
+            let base = debounced.as_deref().unwrap_or(url);
+            if strip && let Some(clean) = tracking::strip(base, level == Level::Aggressive) {
+                return Verdict::Rewrite(clean);
+            }
+            return debounced.map_or(Verdict::Allow, Verdict::Rewrite);
         }
-        let Ok(request) = adblock::request::Request::new(url, page_url, kind.as_str(), "GET") else {
+        let Ok(request) = adblock::request::Request::new(url, frame_url, kind.as_str(), "GET") else {
             return Verdict::Allow;
         };
         let result = self.engines().network.check_network_request(&request);
@@ -349,6 +396,17 @@ impl Shields {
             };
         }
         result.rewritten_url.map_or(Verdict::Allow, Verdict::Rewrite)
+    }
+
+    /// The address a tracking redirector at `url` points at (see [`debounce`]), `None` when
+    /// `url` is none, or Shields or `debounce_redirects` is off. `page_url` is the page the
+    /// link is on, whose site decides the level (empty: `url` itself).
+    pub fn debounce(&self, url: &str, page_url: &str) -> Option<String> {
+        let level_url = if page_url.is_empty() { url } else { page_url };
+        if self.level(level_url) == Level::Off || !read(&self.settings).debounce_redirects {
+            return None;
+        }
+        debounce::target(url)
     }
 
     /// Whether a top-level navigation may happen. Pages may navigate wherever the user
@@ -470,12 +528,18 @@ impl Shields {
             // Scriptlets share a global the uBlock Origin runtime provides; its own scope keeps
             // their helper functions from leaking into the page. Each scriptlet catches its own
             // errors, and so does the whole.
-            script.push_str("try{(function(){const scriptletGlobals={};");
-            script.push_str(&resources.injected_script);
-            script.push_str("\n})()}catch(e){}\n");
+            script.push_str(&wrap_scriptlets(&resources.injected_script));
         }
         Some(script)
     }
+}
+
+/// The scriptlets of `injected_script` in the scope the uBlock Origin runtime expects: it
+/// provides a global the scriptlets share, and its own function scope keeps their helper
+/// functions from leaking into the page. Each scriptlet catches its own errors, and so does the
+/// whole.
+pub(crate) fn wrap_scriptlets(injected_script: &str) -> String {
+    format!("try{{(function(){{const scriptletGlobals={{}};{injected_script}\n}})()}}catch(e){{}}\n")
 }
 
 fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
@@ -521,6 +585,7 @@ mod tests {
         Shields::with_rules(RULES, Settings::default())
     }
 
+    #[cfg(feature = "download")]
     /// A Shields caching in a fresh directory, for these lists, without a background update.
     fn with_lists(name: &str, lists: Vec<String>) -> Arc<Shields> {
         let dir = std::env::temp_dir().join(format!("axion-shields-{name}-{}", std::process::id()));
@@ -532,6 +597,7 @@ mod tests {
         Arc::new(shields)
     }
 
+    #[cfg(feature = "download")]
     /// Serves a list once over HTTP on a local port; the list's address.
     fn serve_once(body: &'static str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -551,6 +617,7 @@ mod tests {
         format!("http://127.0.0.1:{port}/list.txt")
     }
 
+    #[cfg(feature = "download")]
     #[test]
     fn the_update_goes_idle_running_done() {
         let url = serve_once("||ads.example^\n");
@@ -570,6 +637,7 @@ mod tests {
         assert!(!shields.updating.load(Ordering::Acquire));
     }
 
+    #[cfg(feature = "download")]
     #[test]
     fn an_unreachable_list_ends_in_failed_with_its_address() {
         // A port nothing listens on.
@@ -585,6 +653,7 @@ mod tests {
         assert_eq!(shields.updated_at(), None);
     }
 
+    #[cfg(feature = "download")]
     #[test]
     fn update_now_while_one_runs_starts_no_second_job() {
         let shields = with_lists("twice", vec!["http://127.0.0.1:9/x.txt".into()]);
@@ -592,6 +661,20 @@ mod tests {
         shields.update_now();
         // It returned early: no second job set the status.
         assert_eq!(shields.update_status(), UpdateStatus::Idle);
+    }
+
+    #[test]
+    fn tracking_redirectors_are_skipped_then_cleaned() {
+        let s = shields();
+        let link = "https://l.facebook.com/l.php?u=https%3A%2F%2Fnews.example%2Fa%3Ffbclid%3Dx%26q%3D1";
+        assert_eq!(
+            s.check_request(link, "https://www.facebook.com/", ResourceKind::Document),
+            Verdict::Rewrite("https://news.example/a?q=1".into())
+        );
+        assert_eq!(s.debounce(link, "").as_deref(), Some("https://news.example/a?fbclid=x&q=1"));
+        s.set_settings(Settings { debounce_redirects: false, ..Settings::default() });
+        assert_eq!(s.debounce(link, ""), None);
+        assert_eq!(s.check_request(link, link, ResourceKind::Document), Verdict::Allow);
     }
 
     #[test]

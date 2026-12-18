@@ -125,19 +125,25 @@ impl InputState {
     }
 
     fn flags(&self, m: Modifiers) -> u32 {
-        let mut flags = self.buttons;
-        for (on, flag) in [
-            (m.shift, cef_event_flags_t::EVENTFLAG_SHIFT_DOWN),
-            (m.ctrl, cef_event_flags_t::EVENTFLAG_CONTROL_DOWN),
-            (m.alt, cef_event_flags_t::EVENTFLAG_ALT_DOWN),
-            (m.logo, cef_event_flags_t::EVENTFLAG_COMMAND_DOWN),
-        ] {
-            if on {
-                flags |= flag.0 as u32;
-            }
-        }
-        flags
+        event_flags(self.buttons, m)
     }
+}
+
+/// CEF's event flags: the held buttons (they must be on every move, or Chromium selects no
+/// text while dragging) plus the modifier keys.
+fn event_flags(buttons: u32, m: Modifiers) -> u32 {
+    let mut flags = buttons;
+    for (on, flag) in [
+        (m.shift, cef_event_flags_t::EVENTFLAG_SHIFT_DOWN),
+        (m.ctrl, cef_event_flags_t::EVENTFLAG_CONTROL_DOWN),
+        (m.alt, cef_event_flags_t::EVENTFLAG_ALT_DOWN),
+        (m.logo, cef_event_flags_t::EVENTFLAG_COMMAND_DOWN),
+    ] {
+        if on {
+            flags |= flag.0 as u32;
+        }
+    }
+    flags
 }
 
 fn button_flag(button: MouseButton) -> cef_event_flags_t {
@@ -145,5 +151,37 @@ fn button_flag(button: MouseButton) -> cef_event_flags_t {
         MouseButton::Left => cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON,
         MouseButton::Middle => cef_event_flags_t::EVENTFLAG_MIDDLE_MOUSE_BUTTON,
         MouseButton::Right => cef_event_flags_t::EVENTFLAG_RIGHT_MOUSE_BUTTON,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flag(f: cef_event_flags_t) -> u32 {
+        f.0 as u32
+    }
+
+    #[test]
+    fn held_buttons_are_on_every_event_until_released() {
+        let mut state = InputState::default();
+        state.buttons |= flag(button_flag(MouseButton::Left));
+        assert_eq!(
+            event_flags(state.buttons, Modifiers::default()),
+            flag(cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON)
+        );
+        state.release(MouseButton::Left);
+        assert_eq!(event_flags(state.buttons, Modifiers::default()), 0);
+    }
+
+    #[test]
+    fn modifiers_combine_with_buttons() {
+        let m = Modifiers { shift: true, ctrl: true, ..Default::default() };
+        assert_eq!(
+            event_flags(flag(cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON), m),
+            flag(cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON)
+                | flag(cef_event_flags_t::EVENTFLAG_SHIFT_DOWN)
+                | flag(cef_event_flags_t::EVENTFLAG_CONTROL_DOWN)
+        );
     }
 }

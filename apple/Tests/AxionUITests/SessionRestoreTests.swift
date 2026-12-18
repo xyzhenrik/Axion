@@ -176,6 +176,41 @@ final class SessionRestoreTests: XCTestCase {
         XCTAssertEqual(model.selectedTab?.page.url, url("https://b.example/"))
     }
 
+    func testTheStartPageBehindATabComesBack() throws {
+        var firstIDs: [UUID] = []
+        do {
+            let (model, keeper) = try launch()
+            // Opened from the start page: Back would return there.
+            model.open(url("https://a.example/"))
+            model.newTab(url: url("https://b.example/"))
+            model.select(model.tabs[0].id)
+            firstIDs = model.tabs.map(\.id)
+            keeper.saveNow()
+            // Only the start page state changes: the marks are saved on their own.
+            model.goBack()
+            keeper.saveNow()
+        }
+        hosts = []
+        let (model, _) = try launch()
+        XCTAssertEqual(model.tabs.map(\.id), firstIDs)
+        let a = try XCTUnwrap(model.tabs.first)
+        XCTAssertTrue(a.startsAtHome)
+        XCTAssertTrue(a.showsHome)
+        XCTAssertTrue(a.isStartPage)
+        XCTAssertEqual(a.page.url, url("https://a.example/"))
+        XCTAssertEqual(model.addressText, "")
+        XCTAssertFalse(model.canGoBack)
+        XCTAssertTrue(model.canGoForward)
+        // A tab made for an address has no start page behind it.
+        let b = try XCTUnwrap(model.tabs.last)
+        XCTAssertFalse(b.startsAtHome)
+        // Forward shows the page that restored behind the start page.
+        model.goForward()
+        XCTAssertEqual(model.selectedTab?.isStartPage, false)
+        XCTAssertEqual(model.selectedTab?.page.url, url("https://a.example/"))
+        XCTAssertTrue(model.canGoBack)
+    }
+
     func testTheStoredHistoryIsKeptForTabsThatHaveNotLoaded() throws {
         do {
             let (model, keeper) = try launch()

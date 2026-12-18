@@ -14,12 +14,15 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "download")]
 use adblock::lists::{FilterSet, ParseOptions};
 
 use crate::resources::{self, ResourceInfo};
 
 /// Lists bigger than this are refused (EasyList is ~1.5 MB).
+#[cfg(feature = "download")]
 const MAX_LIST_BYTES: u64 = 32 * 1024 * 1024;
+#[cfg(feature = "download")]
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, thiserror::Error)]
@@ -44,11 +47,23 @@ fn lists_hash(lists: &[String]) -> u64 {
     fnv(lists.iter().flat_map(|l| l.bytes().chain([0])))
 }
 
+/// Where the raw text of the list at `url` is cached under the shields directory `dir`.
+pub(crate) fn list_path(dir: &Path, url: &str) -> PathBuf {
+    dir.join("lists").join(format!("{:016x}.txt", fnv(url.bytes())))
+}
+
+/// The 64-bit hash the cache uses for names and stamps.
+pub(crate) fn hash64(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    fnv(bytes)
+}
+
+#[cfg_attr(not(feature = "download"), allow(dead_code))]
 pub(crate) fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Writes through a temp file so a crash never leaves half a file behind.
+#[cfg_attr(not(feature = "download"), allow(dead_code))]
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
@@ -61,7 +76,7 @@ impl ListCache {
     }
 
     fn list_path(&self, url: &str) -> PathBuf {
-        self.dir.join("lists").join(format!("{:016x}.txt", fnv(url.bytes())))
+        list_path(&self.dir, url)
     }
 
     fn stamp(&self) -> Option<(u64, u64)> {
@@ -97,6 +112,7 @@ impl ListCache {
     }
 
     /// Whether these lists should be downloaded again.
+    #[cfg_attr(not(feature = "download"), allow(dead_code))]
     pub fn is_stale(&self, lists: &[String], max_age: Duration) -> bool {
         match self.stamp() {
             Some((at, hash)) => {
@@ -106,6 +122,7 @@ impl ListCache {
         }
     }
 
+    #[cfg(feature = "download")]
     /// Downloads every list (falling back to the cached copy of any that fails), compiles
     /// them and caches the result.
     ///
@@ -245,6 +262,7 @@ pub(crate) fn popup_rules(list: &str) -> String {
     out
 }
 
+#[cfg(feature = "download")]
 fn download(agent: &ureq::Agent, url: &str) -> Result<String, ureq::Error> {
     agent.get(url).call()?.body_mut().with_config().limit(MAX_LIST_BYTES).read_to_string()
 }

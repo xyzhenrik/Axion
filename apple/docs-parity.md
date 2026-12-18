@@ -1,8 +1,296 @@
-# Apple apps: parity with the Linux browser
+# Apple apps: parity with the desktop browser
 
-What the macOS, iOS and iPadOS apps do compared with the desktop browser. One section per
-feature area; only the password manager is written so far. "Core" means the UI-free Rust crates
-(`axion-vault`, `axion-ffi`); the rules live there once and both frontends use them.
+What the SwiftUI apps (macOS, iOS, iPadOS; WKWebView) do compared with the Linux/Windows browser.
+This file lists differences that come from the platform, not unfinished work.
+
+## Shields
+
+Core: `crates/axion-shields` (`webkit`, `cosmetic`, `debounce` modules) and `crates/axion-ffi`
+(`ShieldsEngine`). Swift: `AxionKit/AxionShields.swift` (wrapper), `AxionUI/ShieldsController.swift`
+(lists, compile, hosts), `ShieldsMessageHandler.swift` (`ShieldsPageSession`: page scripts, message
+handlers, counter, address cleaning), `ShieldsRequestScript.swift`, `ShieldsStatsScript.swift`,
+`ShieldsCosmeticScript.swift`, `ShieldsScripts.swift` (failure reporter), `ShieldsMessages.swift` and
+`ShieldsURLCleaning.swift` (pure logic, tested), `ShieldsLogic.swift`, `ShieldsPanel.swift`,
+`WebKitPageHost.swift`.
+
+Shields on Apple has four layers, like Brave's iOS Shields:
+
+1. **Content blockers** (static, WebKit applies them): the filter lists (`shields.lists`,
+   `shields.update_interval_hours`, downloaded with URLSession into `<profile>/shields/lists/`, the
+   desktop's cache layout) become WebKit rule lists with adblock-rust's converter: `net` (third-party
+   network rules; its last rule in every chunk is Brave's first-party protection: an
+   `ignore-previous-rules` for first-party loads), `net-first-party` (Aggressive only), `cosmetic`
+   (`css-display-none`), `cookies` (`block-cookies`, sign-in hosts excepted) and `mixed-content`
+   (always attached, every level: `make-https` for `http://` subresources of `https://` pages, local
+   addresses excepted; it needs `if-top-url`). At most 150 000 rules per list (the export chunks
+   instead of truncating), named by a hash of their content; `WKContentRuleListStore` compiles them
+   (completion-handler APIs) and a list already compiled under its name is not compiled again, so only
+   changed list texts recompile. A tab has the lists of its site's level (Off: only `mixed-content`);
+   a navigation to a site with another level swaps them in the navigation policy.
+2. **Request blocking from script** (`ShieldsRequestScript`, page world, all frames): `fetch`,
+   asynchronous `XMLHttpRequest`, `navigator.sendBeacon` and `WebSocket` ask the core over a
+   reply message handler before the request goes out; a blocked `fetch` rejects with
+   `TypeError('Load failed')`, a blocked XHR ends with `error`/`loadend`. Answers are cached per page.
+   Messages carry the page's random token (a ring of recent tokens is valid; pages cannot spoof the
+   handler); requests to the page's own host are only asked about on Aggressive.
+3. **Stats** (`ShieldsStatsScript`, isolated world): cross-origin `script`, `img` and `iframe` addresses
+   at load and from a MutationObserver, batched every 500 ms; the core re-checks each address (frame
+   and page aware) and counts those it would block, once per address. Reports of frames whose site
+   (eTLD+1) is neither the tab's nor that of an iframe the page showed are dropped. The old failure
+   reporter (`error` events of `link`, `video`, `object` ...) stays as a second source.
+4. **Cosmetic filtering and scriptlets** (`ShieldsCosmeticScript`): per frame the core gives the
+   selectors to hide, procedural filters (`:has-text`, `:upward`, `:matches-css`, `:xpath` with
+   `:remove`, `:style`, `:remove-attr`, `:remove-class`; this needs adblock-rust's `css-validation`
+   feature, which is now on for the desktop too), the exceptions and the scriptlets. Hiding is one
+   constructed stylesheet (a `<style>` where unsupported); generic hiding is lazy (classes and ids are
+   collected, throttled to 100 ms, the core says which generic selectors matter; above 1000 added
+   nodes the script polls every second). Aggressive also ignores the sites' `$generichide` opt-outs.
+   Scriptlets run in the page world: for the main frame as a user script prepared for the address
+   the tab is about to load (so they run at document start, guarded by the host name), for other
+   frames over `evaluateJavaScript(in:)` right after the frame's script asked (a moment after the
+   document started, so scriptlets that must beat the page's first script can lose the race there).
+   The resources are the embedded uBlock Origin set plus the extra set (`shields.resources_url`,
+   Brave's by default) that the app downloads next to the lists, like the desktop.
+
+Address cleaning of top-level navigations (all done by cancelling and loading the cleaned request with
+the click's Referer kept): tracking redirectors are skipped (`shields.debounce_redirects`, the
+embedded rule set `crates/axion-shields/resources/debounce.json` in Brave's rule shape, only when the
+site eTLD+1 changes; the desktop uses the same rules for document requests), tracking parameters
+are stripped (`shields.strip_tracking_parameters`), and `http://` goes to `https://` first
+(`security.https_mode`, as on the desktop: First falls back to `http://` after `security.https_fallback_s`
+seconds or a connection failure and remembers the host for `security.https_fallback_minutes`; Only does not
+fall back and shows WebKit's error page, there is no interstitial yet; local hosts, IPs and addresses with a
+port are not upgraded).
+
+| Shields key | Apple |
+|---|---|
+| `shields.default_level`, per-site level (profile, same table as the desktop) | works (lists, scripts and cleaning per tab) |
+| `shields.lists`, `shields.update_interval_hours` | works (URLSession download; reconverted when the texts change) |
+| `shields.resources_url` | works (downloaded next to the lists; scriptlets and `$redirect` resources) |
+| `shields.hide_ad_elements` | works: static `css-display-none` rules, cosmetic script, scriptlets |
+| `shields.block_third_party_cookies`, `shields.sign_in_hosts` | works as a `block-cookies` list with exceptions (WebKit's own tracking prevention applies as well) |
+| `shields.strip_tracking_parameters` | works (`utm_` on Aggressive) |
+| `shields.debounce_redirects` | new key (default on); Apple and desktop |
+| `security.https_mode`, `https_fallback_s`, `https_fallback_minutes` | works for top-level navigations |
+| `shields.block_redirects` | partly: see below |
+| `shields.block_popups` | works for windows a page opens (`createWebViewWith`, opened as a tab): `allowPopup` decides unless the site own pop-up choice (Website Settings) says otherwise; see the Settings section below |
+| `shields.page_list_max` | works (hosts kept per page); `popover_list_rows` not used (the panel shows three) |
+| `home.show_stats` | works: the privacy card shows when Shields exists |
+
+Not done (no equivalent setting on the desktop either): fingerprinting protection (farbling) and a
+cookie-blocking script.
+
+### Differences that come from the platform
+
+- **Content blockers are static**: `$important` rules are third-party only on Standard, and whatever
+  adblock-rust's converter cannot express (`$removeparam`, `$csp`, `$badfilter` ordering, entity
+  patterns, regexes WebKit rejects) is dropped from the lists. The script layers above catch part of it
+  (requests made from script, cosmetics), not loads of the page itself (images, scripts in markup).
+- **Async answers**: request blocking costs one message round trip per distinct request (cached); a
+  `sendBeacon` to an address not asked about yet returns `true` and is sent after the answer, and goes out
+  unasked while the page is hidden. Wrapped `fetch`/`XMLHttpRequest` are visible to a page that
+  inspects `fetch.toString()`. A WebSocket to an address not asked about yet connects and is closed
+  when the answer is "blocked".
+- **Cosmetic and scriptlets in subframes** arrive after the document started (see above); the page's
+  main frame is prepared in the navigation policy and runs at document start, unless a redirect changes
+  the host (then it falls back to the late path; IDN hosts compare as WebKit spells them).
+- **Redirect blocking** is decided in `decidePolicyFor` for top-level navigations only. WebKit does not
+  say whether a script navigation followed a click nor whether it was a server redirect, so only link
+  and form activations count as a click: on Aggressive a script-driven cross-site navigation after a
+  click can be refused. Frame-initiator redirects are not checked.
+- A rule list WebKit refuses to compile (too big, an unsupported pattern) is skipped and the others
+  stay: Shields then blocks less, silently. The list files are in `<profile>/shields/webkit/`.
+
+### The blocked counter (honest accuracy)
+
+WebKit gives no callback for content blocker blocks (and the private `_WKContentRuleListAction` is not
+used). The counter is made of: addresses the request script had blocked (certain), cross-origin
+script, image and iframe addresses the core's matcher would block (Brave's way: it counts what the
+lists say, which can include a request WebKit let through because the static list could not express the
+rule), and failed loads of other elements. Each address counts once per page.
+
+This is not exact in either direction: CSS `url()` images, fonts, `<link rel=preload>`, prefetches and
+requests of elements that never enter the document are not seen; a request the matcher would block but
+that failed for another reason counts too.
+
+Totals are the desktop's counter (`shields.blocked_total` in the profile database); bandwidth and time
+saved are the desktop's estimates (50 KiB and 50 ms per blocked request).
+
+## Downloads
+
+Core: `crates/axion-store` (`downloads` table, migration 24) and `crates/axion-ffi` (`library.rs`:
+`downloads`, `beginDownload`, `updateDownload`, `clearDownloads`). Swift: `AxionUI/DownloadsController.swift`,
+`DownloadsLogic.swift`, `DownloadNotifier.swift`, `DownloadsView.swift`, `WebKitPageHost.swift`.
+
+| Key | Apple |
+|---|---|
+| `downloads.directory` | Mac: the folder (empty: Downloads). iOS and iPadOS: ignored, files go to `Documents/Downloads` (visible in the Files app) |
+| `downloads.ask_where_to_save` | Mac: a save panel for each file. iOS and iPadOS: ignored. Note: the shared default is on, so the Mac asks every time until it is switched off |
+| `downloads.save_without_dialog` | desktop only (hidden) |
+| `downloads.open_safe_files` | Mac: images, PDFs, text, audio and video open when done. Not on iOS |
+| `downloads.remove_list_items`, `downloads.list_limit` | applied when the list is read at launch ("on quit" = at the next start) |
+| `downloads.notify_when_finished` | new key (default on): local notification when a download finishes or fails |
+| `downloads.live_activity` | new key (default on, iPhone and iPad only): download progress as a Live Activity on the Lock Screen and in the Dynamic Island; updates only while the app runs. Hidden on the Mac |
+| `downloads.show_site_icons`, `downloads.drag_out`, `downloads.finish_watchdog_seconds` | not used |
+| `pdf.viewer = download` | PDFs are saved instead of shown |
+
+Differences that come from the platform:
+
+- **Pause** only keeps the bytes when the server and WebKit give resume data (`Accept-Ranges`, a
+  validator). Without them Resume starts over. `blob:` and `data:` downloads cannot be retried.
+- WebKit gives no per-download speed: the speed and the time left come from the bytes seen twice a
+  second and are smoothed.
+- A download stops when the app is quit; the list shows it as failed ("Interrupted when Axion quit")
+  and Retry starts it again (a paused one resumes). iOS may also suspend a backgrounded app: downloads
+  continue only while the system keeps the app running (no background `URLSession` yet).
+- The page's `window.open(blobUrl)` and downloads started by `createWebViewWith` pages are not caught
+  (the host opens such windows as plain tabs, which download nothing by themselves).
+
+## Bookmarks and History
+
+Core: `crates/axion-store` (`bookmark_folders.rs`: folder tree, move, order; `delete_history_host`),
+`crates/axion-import` (Netscape HTML reader and writer, reused) and `crates/axion-ffi` (`bookmarks.rs`).
+Swift: `AxionKit/BookmarkTree.swift` (folder paths, tree, move rules, drag ordering),
+`AxionKit/HistoryGrouping.swift` (days, clear ranges, site host), `AxionKit/AxionProfile+Library.swift`
+(wrappers), `AxionUI/BrowserModel+Bookmarks.swift`, `BookmarksView.swift` (panel, Add/Edit sheet, Move to
+sheet), `HistoryView.swift`.
+
+| Desktop (bookmark manager, History sheet) | Apple |
+|---|---|
+| Folders as paths ("Dev / Rust") in `bookmarks.folder_path`, no folder table | same data; create, rename, move, delete (with its bookmarks), nesting. A folder without bookmarks is remembered in the `meta` key `bookmark_folders` (the desktop ignores it) |
+| Top level = "bookmarks bar" | called **Favourites** on Apple; its bookmarks are the start page's "Bookmarks" tiles (the desktop's start page ranks all bookmarks by visits instead) |
+| Edit title, address, folder; the address of another bookmark is refused | Edit sheet (same fields and rule), Add Bookmark sheet with folder picker and "New Folder…"; a page that is bookmarked already opens its edit form |
+| Search | filters title, address and folder (every word) |
+| Order of bookmarks (`position`) | drag a row in front of another or onto a folder (`draggable` / `dropDestination`, Mac and iPad), `onMove` in Edit mode (iPhone), "Move to…" sheet and swipe on every device; a folder cannot go into its own subtree (refused in Swift and in the core) |
+| Export HTML | Netscape HTML through `fileExporter` (Favourites go in the Bookmarks Bar folder); JSON and CSV export stay desktop only |
+| Import HTML / JSON | `fileImporter` (Netscape HTML, Chromium JSON, Firefox backup, Axion JSON), merged by address, summary alert; the file's site icons are not imported |
+| Open all | "Open All in Tabs" on a folder and on Favourites (web pages only, subfolders after the folder's own bookmarks; the first tab is shown) |
+| History by day, search | one row per page and day under Today / Yesterday / dates; the day is the user's (the core gets the UTC offset of the moment, so a day across a DST change can be an hour off at its edge) |
+| Delete one entry, delete a site | "Delete" removes the page with all its visits (every day, as on the desktop); "Delete All from {site}" removes the site's pages (`www.` ignored, a port counts) |
+| Clear history by range | Safari's four: the last hour, today, today and yesterday, all time (`clear_history_since`; a page also visited before the range stays, with its last visit corrected) |
+| Private tabs record nothing | same rule (`BrowserModel.pageChanged`) |
+| Command-D (`bookmark_page`) | opens the Add Bookmark sheet (Mac menu, iPad keyboard, iPhone More menu); the Mac's Bookmarks and History menus also list "Show All Bookmarks" / "Show All History" (`show_bookmarks`, `show_history`) |
+
+Differences that come from the platform:
+
+- The panels are sheets (Quick Access), not pages; there is no separate bookmark manager window.
+- On iOS and iPadOS reordering by `onMove` needs the Edit button; the Mac drags directly.
+- Files go through the system file importer and exporter (no fixed file name or folder).
+
+## Settings: every key shown on Apple takes effect
+
+Rule: a key the Apple Settings show must change behaviour; a key that cannot apply to WebKit or the
+Apple apps is hidden. Hidden keys are `desktop_only` in the schema (`NOT_ON_APPLE` in
+`crates/axion-config/src/labels.rs` lists each with its reason, a Rust test keeps the list honest);
+keys without a row are hidden too, except `APPLE_RAW_KEYS` (the "Show All Keys" list of Advanced
+shows only those). `mobile_only` keys (the iPhone toolbar) show on iOS and iPadOS only
+(`SettingsSchema(mobile:)`).
+
+How it is wired: `AppleSettings` (`AxionKit/AppleSettings.swift`) is the snapshot of `config.toml`;
+`AppleSettings.policy(for:)` maps it and a site's own choices (`SiteOverrides`, the profile's
+per-site table, read through `axion-ffi` `sites.rs`) to plain values (`PagePolicy`), which
+`WebKitPageHost` applies. `AppleSettingsController` (`AxionUI`, one per profile) holds the snapshot,
+the sites' table and the compiled content rule lists, and tells the page hosts on every change
+(`BrowserModel.appleSettingsChanged()`, called next to `shields.settingsChanged()` by the Mac app and
+`MobileSession`). The mapping is pure and tested in `AppleSettingsTests`.
+
+Legend: "before" is what happened at the start of this work (saved to `config.toml`, no effect unless
+noted); "now" is applied.
+
+### Applied
+
+| Key | Before | Now |
+|---|---|---|
+| `preferences.fonts.size` | ignored | page zoom x size/16 (`WKWebView.pageZoom`), together with the zoom |
+| `preferences.fonts.minimum_size` | ignored | `WKPreferences.minimumFontSize` |
+| `preferences.accessibility.force_dark` | ignored | the web view's appearance is dark: pages that follow `prefers-color-scheme` turn dark (WebKit has no forced dark mode) |
+| `zoom.default_percent`, `zoom.remember_per_site` | ignored | default zoom; a site's own zoom (Website Settings) when remembered |
+| `tabs.open_links_in_background` | ignored | `target=_blank` links and pages' `window.open` after a click open a tab (`createWebViewWith`); in the background unless off |
+| `network.navigation_timeout_seconds` | ignored | `URLRequest.timeoutInterval` of loads the app starts (0: WebKit's limit) |
+| `general.language` | ignored (the system's) | the interface language, live (Mac: scenes read it; iOS: `MobileSession.localizer`); `--lang` wins |
+| `input.swipe_navigation` | ignored | `allowsBackForwardNavigationGestures` |
+| `input.pinch_zoom` | ignored | Mac `allowsMagnification`, iOS the scroll view's pinch recogniser |
+| `address.suggest_history`, `address.suggest_bookmarks` | ignored | the suggestion list (`SuggestionPlan`) leaves those hits and the recently visited row out |
+| `preferences.search_engines.keywords` | ignored | `@keyword query` in the address field searches that engine (built-in and the user's own, `SearchKeyword`) |
+| `security.send_gpc` | ignored | `navigator.globalPrivacyControl` is true (user script in every frame). WKWebView cannot add the `Sec-GPC` header |
+| `safe_browsing.enabled` | ignored | `WKPreferences.isFraudulentWebsiteWarningEnabled` (WebKit's own check; `axion-safebrowsing` is not in `axion-ffi`) |
+| `data.clear_cookies_on_quit` | works | the account's persistent store (not WebKit's shared default) is emptied when the app quits (the main run loop waits up to 3 s for WebKit) and again at the next launch before a page loads, in case the quit was cut short |
+| `data.clear_range`, `data.clear_history`, `data.clear_cookies`, `data.clear_cache`, `data.clear_downloads` | works | remembered choices of Settings > Privacy > Clear Browsing Data |
+| `devtools.enabled` | ignored | `WKWebView.isInspectable` (Safari's Develop menu) |
+| `preferences.site.javascript` + per site | ignored | `WKWebpagePreferences.allowsContentJavaScript` per navigation (reload to apply) |
+| `preferences.site.images` + per site | ignored | content rule list (`block`, image and svg-document) with `if-top-url` / `unless-top-url` for the sites |
+| `preferences.site.cookies` + per site | ignored | content rule list (`block-cookies`) the same way. Shields' third-party rule stays on top |
+| `preferences.site.popups` + per site | ignored | `allow`: script popups open too (`javaScriptCanOpenWindowsAutomatically`); an own `block` shows the notice "Pop-up blocked on site" (Open / Always Allow); otherwise Shields decides (`shields.block_popups`, `allowPopup`) and a click opens |
+| `preferences.site.autoplay` | ignored | `mediaTypesRequiringUserActionForPlayback`; read when a tab's web view is made, so open tabs keep the old value. Not per site (the configuration cannot change) |
+| `permissions.camera`, `permissions.microphone` + per site | ignored | `requestMediaCapturePermissionFor`: a remembered yes grants, no or default Block denies, Ask is WebKit's own prompt (as in Safari). Needs `NSCameraUsageDescription` (added to both plists) |
+| `permissions.location` + per site | ignored | Block (or a site's no): a script makes the page's geolocation fail with PERMISSION_DENIED. Ask: WebKit's / the system's prompt. A site's yes only skips the script |
+
+Per-site "Website Settings" (new): the View menu on the Mac, the More sheet on iPhone, a toolbar
+button on iPad. It edits the same per-site table as the desktop's Settings › Websites
+(`content.javascript`, `content.images`, `content.popups`, `content.cookies`, `zoom` as Chromium's
+zoom level, and the remembered camera, microphone and location decisions) plus an Apple-only
+`content.desktop_site` (`desktop` / `mobile`: `preferredContentMode`, default: the system's choice).
+"Reset Website" removes them. Not offered per site: autoplay (see above), images are applied by a
+rule list, so a change reloads the page.
+
+### Applied before this work (unchanged)
+
+`general.search_url` and `preferences.search_engines.custom` (+ `max_custom`), `address.recent_searches`
+(+ `_max`), `address.suggest_per_section`, `address.voice_*`, `tabs.show_audio_indicator`,
+`tabs.restore_session`, `window.restore_windows`, `home.show_top_sites`, `home.show_bookmarks`,
+`home.bookmark_count`, `home.show_reading_list`, `home.show_stats`, `home.background*`,
+`home.top_sites_*`, `home.max_backgrounds`, `home.fetch_missing_site_icons`,
+`sidebar.reading_list_mark_read_on_open`, `passwords.lock_after_minutes`, `passwords.generator_*`,
+`passwords.clear_clipboard_seconds`, `layout.phone_bar_*` (iOS only now), the `shields.*` and
+`security.https_*` keys (table above), the `downloads.*` keys and `pdf.viewer` (table above).
+
+### Hidden on Apple (and why)
+
+| Keys | Why |
+|---|---|
+| `general.homepage`, `links.external_in_new_window`, `preferences.languages.spellcheck` | no Home button; the system opens links from other apps; WKWebView has no spell checking switch |
+| `preferences.fonts.standard`, `serif`, `sans_serif`, `fixed`, `fixed_size` | WKWebView cannot change a page's font families or the fixed-width size |
+| `preferences.accessibility.force_dark_skip_dark_pages`, `increase_contrast`, `reduce_motion`, `announce_downloads` | WebKit cannot tell dark pages; contrast and motion follow the system's switches; the system announces notifications |
+| `layout.tab_bar`, `layout.hide_single_tab_bar`, `tabs.keep_width_while_closing`, `middle_click_closes_tab`, `new_tab_joins_group`, `group_chips_in_bar`, `remember_site_mute` | the Apple tab bar has one layout; desktop tab strip behaviour |
+| `tabs.close_after_days` | tabs keep no last-used date yet (a follow-up: `lastViewed` is in the session) |
+| `tabs.freeze_after_minutes`, `discard_after_minutes`, `limit_memory`, `keep_media_awake`, `preferences.performance.energy_saver` | WebKit and the system suspend, free and power-manage pages |
+| `home.show_search`, `show_clock`, `clock_format`, `show_notes`, `show_weather`, `weather_*`, `show_greeting`, `greeting_variety`, `background_rotation`, `live_wallpapers`, `neutral_ground` | the Apple start page has favourites, bookmarks, reading list, Shields statistics and one background |
+| `safe_browsing.check_subframes`, `heuristics` | WebKit's own check has no such options |
+| `privacy.lock_private_tabs`, `privacy.prompt_unlock_on_open` | private tabs are not locked on Apple |
+| `passwords.offer_to_save`, `passwords.autofill`, `autofill.*`, `passkeys.*` | no page AutoFill on Apple yet; passkeys are the system's |
+| `permissions.screen_sharing`, `notifications`, `clipboard`, `other`, `preferences.site.insecure_content` | WKWebView has no screen sharing or web notifications; WebKit asks for the clipboard itself and always blocks insecure active content |
+| `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (resume, autoadvance, volume, downloads, quick action, timeouts), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing card, Playlist playback and video downloader are desktop features |
+| `address.suggest_tabs`, `address.suggest_downloads` | the Apple list has no such sections |
+| `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
+| `sync.*` | Sync is not in the Apple apps yet |
+| `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |
+| `translation.translate_changes`, `reader.*` | no page translation or Reader view on Apple yet |
+| every key without a row except `APPLE_RAW_KEYS` | tuning values of the desktop UI and engine |
+
+### Not covered
+
+- Page UI (`WKUIDelegate`, in `WebKitPageHost`): `alert`, `confirm` and `prompt` are native alerts per tab
+  (title: the page's host, queued; from the third dialog on the alert offers "Don't Allow More Dialogs
+  from This Page", which holds until the tab navigates), `window.close()` closes the tab, device motion and
+  orientation ask first, element fullscreen (video) is on. `<input type=file>`: macOS shows an
+  `NSOpenPanel` (several files and folders as the page allows); on iOS WebKit's own picker needs only the
+  usage strings (`NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`; saving a page's image
+  needs `NSPhotoLibraryAddUsageDescription`). Link menus: macOS adds Open Link in New Tab / in Background,
+  Copy Link, Share Link and Save Image to Downloads to WebKit's menu (the page's `contextmenu` event says
+  what was clicked); the iOS long-press on a link shows Open, Open in New Tab / Background, Copy Link,
+  Share. Images on iOS keep WebKit's own menu (Save to Photos, Copy). Not done: Save Image fetches the
+  image without the page's cookies (`blob:` images are skipped); camera and microphone keep the system
+  prompt (Settings > Websites decides the default).
+- A pop-up a script opens without a click is dropped by WebKit with no signal, so there is no notice
+  for it (unless popups are allowed). A window the app opens for `window.open` is a plain tab: the
+  opener cannot script it, and `window.open('')` (about:blank) is ignored.
+- Website data: normal tabs of an account share ONE persistent `WKWebsiteDataStore(forIdentifier:)`
+  (the UUID is kept in `website-data-store-id` in the account's profile folder, so accounts stay apart);
+  cookies, logins, local storage, IndexedDB and caches survive tabs and launches. Private tabs share one
+  non-persistent store per private session, dropped when the last private tab closes. Settings >
+  Privacy has Clear Browsing Data (a range: last hour, 24 hours, today, last week, all time; history,
+  cookies and site data, cache, download list) and Manage Website Data (per site, remove). The choices
+  are the desktop's `data.clear_*` keys.
 
 ## Password manager (`axion-vault`, `crates/axion-ffi/src/passwords.rs` and `autofill.rs`)
 

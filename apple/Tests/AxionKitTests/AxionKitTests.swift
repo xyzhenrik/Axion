@@ -87,6 +87,36 @@ final class AxionProfileTests: XCTestCase {
         XCTAssertEqual(try profile.downloads(), [])
     }
 
+    func testRunningDownloadsPersistAndSurviveClearList() throws {
+        let profile = try openProfile()
+        let ended = try profile.addDownload(
+            url: "https://example.org/old.zip", path: "/tmp/old.zip", fileName: "old.zip",
+            mimeType: "application/zip", size: 10)
+        let id = try profile.beginDownload(
+            url: "https://example.org/big.iso", path: "/tmp/big.iso", fileName: "big.iso",
+            mimeType: "application/x-iso9660-image", size: 1000)
+        var item = try XCTUnwrap(try profile.downloads().first { $0.id == id })
+        XCTAssertEqual(item.state, .running)
+        XCTAssertEqual(item.received, 0)
+        XCTAssertGreaterThan(item.started.timeIntervalSince1970, 0)
+        // Paused with a resume file, reopened from disk (a restart).
+        item = DownloadItem(
+            id: id, url: item.url, path: item.path, fileName: item.fileName, mimeType: item.mimeType,
+            size: 1000, state: .paused, finished: item.finished, note: "", received: 400,
+            started: item.started, resumePath: "/tmp/r/\(id).resume")
+        try profile.updateDownload(item)
+        let reopened = try openProfile()
+        let paused = try XCTUnwrap(try reopened.downloads().first { $0.id == id })
+        XCTAssertEqual(paused.state, .paused)
+        XCTAssertEqual(paused.received, 400)
+        XCTAssertEqual(paused.fraction ?? 0, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(paused.resumePath, "/tmp/r/\(id).resume")
+        // "Clear List" drops the ended entry and keeps the paused one.
+        try reopened.clearDownloads()
+        XCTAssertEqual(try reopened.downloads().map(\.id), [id])
+        XCTAssertFalse(try reopened.downloads().contains { $0.id == ended })
+    }
+
     func testPlaylistRoundTrip() throws {
         let profile = try openProfile()
         XCTAssertEqual(try profile.playlist(), [])
@@ -213,7 +243,9 @@ final class SettingsSchemaTests: XCTestCase {
         XCTAssertEqual(schema.sections.first?.id, "general", "panes come in the core's order")
         let tabs = try XCTUnwrap(schema.sections.first { $0.id == "tabs" })
         XCTAssertEqual(tabs.title, "Tabs")
-        XCTAssertTrue(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.freeze_after_minutes" })
+        XCTAssertTrue(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.open_links_in_background" })
+        // WebKit frees background pages itself: the desktop's pause and unload keys are hidden.
+        XCTAssertFalse(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.freeze_after_minutes" })
         XCTAssertFalse(
             schema.sections.flatMap { $0.groups + $0.rawGroups }.flatMap(\.entries).contains { $0.section == "theme" },
             "rendering tokens are not shown")
@@ -229,6 +261,8 @@ final class SettingsSchemaTests: XCTestCase {
         XCTAssertTrue(schema.entries.contains { $0.kind == .bool && $0.defaultValue.boolValue != nil })
         // The Mac app leaves out keys of the Linux and Windows interface.
         XCTAssertFalse(schema.sections.flatMap(\.groups).flatMap(\.entries).contains { $0.key == "window.decorations" })
+        // The Apple apps follow the system appearance: no theme row.
+        XCTAssertFalse(schema.sections.flatMap(\.groups).flatMap(\.entries).contains { $0.key == "appearance.theme" })
         // German names come from the catalog.
         XCTAssertEqual(Localizer(language: "de")(pause.label), "Tabs pausieren nach")
     }

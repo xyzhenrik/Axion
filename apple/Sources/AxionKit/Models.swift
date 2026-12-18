@@ -88,29 +88,45 @@ public struct InterfaceLanguage: Identifiable, Hashable, Sendable {
     public var id: String { code }
 }
 
-/// How a download of the downloads list ended.
+/// Where a download of the downloads list is. `running` and `paused` are not over yet; the
+/// raw values are the core's `downloads.state` texts.
 public enum DownloadState: String, Hashable, Sendable {
-    case complete, cancelled, failed
+    case running, paused, complete, cancelled, failed
+
+    /// The download is over (it can only be removed, or retried when it did not complete).
+    public var isEnded: Bool { self == .complete || self == .cancelled || self == .failed }
+
+    /// Still being worked on or waiting to be resumed.
+    public var isActive: Bool { !isEnded }
 }
 
-/// An entry of the downloads list (a download that has ended).
+/// An entry of the downloads list: a download that is running, paused or has ended.
 public struct DownloadItem: Identifiable, Hashable, Sendable {
     public let id: Int64
     public let url: String
-    /// Where the file was saved (empty when nothing was saved).
+    /// Where the file is saved (empty when nothing was saved).
     public let path: String
     public let fileName: String
     public let mimeType: String
-    /// Bytes.
+    /// Bytes: the size of the file, or while it is not over what the server announced (0:
+    /// unknown).
     public let size: Int64
     public let state: DownloadState
+    /// When it ended; while it is not over, when it started.
     public let finished: Date
     /// Why it failed, or a remark on the result; empty for none.
     public let note: String
+    /// Bytes received so far.
+    public let received: Int64
+    /// When it started (the Unix epoch when unknown).
+    public let started: Date
+    /// The file with the resume data of a paused download (empty: none).
+    public let resumePath: String
 
     public init(
         id: Int64, url: String, path: String, fileName: String, mimeType: String, size: Int64,
-        state: DownloadState, finished: Date, note: String
+        state: DownloadState, finished: Date, note: String, received: Int64 = 0,
+        started: Date = Date(timeIntervalSince1970: 0), resumePath: String = ""
     ) {
         self.id = id
         self.url = url
@@ -121,6 +137,9 @@ public struct DownloadItem: Identifiable, Hashable, Sendable {
         self.state = state
         self.finished = finished
         self.note = note
+        self.received = received
+        self.started = started
+        self.resumePath = resumePath
     }
 
     /// The file name, or the address when the download had none.
@@ -128,6 +147,21 @@ public struct DownloadItem: Identifiable, Hashable, Sendable {
 
     /// The saved file (nil when nothing was saved).
     public var fileURL: URL? { path.isEmpty ? nil : URL(fileURLWithPath: path) }
+
+    /// The site it came from: a `blob:` address names its page's site (`blob:https://site/id`),
+    /// a `data:` address has none (empty).
+    public var sourceHost: String {
+        if url.lowercased().hasPrefix("blob:") {
+            return URL(string: String(url.dropFirst(5)))?.host ?? ""
+        }
+        return URL(string: url)?.host ?? ""
+    }
+
+    /// 0...1 while the total is known, else nil.
+    public var fraction: Double? {
+        guard size > 0 else { return nil }
+        return min(max(Double(received) / Double(size), 0), 1)
+    }
 }
 
 /// A video saved in the Playlist.

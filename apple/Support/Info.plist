@@ -28,8 +28,14 @@
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites you allow can use the camera.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Websites you allow can use your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites you allow can use your location.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Axion uses the microphone to hear what you want to search for.</string>
+	<string>Axion uses the microphone for voice search and for websites you allow.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Axion turns what you say into text for voice search.</string>
 	<key>NSHighResolutionCapable</key>

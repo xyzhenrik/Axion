@@ -190,6 +190,8 @@ pub struct KeyLabel {
     /// The key describes the desktop (wgpu) interface or the Chromium engine and does nothing
     /// in the native Apple apps.
     pub desktop_only: bool,
+    /// The key only matters to the iPhone and iPad apps (the Mac app and the desktop leave it out).
+    pub mobile_only: bool,
 }
 
 fn row(key: &'static str, category: &'static str, group: &'static str, label: &'static str) -> KeyLabel {
@@ -203,6 +205,7 @@ fn row(key: &'static str, category: &'static str, group: &'static str, label: &'
         range: None,
         editor: None,
         desktop_only: false,
+        mobile_only: false,
     }
 }
 
@@ -292,7 +295,7 @@ fn build() -> Vec<KeyLabel> {
     let background = tr_mark("Background");
     let sync = tr_mark("Sync");
     let websites = tr_mark("Websites");
-    vec![
+    let mut rows = vec![
         // General
         row("general.homepage", "general", "", tr_mark("Homepage")),
         row("tabs.restore_session", "general", "", tr_mark("Reopen the last session")),
@@ -306,7 +309,21 @@ fn build() -> Vec<KeyLabel> {
         row("preferences.languages.spellcheck", "general", "", tr_mark("Check spelling")),
         row("network.navigation_timeout_seconds", "general", "", tr_mark("Stop waiting for a page after"))
             .range(0.0, 120.0, 5.0),
+        row("downloads.directory", "general", downloads, tr_mark("Download folder")),
         row("downloads.ask_where_to_save", "general", downloads, tr_mark("Ask where to save each file")),
+        row("downloads.open_safe_files", "general", downloads, tr_mark("Open safe files after downloading")),
+        row(
+            "downloads.notify_when_finished",
+            "general",
+            downloads,
+            tr_mark("Notify when a download finishes"),
+        ),
+        row(
+            "downloads.live_activity",
+            "general",
+            downloads,
+            tr_mark("Show download progress on the Lock Screen"),
+        ),
         row(
             "downloads.save_without_dialog",
             "general",
@@ -325,11 +342,14 @@ fn build() -> Vec<KeyLabel> {
             choice(PdfViewer::Download, tr_mark("Download Them")),
         ]),
         // Appearance
-        row("appearance.theme", "appearance", "", tr_mark("Appearance")).choices(vec![
-            choice(ThemeMode::Light, tr_mark("Light")),
-            choice(ThemeMode::Dark, tr_mark("Dark")),
-            choice(ThemeMode::Auto, tr_mark("Auto")),
-        ]),
+        row("appearance.theme", "appearance", "", tr_mark("Appearance"))
+            .choices(vec![
+                choice(ThemeMode::Light, tr_mark("Light")),
+                choice(ThemeMode::Dark, tr_mark("Dark")),
+                choice(ThemeMode::Auto, tr_mark("Auto")),
+            ])
+            // The Apple apps always follow the system appearance.
+            .desktop_only(),
         row("glass.style", "appearance", "", tr_mark("Effects"))
             .choices(vec![
                 choice(GlassStyle::Liquid, tr_mark("Liquid Glass")),
@@ -674,6 +694,15 @@ fn build() -> Vec<KeyLabel> {
         config_only("tabs.middle_click_closes_tab", tr_mark("Middle click closes tabs")),
         config_only("tabs.new_tab_joins_group", tr_mark("New tabs join the group")),
         config_only("tabs.group_chips_in_bar", tr_mark("Group names in the tab bar")),
+        config_only(
+            "layout.phone_bar_minimize_distance",
+            tr_mark("iPhone toolbar shrinks after scrolling down"),
+        ),
+        config_only(
+            "layout.phone_bar_restore_distance",
+            tr_mark("iPhone toolbar expands after scrolling up"),
+        ),
+        config_only("layout.phone_bar_top_zone", tr_mark("iPhone toolbar stays expanded near the top")),
         config_only("layout.hide_single_tab_bar", tr_mark("Hide the tab bar with a single tab")),
         config_only("tabs.show_audio_indicator", tr_mark("Speaker on audible tabs")),
         config_only("tabs.remember_site_mute", tr_mark("Remember muted sites")),
@@ -712,11 +741,170 @@ fn build() -> Vec<KeyLabel> {
             .desktop_only(),
         config_only("shields.hide_ad_elements", tr_mark("Hide ad placeholders")),
         config_only("shields.block_redirects", tr_mark("Block redirects to blocked sites")),
+        config_only("shields.debounce_redirects", tr_mark("Skip tracking redirects in links")),
         config_only("shields.sign_in_hosts", tr_mark("Sign-in services that keep their cookies")),
         config_only("shields.update_interval_hours", tr_mark("Refresh filter lists every (hours)")),
         config_only("privacy.prompt_unlock_on_open", tr_mark("Ask for the password when private tabs open")),
         config_only("extensions.auto_update", tr_mark("Update extensions in the background")).desktop_only(),
-    ]
+    ];
+    for label in &mut rows {
+        if NOT_ON_APPLE.iter().any(|(key, _)| *key == label.key) {
+            label.desktop_only = true;
+        }
+        if MOBILE_ONLY.contains(&label.key) {
+            label.mobile_only = true;
+        }
+    }
+    rows
+}
+
+/// Keys with a row that the Apple apps do not apply, and why. They are marked `desktop_only` in
+/// the schema, so the Apple Settings do not show a switch that does nothing. A key leaves this
+/// list when the Apple apps start to apply it (`apple/docs-parity.md` has the whole table).
+pub const NOT_ON_APPLE: &[(&str, &str)] = &[
+    // General
+    ("general.homepage", "no Home button; a new tab opens the start page"),
+    ("links.external_in_new_window", "the system decides how links from other apps open"),
+    ("preferences.languages.spellcheck", "WKWebView has no public spell checking switch"),
+    // Appearance
+    ("preferences.accessibility.force_dark_skip_dark_pages", "WebKit cannot tell dark pages"),
+    ("preferences.accessibility.increase_contrast", "follows the system's Increase Contrast"),
+    ("preferences.accessibility.reduce_motion", "follows the system's Reduce Motion"),
+    ("preferences.accessibility.announce_downloads", "the system announces notifications"),
+    ("preferences.fonts.standard", "WKWebView cannot change a page's font families"),
+    ("preferences.fonts.serif", "WKWebView cannot change a page's font families"),
+    ("preferences.fonts.sans_serif", "WKWebView cannot change a page's font families"),
+    ("preferences.fonts.fixed", "WKWebView cannot change a page's font families"),
+    ("preferences.fonts.fixed_size", "WKWebView has no fixed-width size"),
+    // Tabs
+    ("layout.tab_bar", "the Apple tab bar has one layout"),
+    ("tabs.close_after_days", "tabs keep no last-used date yet"),
+    ("tabs.freeze_after_minutes", "WebKit suspends and frees background pages itself"),
+    ("tabs.discard_after_minutes", "WebKit suspends and frees background pages itself"),
+    ("tabs.limit_memory", "WebKit suspends and frees background pages itself"),
+    ("tabs.keep_media_awake", "the system decides what plays in the background"),
+    ("tabs.keep_width_while_closing", "desktop tab strip"),
+    ("tabs.middle_click_closes_tab", "desktop tab strip"),
+    ("tabs.new_tab_joins_group", "desktop tab strip"),
+    ("tabs.group_chips_in_bar", "desktop tab strip"),
+    ("tabs.remember_site_mute", "WebKit has no per-site mute memory"),
+    ("layout.hide_single_tab_bar", "the Apple tab bar has one layout"),
+    // Start page: the Apple start page shows favourites, bookmarks, reading list and Shields
+    ("home.show_search", "the address field is the search field"),
+    ("home.show_clock", "no clock on the Apple start page"),
+    ("home.clock_format", "no clock on the Apple start page"),
+    ("home.show_notes", "no notes on the Apple start page"),
+    ("home.show_weather", "no weather on the Apple start page"),
+    ("home.weather_position", "no weather on the Apple start page"),
+    ("home.weather_units", "no weather on the Apple start page"),
+    ("home.show_greeting", "no greeting on the Apple start page"),
+    ("home.greeting_variety", "no greeting on the Apple start page"),
+    ("home.background_rotation", "one fixed background on the Apple start page"),
+    ("home.live_wallpapers", "no animated wallpapers on the Apple start page"),
+    ("home.neutral_ground", "no chrome colour on the Apple start page"),
+    // Privacy
+    ("safe_browsing.check_subframes", "WebKit's own Safe Browsing check has no such option"),
+    ("safe_browsing.heuristics", "WebKit's own Safe Browsing check has no such option"),
+    ("privacy.lock_private_tabs", "private tabs are not locked on Apple"),
+    ("privacy.prompt_unlock_on_open", "private tabs are not locked on Apple"),
+    // Passwords: logins are filled into pages on Apple; addresses, cards and passkeys are not
+    ("autofill.addresses", "addresses and cards are not filled into pages on Apple yet"),
+    ("autofill.cards", "addresses and cards are not filled into pages on Apple yet"),
+    ("autofill.allow_insecure", "addresses and cards are not filled into pages on Apple yet"),
+    ("autofill.highlight_filled", "addresses and cards are not filled into pages on Apple yet"),
+    ("autofill.offer_to_save", "addresses and cards are not filled into pages on Apple yet"),
+    ("passkeys.enabled", "passkeys are the system's (WebKit)"),
+    ("passkeys.require_unlock", "passkeys are the system's (WebKit)"),
+    ("passkeys.offer_in_fields", "passkeys are the system's (WebKit)"),
+    ("passkeys.save_in_private", "passkeys are the system's (WebKit)"),
+    // Websites
+    ("permissions.screen_sharing", "WKWebView has no screen sharing"),
+    ("permissions.notifications", "WKWebView shows no web notifications"),
+    ("permissions.clipboard", "WebKit asks for the clipboard itself"),
+    ("permissions.other", "no other permission prompts in WKWebView"),
+    ("preferences.site.insecure_content", "WebKit always blocks insecure active content"),
+    // Media: Axion's own player and Playlist are desktop features
+    ("media.skip_seconds", "WebKit's player is the system's"),
+    ("media.default_playback_speed", "WebKit's player is the system's"),
+    ("playlist.resume_playback", "no Playlist player on Apple yet"),
+    ("playlist.autoadvance", "no Playlist player on Apple yet"),
+    ("playlist.remember_volume", "no Playlist player on Apple yet"),
+    ("media.auto_pip_on_tab_switch", "the system decides Picture in Picture"),
+    ("media.caption_language", "WebKit's player is the system's"),
+    ("media.now_playing_card", "no Now Playing card on Apple"),
+    ("media.now_playing_video", "no Now Playing card on Apple"),
+    ("playlist.auto_download", "no Playlist downloads on Apple yet"),
+    ("playlist.keep_downloads_days", "no Playlist downloads on Apple yet"),
+    ("playlist.remove_watched_downloads", "no Playlist downloads on Apple yet"),
+    ("media.download_max_height", "no video downloader on Apple yet"),
+    ("media.download_failure_notification", "no video downloader on Apple yet"),
+    ("media.fullscreen_title", "Axion's own fullscreen player is a desktop feature"),
+    ("media.detect_previews", "Axion's own player is a desktop feature"),
+    ("media.hide_controls_after_seconds", "Axion's own player is a desktop feature"),
+    ("playlist.load_timeout_seconds", "no Playlist player on Apple yet"),
+    ("media.download_failure_group_seconds", "no video downloader on Apple yet"),
+    ("playlist.quick_action", "no Playlist button on Apple"),
+    ("playlist.delete_files_on_remove", "no Playlist downloads on Apple yet"),
+    // Search
+    ("address.suggest_tabs", "the Apple suggestion list has no open tabs section"),
+    ("address.suggest_downloads", "the Apple suggestion list has no downloads section"),
+    // Keyboard and trackpad
+    ("input.ctrl_scroll_zoom", "no Ctrl+scroll zoom in WKWebView"),
+    ("input.ctrl_wheel_page_first", "no Ctrl+scroll zoom in WKWebView"),
+    // Account
+    ("sync.bookmarks", "Sync is not in the Apple apps yet"),
+    ("sync.history", "Sync is not in the Apple apps yet"),
+    ("sync.settings", "Sync is not in the Apple apps yet"),
+    // Advanced
+    ("preferences.performance.energy_saver", "the system manages energy"),
+    ("preferences.secure_dns.mode", "the system's DNS settings apply"),
+    ("network.kill_switch", "no routing layer on Apple"),
+    ("network.leak_protection", "no routing layer on Apple"),
+    ("network.connect_at_start", "no routing layer on Apple"),
+    ("network.show_chip", "no routing layer on Apple"),
+    ("network.session_route_persist", "no routing layer on Apple"),
+    ("network.strict_dns", "no routing layer on Apple"),
+    ("network.disable_quic_when_routed", "no routing layer on Apple"),
+    ("network.check_ip_url", "no routing layer on Apple"),
+    ("translation.translate_changes", "no page translation on Apple yet"),
+    ("reader.button", "no Reader view on Apple yet"),
+    ("reader.remember_per_site", "no Reader view on Apple yet"),
+];
+
+/// Keys that only the iPhone and iPad apps use.
+pub const MOBILE_ONLY: &[&str] = &[
+    "layout.phone_bar_style",
+    "layout.phone_bar_minimize_distance",
+    "layout.phone_bar_restore_distance",
+    "layout.phone_bar_top_zone",
+    "downloads.live_activity",
+];
+
+/// Keys without a row of their own that the Apple apps apply (the "All keys" list of their
+/// Advanced pane shows these and no other raw key).
+pub const APPLE_RAW_KEYS: &[&str] = &[
+    "downloads.list_limit",
+    "home.background",
+    "home.fetch_missing_site_icons",
+    "home.max_backgrounds",
+    "home.top_sites_count",
+    "home.top_sites_window_days",
+    "passwords.generator_length",
+    "passwords.generator_symbols",
+    "preferences.search_engines.max_custom",
+    "security.https_fallback_minutes",
+    "security.https_fallback_s",
+    "shields.lists",
+    "shields.page_list_max",
+    "shields.resources_url",
+    "sidebar.reading_list_mark_read_on_open",
+    "zoom.default_percent",
+    "zoom.remember_per_site",
+];
+
+/// Whether the Apple apps apply a key that has no row.
+pub fn apple_raw_key(key: &str) -> bool {
+    APPLE_RAW_KEYS.contains(&key)
 }
 
 /// Every key that has a row, in the order the panes list them.
@@ -811,6 +999,23 @@ mod tests {
         for label in key_labels().iter().filter(|l| l.range.is_some()) {
             let entry = entries.iter().find(|e| e.key == label.key).expect("key");
             assert!(matches!(entry.kind, ValueKind::Int | ValueKind::Float), "{}", label.key);
+        }
+    }
+
+    #[test]
+    fn the_apple_lists_name_real_keys() {
+        let entries = schema_entries();
+        for (key, why) in NOT_ON_APPLE {
+            assert!(key_label(key).is_some(), "{key} has no row, so it needs no entry in NOT_ON_APPLE");
+            assert!(!why.is_empty(), "{key}: say why");
+            assert!(key_label(key).is_some_and(|l| l.desktop_only), "{key} is not marked");
+        }
+        for key in MOBILE_ONLY {
+            assert!(entries.iter().any(|e| e.key == *key), "{key} is no settings key");
+            assert!(!NOT_ON_APPLE.iter().any(|(k, _)| k == key), "{key} is hidden everywhere");
+        }
+        for key in APPLE_RAW_KEYS {
+            assert!(entries.iter().any(|e| e.key == *key), "{key} is no settings key");
         }
     }
 

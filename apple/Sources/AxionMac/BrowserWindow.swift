@@ -47,6 +47,7 @@ struct BrowserWindow: View {
                             .padding(12)
                     }
                 }
+                .popupNotice(model)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { width in
@@ -59,6 +60,13 @@ struct BrowserWindow: View {
         .navigationTitle(model.selectedTab?.displayTitle(t) ?? "Axion")
         .toolbar(removing: .title)
         .toolbar { toolbar }
+        .addBookmarkSheet(model)
+        .sheet(
+            isPresented: Binding(
+                get: { model.showsWebsiteSettings }, set: { model.showsWebsiteSettings = $0 })
+        ) {
+            WebsiteSettingsView(model: model) { model.showsWebsiteSettings = false }
+        }
         .task {
             guard openSettingsAtLaunch else { return }
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -101,16 +109,18 @@ struct BrowserWindow: View {
         // The field is its own glass capsule; the item's shared glass background would put
         // glass on glass.
         ToolbarItem(placement: .principal) {
-            AddressField(model: model, width: addressWidth, style: .glass, showsReload: true)
+            AddressField(
+                model: model, width: addressWidth, style: .glass, showsReload: true,
+                openSettings: { openSettings() })
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                model.toggleBookmark()
+                model.beginAddBookmark()
             } label: {
                 Label(t("Add Bookmark"), systemImage: model.isSelectedPageBookmarked ? "book.fill" : "book")
             }
-            .disabled(model.selectedTab?.isStartPage != false)
+            .disabled(!model.canAddBookmark)
             .help(t("Add Bookmark"))
             Button {
                 model.addSelectedToReadingList()
@@ -125,6 +135,13 @@ struct BrowserWindow: View {
                 Label(t("New Tab"), systemImage: "plus")
             }
             .help(t("New Tab"))
+        }
+        // Safari's downloads button: with a progress ring while files come in, from the first
+        // download on.
+        if !model.downloads.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                DownloadsToolbarButton(model: model)
+            }
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {

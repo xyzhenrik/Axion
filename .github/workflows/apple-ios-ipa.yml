@@ -52,11 +52,23 @@ jobs:
       - name: Pack the IPA
         run: |
           app="build/ios-device/Build/Products/Release-iphoneos/AxionIOS.app"
+          # The Live Activity's widget extension must be inside the app (sideloading tools sign
+          # every appex in PlugIns with the app).
+          appex="$app/PlugIns/AxionWidgets.appex"
+          if [ ! -f "$appex/Info.plist" ] || [ ! -f "$appex/AxionWidgets" ]; then
+            echo "::error::the widget extension is missing in $app/PlugIns"
+            ls -R "$app" | head -n 60
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$appex/Info.plist"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
           mkdir -p out/Payload
           cp -R "$app" out/Payload/
           (cd out && zip -qry "Axion-${version}-ios-unsigned.ipa" Payload)
           rm -rf out/Payload
+          # The IPA must list the extension.
+          unzip -l "out/Axion-${version}-ios-unsigned.ipa" | grep -q 'PlugIns/AxionWidgets.appex/' \
+            || { echo "::error::the IPA has no PlugIns/AxionWidgets.appex"; exit 1; }
           (cd out && shasum -a 256 *.ipa > "Axion-${version}-ios-unsigned.ipa.sha256")
           ls -l out
 

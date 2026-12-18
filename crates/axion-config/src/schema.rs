@@ -1129,6 +1129,13 @@ pub struct Layout {
     /// The iPhone's bottom bar: one compact capsule, or Safari's large bar (the address on its
     /// own capsule with a row of buttons below it). Only the Apple apps use it.
     pub phone_bar_style: PhoneBarStyle,
+    /// iPhone: how far (pt) a page scrolls down before the bottom bar shrinks to a small
+    /// capsule with the site's name. Only the Apple apps use it.
+    pub phone_bar_minimize_distance: f32,
+    /// iPhone: how far (pt) a page scrolls back up before the minimized bar expands again.
+    pub phone_bar_restore_distance: f32,
+    /// iPhone: within this many points of a page's top the bottom bar is always expanded.
+    pub phone_bar_top_zone: f32,
     /// Separate tab bar: the row of tabs is hidden while exactly one tab is open and there are
     /// no tab groups or pinned tabs (like Safari); it comes back with the second tab.
     pub hide_single_tab_bar: bool,
@@ -1225,6 +1232,9 @@ impl Default for Layout {
             toolbar_cell_width: 42.0,
             tab_bar: TabBarStyle::Separate,
             phone_bar_style: PhoneBarStyle::Compact,
+            phone_bar_minimize_distance: 24.0,
+            phone_bar_restore_distance: 16.0,
+            phone_bar_top_zone: 44.0,
             hide_single_tab_bar: true,
             tab_group_name_max_width: 120.0,
             fullscreen_reveal_chrome: true,
@@ -1440,6 +1450,12 @@ pub struct Downloads {
     /// A running download whose bytes all arrived but that reports no end for this many seconds
     /// is finished from the file on disk (or ended as not saved). 0 turns the watchdog off.
     pub finish_watchdog_seconds: u32,
+    /// A notification when a download finishes or fails (the Apple apps; the system asks for
+    /// permission when the first download starts).
+    pub notify_when_finished: bool,
+    /// Download progress as a Live Activity on the Lock Screen and in the Dynamic Island (iPhone
+    /// app only; the activity updates while the app runs).
+    pub live_activity: bool,
 }
 
 impl Default for Downloads {
@@ -1454,6 +1470,8 @@ impl Default for Downloads {
             show_site_icons: true,
             drag_out: true,
             finish_watchdog_seconds: 5,
+            notify_when_finished: true,
+            live_activity: true,
         }
     }
 }
@@ -2763,6 +2781,9 @@ pub struct Shields {
     pub block_redirects: bool,
     /// Remove click-tracking parameters (fbclid, gclid, …) from links.
     pub strip_tracking_parameters: bool,
+    /// Skip known tracking redirectors in links (`l.facebook.com/l.php?u=...`): go straight to
+    /// the address they point at.
+    pub debounce_redirects: bool,
     pub block_third_party_cookies: bool,
     /// Sites a page may always send and store cookies to, even as a third party: the sign-in
     /// providers behind "Sign in with Google/Apple/Microsoft" buttons, whose embedded frames and
@@ -2792,6 +2813,7 @@ impl Default for Shields {
             block_popups: true,
             block_redirects: true,
             strip_tracking_parameters: true,
+            debounce_redirects: true,
             block_third_party_cookies: true,
             sign_in_hosts: [
                 "accounts.google.com",

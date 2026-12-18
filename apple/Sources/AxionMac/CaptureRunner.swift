@@ -10,7 +10,10 @@ enum AppContext {
     static var settings: SettingsModel?
     /// Saves the browser window's tabs for session restore.
     static var session: SessionKeeper?
-    static var localizer = Localizer(language: "en")
+    /// The interface language; the page host's own strings (menus, questions) follow it.
+    static var localizer = Localizer(language: "en") {
+        didSet { WebKitPageHost.localizer = localizer }
+    }
 }
 
 /// The capture mode (`--capture-dir`), for CI screenshots on a headless runner: makes sure the

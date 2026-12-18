@@ -25,7 +25,7 @@ axion-i18n = { path = "crates/axion-i18n" }
 axion-kit = { path = "crates/axion-kit" }
 axion-import = { path = "crates/axion-import" }
 axion-safebrowsing = { path = "crates/axion-safebrowsing" }
-axion-shields = { path = "crates/axion-shields" }
+axion-shields = { path = "crates/axion-shields", default-features = false }
 axion-tabs = { path = "crates/axion-tabs" }
 axion-net = { path = "crates/axion-net" }
 axion-net-types = { path = "crates/axion-net-types" }

@@ -49,6 +49,7 @@
                                 .padding(12)
                         }
                     }
+                    .popupNotice(browser)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.width
                     } action: { width in
@@ -83,18 +84,20 @@
             // The field is its own glass capsule; the item's shared glass background would put
             // glass on glass.
             ToolbarItem(placement: .principal) {
-                AddressField(model: browser, height: 36, width: addressWidth, style: .glass, showsReload: true)
+                AddressField(
+                    model: browser, height: 36, width: addressWidth, style: .glass, showsReload: true,
+                    openSettings: { sheet = .settings })
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    browser.toggleBookmark()
+                    browser.beginAddBookmark()
                 } label: {
                     Label(
                         t("Add Bookmark"),
                         systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
                 }
-                .disabled(browser.selectedTab?.isStartPage != false)
+                .disabled(!browser.canAddBookmark)
                 Button {
                     browser.addSelectedToReadingList()
                 } label: {
@@ -106,6 +109,12 @@
                 } label: {
                     Label(t("New Tab"), systemImage: "plus")
                 }
+                Button {
+                    sheet = .websiteSettings
+                } label: {
+                    Label(t("Website Settings"), systemImage: "slider.horizontal.3")
+                }
+                .disabled(browser.websiteSettingsSite == nil)
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {

@@ -447,3 +447,200 @@ final class RecentSearchModelTests: XCTestCase {
         XCTAssertTrue(model.addressTyped)
     }
 }
+
+// One row per site in the suggestion list.
+final class SiteCollapseTests: XCTestCase {
+    private func hit(_ url: String, _ title: String = "") -> SearchResult {
+        SearchResult(kind: .history, title: title, url: url, detail: "", score: 1)
+    }
+
+    private func urls(_ section: SuggestionPlan.Section?) -> [String]? {
+        section?.rows.compactMap { row -> String? in
+            if case .site(let hit) = row { return hit.url }
+            return nil
+        }
+    }
+
+    func testPagesOfOneSiteBecomeOneRowAtTheMostRecentOnesPlace() {
+        let rows = SuggestionPlan.collapsingSites([
+            hit("https://other.example/a"),
+            hit("https://mangoclient.com/blog/post", "Post"),
+            hit("https://www.mangoclient.com/download", "Download"),
+            hit("https://docs.rs/serde"),
+        ])
+        XCTAssertEqual(
+            rows.map(\.url), ["https://other.example/a", "https://mangoclient.com/blog/post", "https://docs.rs/serde"])
+    }
+
+    func testTheFrontPageWinsWhenItWasVisited() {
+        let rows = SuggestionPlan.collapsingSites([
+            hit("https://mangoclient.com/whatever", "Deep"),
+            hit("https://mangoclient.com/", "Home"),
+            hit("https://mangoclient.com/other", "Other"),
+        ])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].url, "https://mangoclient.com/")
+        XCTAssertEqual(rows[0].title, "Home")
+    }
+
+    func testSiteKeysAndLabels() {
+        XCTAssertEqual(SiteKey.key(of: "https://www.Example.org:443/x"), "example.org")
+        XCTAssertEqual(SiteKey.key(of: "http://example.org/x"), "example.org")
+        XCTAssertEqual(SiteKey.key(of: "http://localhost:8080/x"), "localhost:8080")
+        XCTAssertNotEqual(SiteKey.key(of: "http://localhost:8080/"), SiteKey.key(of: "http://localhost:3000/"))
+        XCTAssertNil(SiteKey.key(of: "file:///tmp/a.html"))
+        XCTAssertNil(SiteKey.key(of: "axion://home/"))
+        XCTAssertEqual(SiteKey.label(of: "https://www.mangoclient.com/blog"), "mangoclient.com")
+        XCTAssertEqual(SiteKey.label(of: "file:///tmp/a.html"), "file:///tmp/a.html")
+        XCTAssertTrue(SiteKey.isFrontPage("https://a.example"))
+        XCTAssertTrue(SiteKey.isFrontPage("https://a.example/"))
+        XCTAssertFalse(SiteKey.isFrontPage("https://a.example/?q=1"))
+        XCTAssertFalse(SiteKey.isFrontPage("https://a.example/x"))
+    }
+
+    func testAddressesWithoutAHostAreNeverMerged() {
+        let rows = SuggestionPlan.collapsingSites([hit("file:///a.html"), hit("file:///b.html"), hit("file:///a.html")])
+        XCTAssertEqual(rows.map(\.url), ["file:///a.html", "file:///b.html"])
+    }
+
+    func testRecentlyVisitedListsEachSiteOnceAndFillsTheSectionAfterwards() {
+        var options = AddressBarOptions()
+        options.suggestPerSection = 2
+        let history = [
+            visit("A", "https://mangoclient.com/a"),
+            visit("B", "https://mangoclient.com/b"),
+            visit("Docs", "https://docs.rs/"),
+        ]
+        let plan = SuggestionPlan.make(query: "", recents: [], hits: [], history: history, options: options)
+        XCTAssertEqual(
+            urls(plan.sections.first { $0.kind == .recentlyVisited }),
+            ["https://mangoclient.com/a", "https://docs.rs/"])
+    }
+
+    func testTypedHistoryHitsCollapseAndSkipTheTopHitsSite() {
+        let hits = [
+            SearchResult(kind: .history, title: "Mango", url: "https://mangoclient.com/", detail: "", score: 9),
+            hit("https://mangoclient.com/blog"),
+            hit("https://mangoclient.com/download"),
+            hit("https://mango.example/x"),
+            hit("https://mango.example/y"),
+        ]
+        let plan = SuggestionPlan.make(
+            query: "mango", recents: [], hits: hits, history: [], options: AddressBarOptions())
+        XCTAssertEqual(plan.sections.map(\.kind), [.searchFor, .topHit, .history])
+        XCTAssertEqual(urls(plan.sections.last), ["https://mango.example/x"])
+    }
+
+    func testRecentSearchesAreNotCollapsed() {
+        let plan = SuggestionPlan.make(
+            query: "", recents: ["mangoclient.com", "mangoclient.com blog"], hits: [], history: [],
+            options: AddressBarOptions())
+        XCTAssertEqual(plan.sections.first?.rows.count, 2)
+    }
+}
+
+// When the iPhone's bottom bar shrinks and expands.
+final class BarScrollTests: XCTestCase {
+    private let options = BarScrollOptions()
+
+    private func feed(_ tracker: inout BarScrollTracker, _ offsets: [CGFloat]) {
+        for offset in offsets { tracker.update(offset: offset, options: options) }
+    }
+
+    func testScrollingDownFarEnoughMinimizes() {
+        var tracker = BarScrollTracker()
+        feed(&tracker, [40, 44, 60])
+        XCTAssertFalse(tracker.isMinimized, "less than the distance below the top zone's end")
+        feed(&tracker, [70])
+        XCTAssertTrue(tracker.isMinimized)
+    }
+
+    func testSmallJitterDoesNotFlicker() {
+        var tracker = BarScrollTracker()
+        feed(&tracker, [50, 120])
+        XCTAssertTrue(tracker.isMinimized)
+        feed(&tracker, [112, 118, 110, 125, 114])
+        XCTAssertTrue(tracker.isMinimized, "less than the restore distance back up")
+    }
+
+    func testScrollingUpExpandsAndTheTopAlwaysDoes() {
+        var tracker = BarScrollTracker()
+        feed(&tracker, [50, 300])
+        XCTAssertTrue(tracker.isMinimized)
+        XCTAssertTrue(tracker.update(offset: 280, options: options))
+        XCTAssertFalse(tracker.isMinimized)
+
+        feed(&tracker, [300, 600])
+        XCTAssertTrue(tracker.isMinimized)
+        tracker.update(offset: 20, options: options)
+        XCTAssertFalse(tracker.isMinimized, "the top zone")
+    }
+
+    func testRubberBandingAboveTheTopIsTheTop() {
+        var tracker = BarScrollTracker()
+        feed(&tracker, [50, 300])
+        tracker.update(offset: -40, options: options)
+        XCTAssertFalse(tracker.isMinimized)
+    }
+
+    func testExpandingFromOutsideRestartsTheCountFromHere() {
+        var tracker = BarScrollTracker()
+        feed(&tracker, [50, 300])
+        XCTAssertTrue(tracker.isMinimized)
+        tracker.expand()
+        XCTAssertFalse(tracker.isMinimized)
+        // Down a little: not yet. Down far enough: minimizes again (it must not stay stuck).
+        feed(&tracker, [310])
+        XCTAssertFalse(tracker.isMinimized)
+        feed(&tracker, [340])
+        XCTAssertTrue(tracker.isMinimized)
+    }
+
+    func testResetStartsOver() {
+        var tracker = BarScrollTracker()
+        feed(&tracker, [50, 300])
+        tracker.reset()
+        XCTAssertFalse(tracker.isMinimized)
+        feed(&tracker, [30, 44, 60])
+        XCTAssertFalse(tracker.isMinimized)
+    }
+
+    func testTheKeysAreRead() {
+        let values: [String: SchemaValue] = [
+            "layout.phone_bar_minimize_distance": .float(40),
+            "layout.phone_bar_restore_distance": .int(8),
+            "layout.phone_bar_top_zone": .float(10),
+        ]
+        let read = BarScrollOptions { values[$0] }
+        XCTAssertEqual(read.minimizeDistance, 40)
+        XCTAssertEqual(read.restoreDistance, 8)
+        XCTAssertEqual(read.topZone, 10)
+        XCTAssertEqual(BarScrollOptions { _ in nil }, BarScrollOptions())
+        XCTAssertEqual(AddressBarOptions { values[$0] }.barScroll, read)
+    }
+}
+
+// The bar's scroll state on the model: a tap and a new tab bring the bar back.
+@MainActor
+final class BarsMinimizedModelTests: XCTestCase {
+    func testScrollingMinimizesAndANewTabExpands() {
+        let model = BrowserModel(profile: nil) { QuietPageHost() }
+        model.newTab()
+        model.pageScrolled(to: 50)
+        model.pageScrolled(to: 300)
+        XCTAssertTrue(model.barsMinimized)
+        model.newTab()
+        XCTAssertFalse(model.barsMinimized)
+    }
+
+    func testATapExpandsAndTheNextScrollMinimizesAgain() {
+        let model = BrowserModel(profile: nil) { QuietPageHost() }
+        model.newTab()
+        model.pageScrolled(to: 50)
+        model.pageScrolled(to: 300)
+        model.expandBars()
+        XCTAssertFalse(model.barsMinimized)
+        model.pageScrolled(to: 360)
+        XCTAssertTrue(model.barsMinimized)
+    }
+}
