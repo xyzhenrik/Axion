@@ -270,8 +270,32 @@ public struct AddressField: View {
     @ViewBuilder
     private var contextMenuItems: some View {
         let plan = AddressMenuPlan.make(pasteboardText: pasteboardString(), pageURL: model.selectedTab?.page.url)
-        if let tab = model.selectedTab {
+        if model.addressBar.voiceInput {
             Button {
+                focused = true
+                voice.toggle()
+            } label: {
+                Label(t("Voice Search"), systemImage: "mic")
+            }
+        }
+        if let tab = model.selectedTab {
+            if !tab.isPrivate, !tab.isPinned {
+                Menu {
+                    Button(t("New Group")) { model.moveTabToNewGroup(tab.id) }
+                    ForEach(model.groups) { group in
+                        Button(group.name) { model.moveTab(tab.id, toGroup: group.id) }
+                    }
+                } label: {
+                    Label(t("Move to Tab Group"), systemImage: "square.grid.2x2")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                model.closeOtherTabs(tab.id)
+            } label: {
+                Label(t("Close Other Tabs"), systemImage: "xmark.square")
+            }
+            Button(role: .destructive) {
                 model.close(tab.id)
             } label: {
                 Label(t("Close Tab"), systemImage: "xmark")
