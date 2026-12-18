@@ -30,8 +30,70 @@ pub struct SitePermissionRecord {
     pub decided: i64,
 }
 
+/// A site the user pinned to, or removed from, the start page's top sites.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TopSiteOverrideRecord {
+    /// The registrable domain (`example.com`).
+    pub host: String,
+    pub url: String,
+    pub title: String,
+    /// Order among the pinned sites.
+    pub position: i64,
+    /// Removed: never listed from history again (until restored).
+    pub hidden: bool,
+}
+
 #[uniffi::export]
 impl Profile {
+    /// The pinned and removed top sites, pinned ones in their order (the start page's edit mode).
+    pub fn top_site_overrides(&self) -> Result<Vec<TopSiteOverrideRecord>, FfiError> {
+        Ok(lock(&self.store)
+            .top_site_overrides()?
+            .into_iter()
+            .map(|o| TopSiteOverrideRecord {
+                host: o.host,
+                url: o.url,
+                title: o.title,
+                position: o.position,
+                hidden: o.hidden,
+            })
+            .collect())
+    }
+
+    /// The key a top site is pinned or removed under (its registrable domain).
+    pub fn top_site_key(&self, host: String) -> String {
+        axion_store::top_site_key(host.trim())
+    }
+
+    /// Pins a site to the top sites (an existing pin keeps its place; new pins go last).
+    pub fn pin_top_site(&self, host: String, url: String, title: String) -> Result<(), FfiError> {
+        if host.trim().is_empty() {
+            return Ok(());
+        }
+        Ok(lock(&self.store).pin_top_site(host.trim(), &url, &title)?)
+    }
+
+    /// Removes a site from the top sites (also unpins it).
+    pub fn hide_top_site(&self, host: String) -> Result<(), FfiError> {
+        if host.trim().is_empty() {
+            return Ok(());
+        }
+        Ok(lock(&self.store).hide_top_site(host.trim())?)
+    }
+
+    /// Unpins a site (it may still show from history).
+    pub fn unpin_top_site(&self, host: String) -> Result<(), FfiError> {
+        if host.trim().is_empty() {
+            return Ok(());
+        }
+        Ok(lock(&self.store).unpin_top_site(host.trim())?)
+    }
+
+    /// Brings back every removed top site.
+    pub fn restore_hidden_top_sites(&self) -> Result<(), FfiError> {
+        Ok(lock(&self.store).restore_hidden_top_sites()?)
+    }
+
     /// The site key of an address (`https://www.Example.com/x` is `example.com`), `None` for an
     /// address without a host (files, the start page).
     pub fn site_host_of(&self, url: String) -> Option<String> {
@@ -104,6 +166,35 @@ mod tests {
         assert_eq!(p.site_host_of("http://example.com:8080/".into()).as_deref(), Some("example.com:8080"));
         assert_eq!(p.site_host_of("file:///tmp/a.html".into()), None);
         assert_eq!(p.site_host_of("axion://home/".into()), None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn top_sites_can_be_pinned_in_order_and_removed() {
+        let dir = temp();
+        let p = profile(&dir);
+        assert_eq!(p.top_site_key("www.news.example.co.uk".into()), "example.co.uk");
+        p.pin_top_site("b.org".into(), "https://b.org/".into(), "B".into()).unwrap();
+        p.pin_top_site("a.org".into(), "https://a.org/".into(), "A".into()).unwrap();
+        let order: Vec<_> = p.top_site_overrides().unwrap().into_iter().map(|o| o.host).collect();
+        assert_eq!(order, ["b.org", "a.org"], "pins keep the order they were made in");
+        // Pinning again keeps the place; unpinning and pinning again puts it last.
+        p.pin_top_site("b.org".into(), "https://b.org/".into(), "B2".into()).unwrap();
+        assert_eq!(p.top_site_overrides().unwrap()[0].title, "B2");
+        p.unpin_top_site("b.org".into()).unwrap();
+        p.pin_top_site("b.org".into(), "https://b.org/".into(), "B".into()).unwrap();
+        let order: Vec<_> = p.top_site_overrides().unwrap().into_iter().map(|o| o.host).collect();
+        assert_eq!(order, ["a.org", "b.org"]);
+        // Removing hides (and unpins); restoring brings every removed site back.
+        p.hide_top_site("a.org".into()).unwrap();
+        let hidden: Vec<_> = p.top_site_overrides().unwrap().into_iter().filter(|o| o.hidden).collect();
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].host, "a.org");
+        p.restore_hidden_top_sites().unwrap();
+        assert!(p.top_site_overrides().unwrap().iter().all(|o| !o.hidden));
+        // An empty host does nothing.
+        p.pin_top_site(" ".into(), String::new(), String::new()).unwrap();
+        assert_eq!(p.top_site_overrides().unwrap().len(), 1);
         std::fs::remove_dir_all(dir).ok();
     }
 

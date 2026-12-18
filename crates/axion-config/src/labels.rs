@@ -958,6 +958,7 @@ pub const APPLE_RAW_KEYS: &[&str] = &[
     "shields.page_counter_update_ms",
     "shields.page_list_max",
     "shields.resources_url",
+    "sidebar.quick_access",
     "sidebar.reading_list_mark_read_on_open",
     "zoom.default_percent",
     "zoom.remember_per_site",

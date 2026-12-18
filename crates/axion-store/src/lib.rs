@@ -1836,7 +1836,8 @@ pub fn registrable_domain(url: &str) -> Option<String> {
 }
 
 /// The key of a pinned or removed site: the host's registrable domain.
-fn top_site_key(host: &str) -> String {
+/// The key a top site is pinned or removed under: the registrable domain of its host.
+pub fn top_site_key(host: &str) -> String {
     registrable_domain(&format!("https://{host}")).unwrap_or_else(|| host.to_owned())
 }
 

@@ -2412,6 +2412,10 @@ pub struct Sidebar {
     pub reading_list_mark_read_on_open: bool,
     /// How many pages the Reading List panel lists at most (the newest first).
     pub reading_list_rows: u32,
+    /// The Apple apps' sidebar: the Quick Access rows it shows, in order (`bookmarks`,
+    /// `reading_list`, `history`, `playlist`, `downloads`, `passwords`, `settings`). The
+    /// sidebar's edit mode reorders and hides them; the desktop's sidebar ignores the key.
+    pub quick_access: Vec<String>,
 }
 
 impl Default for Sidebar {
@@ -2422,6 +2426,9 @@ impl Default for Sidebar {
             reading_list_show_read: true,
             reading_list_mark_read_on_open: true,
             reading_list_rows: 500,
+            quick_access: ["bookmarks", "reading_list", "history", "playlist", "downloads", "passwords", "settings"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 }

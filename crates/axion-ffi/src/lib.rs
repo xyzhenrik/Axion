@@ -43,7 +43,7 @@ pub use reader::{
     ReaderLookRecord, ReaderMessageRecord, reader_exit_script, reader_parse_message, reader_probe_script,
 };
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
-pub use sites::{SitePermissionRecord, SiteValueRecord};
+pub use sites::{SitePermissionRecord, SiteValueRecord, TopSiteOverrideRecord};
 
 pub use shields::{
     BYTES_PER_BLOCKED_REQUEST, BlockedRequest, ListDownloadRecord, ReportedRequest, RuleFamily,
