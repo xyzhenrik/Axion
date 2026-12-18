@@ -431,6 +431,7 @@ public final class BrowserModel {
         discardHost(of: id)
         autofill?.forget(tab: id.uuidString)
         dropThumbnail(of: id)
+        wallpaperSeeds.forget(id)
         demoAudibleTabs.remove(id)
         unloaded[id] = nil
         lastViewed[id] = nil
@@ -716,6 +717,16 @@ public final class BrowserModel {
     public func prepareOverview() {
         if let id = selectedTabID { captureThumbnail(of: id) }
     }
+
+    /// The number the tab's start page picks its landscape wallpaper with: the same for as long
+    /// as the tab exists (see `WallpaperSeeds`), so the start page appearing again, its card in
+    /// the overview and the zoom's picture all show the same wallpaper.
+    public func wallpaperSeed(of tab: UUID?) -> Int {
+        guard let tab else { return 0 }
+        return wallpaperSeeds.seed(for: tab) { Int.random(in: 0..<10_000) }
+    }
+
+    @ObservationIgnored private var wallpaperSeeds = WallpaperSeeds()
 
     /// A sharp picture of the shown page, `width` points wide, for the overview's zoom into the
     /// tab's card (nil: the start page, or a page that is not drawn).

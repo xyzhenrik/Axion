@@ -82,11 +82,11 @@ final class BrowserModelTabTests: XCTestCase {
     private func makeModel() -> BrowserModel {
         let log = HostLog()
         self.log = log
-        return BrowserModel(profile: nil) {
+        return BrowserModel(profile: nil, makeHost: {
             let host = FakePageHost()
             log.hosts.append(host)
             return host
-        }
+        })
     }
 
     /// A model with the start page tab and three pages (four tabs in the normal set).
@@ -254,11 +254,11 @@ final class BrowserModelReadingListTests: XCTestCase {
     private func makeModel() -> BrowserModel {
         let log = HostLog()
         self.log = log
-        return BrowserModel(profile: nil) {
+        return BrowserModel(profile: nil, makeHost: {
             let host = FakePageHost()
             log.hosts.append(host)
             return host
-        }
+        })
     }
 
     private var directory: URL!
@@ -276,7 +276,7 @@ final class BrowserModelReadingListTests: XCTestCase {
         let profile = try AxionProfile(
             profileDirectory: directory.appendingPathComponent("profile"),
             configDirectory: directory.appendingPathComponent("config"))
-        let model = BrowserModel(profile: profile) { FakePageHost() }
+        let model = BrowserModel(profile: profile, makeHost: { FakePageHost() })
         // The start page cannot be saved.
         XCTAssertFalse(model.canAddSelectedToReadingList)
 
@@ -306,7 +306,7 @@ final class BrowserModelReadingListTests: XCTestCase {
 
     /// A model with the start page tab and three pages (four tabs in the normal set).
     private func modelWithFourTabs() -> BrowserModel {
-        let model = BrowserModel(profile: nil) { FakePageHost() }
+        let model = BrowserModel(profile: nil, makeHost: { FakePageHost() })
         for address in ["https://a.example/", "https://b.example/", "https://c.example/"] {
             model.newTab(url: URL(string: address))
         }

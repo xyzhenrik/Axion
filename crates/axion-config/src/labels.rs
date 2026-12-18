@@ -342,6 +342,18 @@ fn build() -> Vec<KeyLabel> {
             choice(PdfViewer::Download, tr_mark("Download Them")),
         ]),
         // Appearance
+        // The desktop's accent dots (the same eight colours, light scheme values); the native
+        // Apple apps use the choice as the app-wide tint.
+        row("appearance.accent", "appearance", "", tr_mark("Accent colour")).choices(vec![
+            choice(crate::ACCENT_SWATCHES[0], tr_mark("Blue")),
+            choice(crate::ACCENT_SWATCHES[1], tr_mark("Purple")),
+            choice(crate::ACCENT_SWATCHES[2], tr_mark("Pink")),
+            choice(crate::ACCENT_SWATCHES[3], tr_mark("Red")),
+            choice(crate::ACCENT_SWATCHES[4], tr_mark("Orange")),
+            choice(crate::ACCENT_SWATCHES[5], tr_mark("Yellow")),
+            choice(crate::ACCENT_SWATCHES[6], tr_mark("Green")),
+            choice(crate::ACCENT_SWATCHES[7], tr_mark("Graphite")),
+        ]),
         row("appearance.theme", "appearance", "", tr_mark("Appearance"))
             .choices(vec![
                 choice(ThemeMode::Light, tr_mark("Light")),

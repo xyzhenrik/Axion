@@ -42,7 +42,9 @@ public final class StartPageStore {
     @ObservationIgnored private var settings: AxionSettings?
     /// The picture last decoded for the page, by choice and size, so a new start page tab does
     /// not decode it again.
-    @ObservationIgnored private var decoded: (key: String, image: CGImage)?
+    @ObservationIgnored private var decoded: [(key: String, image: CGImage)] = []
+    /// Pictures kept (the shown start page and the cards of the tab overview use different ones).
+    private static let decodedKept = 6
 
     /// The longest side of the added pictures (px).
     public static let maxPhotoEdge = 3072
@@ -169,24 +171,38 @@ public final class StartPageStore {
         return kept.sorted { (date($0), $0) < (date($1), $1) }
     }
 
+    private func cacheKey(for choice: WallpaperChoice, maxPixel: Int) -> String {
+        switch choice {
+        case .builtIn(let wallpaper): return wallpaper.id + "@\(maxPixel)"
+        case .custom(let name): return name + "@\(maxPixel)"
+        }
+    }
+
+    /// The picture of `choice` if it was decoded before: a start page that appears again shows
+    /// it in its first frame (no dark frame while it loads again).
+    public func cachedImage(for choice: WallpaperChoice, maxPixel: Int) -> CGImage? {
+        let key = cacheKey(for: choice, maxPixel: maxPixel)
+        return decoded.first { $0.key == key }?.image
+    }
+
     /// The picture of `choice`, decoded down to `maxPixel` on its long side.
     public func image(for choice: WallpaperChoice, maxPixel: Int) async -> CGImage? {
+        let key = cacheKey(for: choice, maxPixel: maxPixel)
+        if let known = cachedImage(for: choice, maxPixel: maxPixel) { return known }
         let url: URL?
-        let key: String
         switch choice {
-        case .builtIn(let wallpaper):
-            url = StartWallpaperFiles.url(for: wallpaper)
-            key = wallpaper.id + "@\(maxPixel)"
-        case .custom(let name):
-            url = fileURL(custom: name)
-            key = name + "@\(maxPixel)"
+        case .builtIn(let wallpaper): url = StartWallpaperFiles.url(for: wallpaper)
+        case .custom(let name): url = fileURL(custom: name)
         }
-        if let decoded, decoded.key == key { return decoded.image }
         guard let url else { return nil }
         let image = await Task.detached(priority: .userInitiated) {
             WallpaperImages.image(url: url, maxPixel: maxPixel)
         }.value
-        if let image { decoded = (key, image) }
+        if let image {
+            decoded.removeAll { $0.key == key }
+            decoded.append((key, image))
+            if decoded.count > Self.decodedKept { decoded.removeFirst() }
+        }
         return image
     }
 }

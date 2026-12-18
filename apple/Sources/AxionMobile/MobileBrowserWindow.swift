@@ -38,6 +38,7 @@
             }
             .environment(\.localizer, session.localizer)
             .preferredColorScheme(session.colorScheme)
+            .tint(session.accentColor)
         }
 
         @ViewBuilder
@@ -56,6 +57,7 @@
                 sheetContent(which, browser: browser)
                     .environment(\.localizer, session.localizer)
                     .preferredColorScheme(session.colorScheme)
+                    .tint(session.accentColor)
             }
             // The overview zooms out of the page into its card and back (`OverviewPresenter`).
             .overlay {
@@ -65,6 +67,7 @@
                 }
                 .environment(\.localizer, session.localizer)
                 .preferredColorScheme(session.colorScheme)
+                .tint(session.accentColor)
             }
             // A tapped download notification asks for the Downloads screen.
             .onChange(of: browser.requestedPanel) {

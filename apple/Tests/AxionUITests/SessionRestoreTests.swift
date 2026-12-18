@@ -91,11 +91,11 @@ final class SessionRestoreTests: XCTestCase {
         let archive = TabStateArchive(directory: directory.appendingPathComponent("tab-state"))
         let keeper = SessionKeeper(profile: profile, archive: archive)
         keeper.load(restore: restore)
-        let model = BrowserModel(profile: profile) { [unowned self] in
+        let model = BrowserModel(profile: profile, makeHost: { [unowned self] in
             let host = SessionFakeHost()
             self.hosts.append(host)
             return host
-        }
+        })
         keeper.restore(into: model, mergingRest: true)
         keeper.register(model)
         return (model, keeper)

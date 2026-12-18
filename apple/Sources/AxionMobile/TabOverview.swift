@@ -113,7 +113,6 @@
             HStack(spacing: 10) {
                 circleButton("magnifyingglass", label: t("Search Tabs")) {
                     withAnimation(motion) { searching = true }
-                    searchFocused = true
                 }
                 Menu {
                     groupsMenuContent
@@ -131,6 +130,8 @@
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            // White (primary), not the accent: the menus' labels are tinted otherwise.
+            .tint(.primary)
             .opacity(searching ? 0.4 : 1)
             .disabled(searching)
         }
@@ -138,6 +139,7 @@
         private func circleLabel(_ symbol: String) -> some View {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: Circle())
         }
@@ -166,12 +168,14 @@
                         setSwitcher
                         Spacer()
                         Button(action: dismiss) {
+                            // The same 44 pt circle as the '+', in the accent colour.
                             Image(systemName: "checkmark")
                                 .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(.white)
                                 .frame(width: 44, height: 44)
+                                .glassEffect(.regular.tint(.accentColor).interactive(), in: Circle())
                         }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
+                        .buttonStyle(.plain)
                         .accessibilityLabel(t("Done"))
                     }
                     .transition(.opacity)
@@ -188,6 +192,8 @@
                         .foregroundStyle(.secondary)
                     TextField(t("Search Tabs"), text: $query.animation(motion))
                         .focused($searchFocused)
+                        // The field exists only now: focusing it earlier did nothing.
+                        .onAppear { searchFocused = true }
                         .submitLabel(.search)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -416,7 +422,7 @@
 
         var body: some View {
             if tab.isStartPage {
-                StartPagePreview(browser: browser)
+                StartPagePreview(browser: browser, tabID: tab.id)
             } else {
                 Rectangle()
                     .fill(pageBackground)
@@ -426,8 +432,10 @@
                                 .resizable()
                                 .interpolation(.high)
                                 .aspectRatio(contentMode: .fill)
+                                .transition(.opacity)
                         }
                     }
+                    .animation(.easeOut(duration: 0.2), value: browser.thumbnail(of: tab.id) != nil)
                     .accessibilityHidden(true)
             }
         }
@@ -448,13 +456,14 @@
     /// the card; it does not take taps (the card does).
     struct StartPagePreview: View {
         let browser: BrowserModel
+        let tabID: UUID
         /// The width the start page is laid out at before it is scaled down.
         private let layoutWidth: CGFloat = 400
 
         var body: some View {
             GeometryReader { proxy in
                 let scale = max(proxy.size.width, 1) / layoutWidth
-                StartPageContent(model: browser)
+                StartPageContent(model: browser, tabID: tabID)
                     .frame(width: layoutWidth, height: proxy.size.height / scale, alignment: .topLeading)
                     // One flattened layer: the card then scales and moves as a picture while the
                     // overview zooms, instead of laying the start page out again each frame.

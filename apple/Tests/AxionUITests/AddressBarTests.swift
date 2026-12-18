@@ -78,6 +78,16 @@ final class SuggestionPlanTests: XCTestCase {
         XCTAssertEqual(plan.sections.map(\.kind), [.topHit])
     }
 
+    func testAnAddressNoSiteMatchesCanStillBeOpened() {
+        let plan = SuggestionPlan.make(
+            query: "mangoclient.com", recents: [], hits: [], history: [], options: options)
+        XCTAssertEqual(plan.sections.map(\.kind), [.topHit])
+        XCTAssertEqual(plan.sections[0].rows, [.open("mangoclient.com")])
+        // A plain search needs no such row.
+        let search = SuggestionPlan.make(query: "mango", recents: [], hits: [], history: [], options: options)
+        XCTAssertEqual(search.sections.map(\.kind), [.searchFor])
+    }
+
     func testRowIdsAreUnique() {
         let plan = SuggestionPlan.make(
             query: "a", recents: ["ab"], hits: [site(.history, "A", "https://a.example/")], history: [],
@@ -361,7 +371,7 @@ final class RecentSearchModelTests: XCTestCase {
         let profile = try AxionProfile(
             profileDirectory: directory.appendingPathComponent("profile"),
             configDirectory: directory.appendingPathComponent("config"))
-        return BrowserModel(profile: profile) { QuietPageHost() }
+        return BrowserModel(profile: profile, makeHost: { QuietPageHost() })
     }
 
     func testASubmittedSearchIsRemembered() throws {
@@ -408,6 +418,31 @@ final class RecentSearchModelTests: XCTestCase {
         XCTAssertEqual(model.recentSearches, [])
         model.loadRecentSearches()
         XCTAssertEqual(model.recentSearches, [])
+    }
+
+    func testTheSuggestionsSurfaceShowsWhileEditingEvenWithNothingToList() throws {
+        let model = try makeModel()
+        XCTAssertFalse(model.showsSuggestionsSurface)
+        model.isEditingAddress = true
+        // A fresh profile: no recents, no history, so the popover list has nothing to show,
+        // but the iPhone's surface still covers the page.
+        XCTAssertTrue(model.suggestionPlan.isEmpty)
+        XCTAssertFalse(model.showsSuggestions)
+        XCTAssertTrue(model.showsSuggestionsSurface)
+        model.endEditing()
+        XCTAssertFalse(model.showsSuggestionsSurface)
+    }
+
+    func testAStartPageKeepsItsWallpaperSeedPerTab() throws {
+        let model = try makeModel()
+        let first = try XCTUnwrap(model.selectedTabID)
+        let seed = model.wallpaperSeed(of: first)
+        for _ in 0..<20 { XCTAssertEqual(model.wallpaperSeed(of: first), seed) }
+        model.newTab()
+        let second = try XCTUnwrap(model.selectedTabID)
+        XCTAssertNotEqual(first, second)
+        // The first tab still has its own.
+        XCTAssertEqual(model.wallpaperSeed(of: first), seed)
     }
 
     func testTheFocusedFieldListsRecentsAndTypingNarrowsThem() throws {
@@ -624,7 +659,7 @@ final class BarScrollTests: XCTestCase {
 @MainActor
 final class BarsMinimizedModelTests: XCTestCase {
     func testScrollingMinimizesAndANewTabExpands() {
-        let model = BrowserModel(profile: nil) { QuietPageHost() }
+        let model = BrowserModel(profile: nil, makeHost: { QuietPageHost() })
         model.newTab()
         model.pageScrolled(to: 50)
         model.pageScrolled(to: 300)
@@ -634,7 +669,7 @@ final class BarsMinimizedModelTests: XCTestCase {
     }
 
     func testATapExpandsAndTheNextScrollMinimizesAgain() {
-        let model = BrowserModel(profile: nil) { QuietPageHost() }
+        let model = BrowserModel(profile: nil, makeHost: { QuietPageHost() })
         model.newTab()
         model.pageScrolled(to: 50)
         model.pageScrolled(to: 300)
@@ -642,5 +677,53 @@ final class BarsMinimizedModelTests: XCTestCase {
         XCTAssertFalse(model.barsMinimized)
         model.pageScrolled(to: 360)
         XCTAssertTrue(model.barsMinimized)
+    }
+}
+
+final class WallpaperSeedsTests: XCTestCase {
+    func testASeedIsMadeOnceAndKept() {
+        var seeds = WallpaperSeeds()
+        let tab = UUID()
+        var made = 0
+        let first = seeds.seed(for: tab) {
+            made += 1
+            return 42
+        }
+        let again = seeds.seed(for: tab) {
+            made += 1
+            return 7
+        }
+        XCTAssertEqual(first, 42)
+        XCTAssertEqual(again, 42)
+        XCTAssertEqual(made, 1)
+    }
+
+    func testEachTabAndAForgottenTabGetTheirOwn() {
+        var seeds = WallpaperSeeds()
+        let a = UUID()
+        let b = UUID()
+        XCTAssertEqual(seeds.seed(for: a) { 1 }, 1)
+        XCTAssertEqual(seeds.seed(for: b) { 2 }, 2)
+        seeds.forget(a)
+        XCTAssertEqual(seeds.seed(for: a) { 3 }, 3)
+        XCTAssertEqual(seeds.seed(for: b) { 9 }, 2)
+    }
+}
+
+final class AccentChoiceTests: XCTestCase {
+    func testReadsHexColours() throws {
+        let orange = try XCTUnwrap(AccentChoice.components(hex: "#FF8D28"))
+        XCTAssertEqual(orange.red, 1, accuracy: 0.001)
+        XCTAssertEqual(orange.green, Double(0x8D) / 255, accuracy: 0.001)
+        XCTAssertEqual(orange.blue, Double(0x28) / 255, accuracy: 0.001)
+        // The alpha part of #RRGGBBAA is not part of the tint.
+        XCTAssertEqual(try XCTUnwrap(AccentChoice.components(hex: "#0088FF80")).blue, 1, accuracy: 0.001)
+    }
+
+    func testAnythingElseKeepsTheSystemTint() {
+        XCTAssertNil(AccentChoice.components(hex: nil))
+        XCTAssertNil(AccentChoice.components(hex: "blue"))
+        XCTAssertNil(AccentChoice.components(hex: "#12345"))
+        XCTAssertNil(AccentChoice.color(hex: "#GGGGGG"))
     }
 }

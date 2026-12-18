@@ -406,6 +406,8 @@ public struct SuggestionsPanel: View {
             ) { model.search(query) }
         case .site(let hit):
             siteRow(hit, highlighted: highlighted)
+        case .open(let text):
+            searchRow(text, systemImage: "globe") { model.search(text) }
         }
     }
 

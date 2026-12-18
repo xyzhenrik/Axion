@@ -12,15 +12,16 @@ public struct StartPage: View {
     let model: BrowserModel
     @State private var position = ScrollPosition(edge: .top)
     @State private var editing = false
-    /// Picks the built-in wallpaper while the setting is "landscapes" (a new one for every new
-    /// start page, as on the desktop).
-    @State private var seed = Int.random(in: 0..<10_000)
 
     public init(model: BrowserModel) {
         self.model = model
     }
 
     private var store: StartPageStore { model.startPage }
+
+    /// Picks the built-in wallpaper while the setting is "landscapes": one per tab, kept for as
+    /// long as the tab exists (not per view instance, which SwiftUI re-creates).
+    private var seed: Int { model.wallpaperSeed(of: model.selectedTabID) }
 
     public var body: some View {
         ZStack {
@@ -60,17 +61,21 @@ public struct StartPage: View {
 /// it scaled down as the start page tab's card.
 public struct StartPageContent: View {
     let model: BrowserModel
-    @State private var seed = Int.random(in: 0..<10_000)
+    /// The tab whose start page this is (nil: the shown tab).
+    let tabID: UUID?
 
-    public init(model: BrowserModel) {
+    public init(model: BrowserModel, tabID: UUID? = nil) {
         self.model = model
+        self.tabID = tabID
     }
 
     public var body: some View {
+        let id = tabID ?? model.selectedTabID
+        let seed = model.wallpaperSeed(of: id)
+        let isPrivate = model.tabs.first { $0.id == id }?.isPrivate == true
         ZStack(alignment: .top) {
             StartWallpaperView(
-                store: model.startPage, choice: model.startPage.choice(random: seed),
-                isPrivate: model.selectedTab?.isPrivate == true)
+                store: model.startPage, choice: model.startPage.choice(random: seed), isPrivate: isPrivate)
             StartPageSections(model: model, store: model.startPage)
         }
         .clipped()
@@ -88,11 +93,21 @@ struct StartWallpaperView: View {
     let isPrivate: Bool
     @State private var image: CGImage?
 
+    init(store: StartPageStore, choice: WallpaperChoice, isPrivate: Bool) {
+        self.store = store
+        self.choice = choice
+        self.isPrivate = isPrivate
+        // A picture decoded before is there in the first frame (the zoom to and from the tab
+        // overview never shows the empty dark colour).
+        _image = State(initialValue: store.cachedImage(for: choice, maxPixel: Self.maxPixel))
+    }
+
     #if os(macOS)
-        private let maxPixel = 2880
+        private static let maxPixel = 2880
     #else
-        private let maxPixel = 2048
+        private static let maxPixel = 2048
     #endif
+    private var maxPixel: Int { Self.maxPixel }
 
     var body: some View {
         ZStack {
@@ -119,8 +134,12 @@ struct StartWallpaperView: View {
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.35), value: image == nil)
         .task(id: choice) {
-            image = nil
-            image = await store.image(for: choice, maxPixel: maxPixel)
+            // Kept while the same picture is shown; a new choice replaces it when decoded.
+            if let cached = store.cachedImage(for: choice, maxPixel: maxPixel) {
+                image = cached
+            } else if let loaded = await store.image(for: choice, maxPixel: maxPixel) {
+                image = loaded
+            }
         }
         .accessibilityHidden(true)
     }
@@ -312,7 +331,7 @@ private struct SiteTileButton: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
             } else {
-                FaviconView(address: site.url, size: side * 0.5)
+                FaviconView(address: site.url, size: side * 0.36)
             }
         }
         .frame(width: side, height: side)
@@ -371,24 +390,25 @@ struct PrivacySummaryCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            stat(summary.trackersBlocked.formatted(), t("trackers & ads blocked"))
+            // Brave's colours: orange, purple-blue, white.
+            stat(summary.trackersBlocked.formatted(), t("trackers & ads blocked"), Color(red: 1, green: 0.45, blue: 0.2))
             stat(
                 ByteCountFormatter.string(fromByteCount: summary.bytesSaved, countStyle: .file),
-                t("bandwidth saved"))
+                t("bandwidth saved"), Color(red: 0.55, green: 0.5, blue: 1))
             stat(
                 Duration.seconds(summary.secondsSaved).formatted(
                     .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)),
-                t("time saved"))
+                t("time saved"), .white)
         }
         .padding(.vertical, 16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .accessibilityElement(children: .combine)
     }
 
-    private func stat(_ value: String, _ label: String) -> some View {
+    private func stat(_ value: String, _ label: String, _ color: Color) -> some View {
         VStack(spacing: 3) {
-            Text(value).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color)
+            Text(label).font(.caption).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
     }

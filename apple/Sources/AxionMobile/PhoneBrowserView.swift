@@ -13,8 +13,8 @@
     ///  - large: the Smart Search field in a capsule of its own, and below it three bubbles:
     ///    Back and Forward, Share and Bookmarks, More and the tab overview (on the right).
     /// Tapping the field (`AddressField`) lists recent searches, visited sites and the core's
-    /// hits above the keyboard (`SuggestionsPanel`); while it is edited the buttons give way to
-    /// Cancel. The field has the microphone for voice search.
+    /// hits above the keyboard (`SuggestionsPanel`); while it is edited the buttons give way (a tap on
+    /// the list ends the editing). The field has the microphone for voice search.
     ///
     /// Scrolling a page down minimizes the bar to a small glass capsule with the site's name
     /// (`BrowserModel.barsMinimized`); scrolling up, the top of the page or a tap brings it back.
@@ -58,7 +58,7 @@
             return rows * controlHeight + (rows - 1) * rowSpacing + bottomMargin + rowSpacing
         }
 
-        /// While editing, the bar is the field and Cancel in one row, in both styles.
+        /// While editing, the bar is the field alone in one row, in both styles.
         private var editingClearance: CGFloat { controlHeight + bottomMargin + rowSpacing }
 
         var body: some View {
@@ -69,13 +69,22 @@
                         .opacity(1 - abs(switchPhase) * 0.5)
                     // The list covers the whole screen (behind the keyboard too) and ends above
                     // the field's bar.
-                    if browser.showsSuggestions {
+                    // It is there at once (no transition) the moment the field is focused, and
+                    // stays for as long as it is edited, even with nothing to list. A tap on its
+                    // background (the rows take their own taps) ends the editing.
+                    if browser.showsSuggestionsSurface {
                         SuggestionsPanel(model: browser, style: .fullScreen, bottomClearance: editingClearance)
-                            .axionPopoverTransition()
+                            .contentShape(.rect)
+                            .onTapGesture { browser.endEditing() }
+                            .transaction { $0.animation = nil }
                     }
                     bottomBar
                 }
-                .axionAnimation(.popover, value: browser.showsSuggestions)
+                // The keyboard went away (dismissed, a screenshot) while the field was edited:
+                // the editing ends with it, so the bar is at the bottom again.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                    if browser.isEditingAddress { browser.endEditing() }
+                }
                 .overlay(alignment: .top) {
                     if let message = browser.errorMessage {
                         ErrorBanner(message: message) { browser.errorMessage = nil }
@@ -199,16 +208,14 @@
         }
 
         /// Back, the field, then one bubble with More (left) and the tab overview (right);
-        /// Cancel instead while editing.
+        /// only the field while editing.
         private func compactRow(editing: Bool) -> some View {
             HStack(spacing: 10) {
                 if !editing {
                     bubble("back") { backButton }
                 }
                 field
-                if editing {
-                    cancelButton
-                } else {
+                if !editing {
                     bubble("more-tabs") {
                         HStack(spacing: 0) {
                             moreButton
@@ -219,14 +226,11 @@
             }
         }
 
-        /// The field on top (Cancel at its end while editing); below it three bubbles: Back and
+        /// The field on top; below it three bubbles: Back and
         /// Forward, Share and Bookmarks, More and the tab overview (on the right). Hidden while editing.
         private func largeRows(editing: Bool) -> some View {
             VStack(spacing: rowSpacing) {
-                HStack(spacing: 10) {
-                    field
-                    if editing { cancelButton }
-                }
+                field
                 if !editing {
                     HStack(spacing: 10) {
                         bubble("back-forward") {
@@ -354,21 +358,6 @@
                 icon(t("More"), "ellipsis")
             }
             .buttonStyle(.plain)
-        }
-
-        private var cancelButton: some View {
-            Button {
-                browser.endEditing()
-            } label: {
-                Text(t("Cancel"))
-                    .padding(.horizontal, 14)
-                    .frame(height: controlHeight)
-                    .contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .glassEffectID("cancel", in: barGlass)
         }
 
         /// The minimized bar: the site's name in a small glass capsule near the bottom edge. It

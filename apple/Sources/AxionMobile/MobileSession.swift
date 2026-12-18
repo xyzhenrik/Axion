@@ -149,6 +149,11 @@
                 settings.value("home.fetch_missing_site_icons")?.boolValue ?? true
         }
 
+        /// `appearance.accent`: the app-wide tint (nil: the system's).
+        var accentColor: Color? {
+            AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue)
+        }
+
         /// The forced colour scheme (`--appearance`), nil to follow the system.
         var colorScheme: ColorScheme? {
             switch options.appearance?.lowercased() {

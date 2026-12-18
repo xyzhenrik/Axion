@@ -1095,7 +1095,9 @@ extension WebKitPageHost {
     /// The name for a saved image: the server's suggestion, else the address's last part, else
     /// `image` (with `.jpg` when it has no extension).
     public nonisolated static func imageFileName(url: URL, suggested: String?) -> String {
-        var name = (suggested?.isEmpty == false ? suggested : nil) ?? url.lastPathComponent
+        // The last path component of an address without a path is "/" (no file name).
+        let last = url.lastPathComponent == "/" ? "" : url.lastPathComponent
+        var name = (suggested?.isEmpty == false ? suggested : nil) ?? last
         name = name.replacingOccurrences(of: "/", with: "-")
         if name.isEmpty || name == "." { name = "image" }
         if (name as NSString).pathExtension.isEmpty { name += ".jpg" }

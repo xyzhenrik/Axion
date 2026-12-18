@@ -83,12 +83,15 @@ public struct SuggestionPlan: Equatable, Sendable {
         case search(String)
         /// A site: its real icon, title and address.
         case site(SearchResult)
+        /// Open the typed address as it is (shown when no known site matches it).
+        case open(String)
 
         public var id: String {
             switch self {
             case .recentSearch(let text): return "recent|\(text)"
             case .search(let text): return "search|\(text)"
             case .site(let hit): return hit.id
+            case .open(let text): return "open|\(text)"
             }
         }
     }
@@ -143,7 +146,12 @@ public struct SuggestionPlan: Equatable, Sendable {
                 }
                 add(.recentSearches, matches.prefix(perSection).map(Row.recentSearch))
             }
-            if let top = hits.first { add(.topHit, [.site(top)]) }
+            if let top = hits.first {
+                add(.topHit, [.site(top)])
+            } else if case .url? = AddressInput.parse(text) {
+                // No known site matches the address: it can still be opened.
+                add(.topHit, [.open(text)])
+            }
             let rest = hits.dropFirst()
             add(.bookmarks, rest.filter { $0.kind == .bookmark }.map(Row.site))
             // Visited pages of one site are one row, and not again what the Top Hit already is.
@@ -221,9 +229,17 @@ extension BrowserModel {
             options: addressBar)
     }
 
-    /// The list is shown: the field is being edited and there is something to list.
+    /// The popover list (Mac, iPad) is shown: the field is being edited and there is something
+    /// to list.
     public var showsSuggestions: Bool {
         isEditingAddress && !suggestionPlan.isEmpty
+    }
+
+    /// The iPhone's full-screen suggestions surface is shown: the whole time the field is being
+    /// edited, even with nothing to list (an empty profile), so the start page or the page never
+    /// shows through above the keyboard.
+    public var showsSuggestionsSurface: Bool {
+        isEditingAddress
     }
 
     /// Reads the address field's settings from the core's schema values.

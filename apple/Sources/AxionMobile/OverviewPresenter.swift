@@ -91,7 +91,9 @@
             .accessibilityHidden(true)
         }
 
-        private var zoomAnimation: Animation { AxionMotion.overview.animation(reduceMotion: false) }
+        /// The zoom's size and place: critically damped (no bounce), or the hero would grow past
+        /// the page's size and settle back.
+        private var zoomAnimation: Animation { .smooth(duration: AxionMotion.overview.spec.duration + 0.06) }
         private var fadeAnimation: Animation { AxionMotion.overview.animation(reduceMotion: reduceMotion) }
 
         /// Sets values without animating them.
@@ -103,8 +105,20 @@
 
         /// Where the page is (or was): its view in the window, else where it was when opening, else
         /// the whole screen (the start page has no view).
+        /// The page's visible frame: the one measured when the overview opened (it is the same
+        /// area for every tab of the window, and stays exact while another tab's view is still
+        /// being attached), else the shown page view's, always inside the screen.
         private func currentPageFrame() -> CGRect {
-            browser.pageFrameInWindow() ?? pageFrame ?? screen
+            let measured = pageFrame ?? browser.pageFrameInWindow() ?? screen
+            let inside = measured.intersection(screen)
+            return inside.isNull || inside.width < 1 || inside.height < 1 ? screen : inside
+        }
+
+        /// The zoom has something to draw for the tab (the start page is live; a page needs a
+        /// picture): never an empty rectangle, else the overview just fades.
+        private func hasPicture(_ id: UUID) -> Bool {
+            guard let tab = browser.tabs.first(where: { $0.id == id }) else { return false }
+            return tab.isStartPage || heroImage != nil || browser.thumbnail(of: id) != nil
         }
 
         // MARK: Opening
@@ -139,7 +153,8 @@
                 }
                 if frames.pictures[id] != nil { try? await Task.sleep(for: Self.waitStep * 2) }
                 heroImage = box.image
-                guard let target = frames.pictures[id], !reduceMotion, phase == .opening else {
+                guard let target = frames.pictures[id], !reduceMotion, phase == .opening, hasPicture(id)
+                else {
                     fadeIn()
                     return
                 }
@@ -187,7 +202,7 @@
                 return
             }
             let to = currentPageFrame()
-            guard let from = frames.pictures[id], !reduceMotion else {
+            guard let from = frames.pictures[id], !reduceMotion, hasPicture(id) else {
                 fadeOut()
                 return
             }

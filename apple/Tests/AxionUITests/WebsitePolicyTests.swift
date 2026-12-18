@@ -57,11 +57,11 @@ final class WebsitePolicyTests: XCTestCase {
             for (key, value) in settings { try store.set(key, value) }
             try store.save()
         }
-        let model = BrowserModel(profile: profile) { [unowned self] in
+        let model = BrowserModel(profile: profile, makeHost: { [unowned self] in
             let host = OpeningHost()
             self.hosts.append(host)
             return host
-        }
+        })
         model.appleSettingsChanged()
         return model
     }

@@ -291,7 +291,7 @@ form of the same content.
   editing) and one bubble with More (left, a sheet: Settings first, page actions, the sidebar's
   Quick Access rows) and the tab overview (right; long press: New Tab, New Private Tab, Close
   Tab); **large**: the field in a capsule of its own with three bubbles below it: Back | Forward,
-  Share | Bookmarks, More | Tabs. While the field is edited the buttons give way to Cancel and the
+  Share | Bookmarks, More | Tabs. While the field is edited only the field stays (a tap on the list ends the editing, no Cancel) and the
   suggestion list covers the whole screen, behind the keyboard too, with the field above the
   keyboard. The horizontal bar swipe (`BarSwipe`) works in both styles (the large bar's catcher
   strip is taller) and on the minimized capsule (only on the capsule, not on the page beside it).
