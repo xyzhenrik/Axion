@@ -157,7 +157,14 @@ never to content:
   (View menu, button context menus) is the desktop's edit mode: wiggling buttons with red minus
   badges, a glass tray with the layout row (drag to reorder, across the field, into capsules) and
   the palette of missing items, Reset to Default, Done; saved at once. Items WebKit cannot run yet
-  are listed in `docs-parity.md` (Toolbar).
+  are listed in `docs-parity.md` (Toolbar). Each toolbar zone is ONE `ToolbarItem` whose content is a
+  plain `ForEach` of glass capsules (`ZoneView`): a `ForEach` of toolbar content does not type-check
+  in a non-customizable toolbar, so never put one in `.toolbar { }`.
+- **Page tools and windows**: Zoom, Find on Page, Print, Screenshot, Reader view, Web Inspector toggle,
+  New Window (`WindowGroup`, a `BrowserModel` per window), the Tab Groups capsule, the sidebar's and
+  the start page's edit modes and the shortcut recorder in Settings > Keyboard; see `docs-parity.md`
+  (Page tools and windows, edit modes, Keyboard shortcut recorder, Remaining gaps). Reader view and
+  the recorder call the core (`axion-reader`, `axion-config` keymap) through the FFI.
 - **Tab bar**: `TabStrip` is a `safeAreaBar` at the top of the detail column (the start page
   scrolls under it with the soft edge effect) with the shown set's tabs. One
   `GlassEffectContainer` whose blend spacing (2) is below the capsules' gap (6), so they never
