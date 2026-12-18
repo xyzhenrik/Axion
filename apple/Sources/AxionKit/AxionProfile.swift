@@ -143,13 +143,6 @@ public final class AxionProfile: @unchecked Sendable {
         try core { try profile.clearDownloadsSince(since: since) }
     }
 
-    // MARK: Clear Browsing Data
-
-    /// Deletes the history visited at or after `since` (unix seconds; 0 deletes all of it).
-    public func clearHistory(since: Int64) throws {
-        try core { try profile.clearHistorySince(since: since) }
-    }
-
     // MARK: Recent searches
 
     /// What was searched for ("Recent Searches"), newest first; empty while

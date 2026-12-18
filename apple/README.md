@@ -418,9 +418,10 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   (`org.axionbrowser.Axion` is used for both the Mac and the iOS app for now, which allows a
   universal purchase but is not settled), the default-browser entitlement
   (`com.apple.developer.web-browser`) and its review, privacy labels.
-- **Website data**: the stand-in `WebKitPageHost` keeps no website data (non-persistent store), so
-  logins do not survive a relaunch. A real browser needs a persistent store per account, plus
-  Shields via `WKContentRuleList`; how they map to Axion's accounts is open.
+- **Website data**: normal tabs use one persistent store per account (`WebsiteDataManager`,
+  `WKWebsiteDataStore(forIdentifier:)`, id in the profile folder), private tabs a non-persistent one per
+  private session; Shields via `WKContentRuleList`. Clear Browsing Data and Website Data are in
+  Settings > Privacy. How Axion's accounts map to Apple's profiles is still open.
 
 ### Not done yet (iOS phase 1 limits)
 

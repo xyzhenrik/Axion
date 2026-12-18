@@ -127,7 +127,7 @@ public final class BrowsingDataCleaner {
         let since = range.startSeconds(now: now)
         if let profile {
             if kinds.contains(.history) {
-                do { try profile.clearHistory(since: since) } catch { failure = failure ?? error.localizedDescription }
+                do { try profile.clearHistory(since: range.start(now: now)) } catch { failure = failure ?? error.localizedDescription }
             }
             if kinds.contains(.downloads) {
                 do { try profile.clearDownloads(since: since) } catch { failure = failure ?? error.localizedDescription }

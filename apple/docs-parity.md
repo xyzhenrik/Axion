@@ -213,7 +213,8 @@ noted); "now" is applied.
 | `preferences.search_engines.keywords` | ignored | `@keyword query` in the address field searches that engine (built-in and the user's own, `SearchKeyword`) |
 | `security.send_gpc` | ignored | `navigator.globalPrivacyControl` is true (user script in every frame). WKWebView cannot add the `Sec-GPC` header |
 | `safe_browsing.enabled` | ignored | `WKPreferences.isFraudulentWebsiteWarningEnabled` (WebKit's own check; `axion-safebrowsing` is not in `axion-ffi`) |
-| `data.clear_cookies_on_quit` | ignored | the default website data store is emptied at the next launch before a page loads (a quit cannot wait). Today's tabs use non-persistent stores anyway, so nothing survives a quit; the key matters once tabs persist |
+| `data.clear_cookies_on_quit` | works | the account's persistent store (not WebKit's shared default) is emptied when the app quits (the main run loop waits up to 3 s for WebKit) and again at the next launch before a page loads, in case the quit was cut short |
+| `data.clear_range`, `data.clear_history`, `data.clear_cookies`, `data.clear_cache`, `data.clear_downloads` | works | remembered choices of Settings > Privacy > Clear Browsing Data |
 | `devtools.enabled` | ignored | `WKWebView.isInspectable` (Safari's Develop menu) |
 | `preferences.site.javascript` + per site | ignored | `WKWebpagePreferences.allowsContentJavaScript` per navigation (reload to apply) |
 | `preferences.site.images` + per site | ignored | content rule list (`block`, image and svg-document) with `if-top-url` / `unless-top-url` for the sites |
@@ -267,10 +268,25 @@ rule list, so a change reloads the page.
 
 ### Not covered
 
-- JavaScript dialogs (`alert`, `confirm`, `prompt`) and file upload panels still need `WKUIDelegate`
-  handlers (not part of settings).
+- Page UI (`WKUIDelegate`, in `WebKitPageHost`): `alert`, `confirm` and `prompt` are native alerts per tab
+  (title: the page's host, queued; from the third dialog on the alert offers "Don't Allow More Dialogs
+  from This Page", which holds until the tab navigates), `window.close()` closes the tab, device motion and
+  orientation ask first, element fullscreen (video) is on. `<input type=file>`: macOS shows an
+  `NSOpenPanel` (several files and folders as the page allows); on iOS WebKit's own picker needs only the
+  usage strings (`NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`; saving a page's image
+  needs `NSPhotoLibraryAddUsageDescription`). Link menus: macOS adds Open Link in New Tab / in Background,
+  Copy Link, Share Link and Save Image to Downloads to WebKit's menu (the page's `contextmenu` event says
+  what was clicked); the iOS long-press on a link shows Open, Open in New Tab / Background, Copy Link,
+  Share. Images on iOS keep WebKit's own menu (Save to Photos, Copy). Not done: Save Image fetches the
+  image without the page's cookies (`blob:` images are skipped); camera and microphone keep the system
+  prompt (Settings > Websites decides the default).
 - A pop-up a script opens without a click is dropped by WebKit with no signal, so there is no notice
   for it (unless popups are allowed). A window the app opens for `window.open` is a plain tab: the
   opener cannot script it, and `window.open('')` (about:blank) is ignored.
-- The tab's website data store is non-persistent today (STAND-IN host): cookies and sign-ins are not
-  kept between tabs or launches. Cookie keys act on what a page does within a session.
+- Website data: normal tabs of an account share ONE persistent `WKWebsiteDataStore(forIdentifier:)`
+  (the UUID is kept in `website-data-store-id` in the account's profile folder, so accounts stay apart);
+  cookies, logins, local storage, IndexedDB and caches survive tabs and launches. Private tabs share one
+  non-persistent store per private session, dropped when the last private tab closes. Settings >
+  Privacy has Clear Browsing Data (a range: last hour, 24 hours, today, last week, all time; history,
+  cookies and site data, cache, download list) and Manage Website Data (per site, remove). The choices
+  are the desktop's `data.clear_*` keys.
