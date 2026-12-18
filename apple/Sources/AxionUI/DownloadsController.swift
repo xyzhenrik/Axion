@@ -99,11 +99,12 @@ public final class DownloadsController {
     }
 
     public init(
-        profile: AxionProfile?, notifier: any DownloadNotifying = SilentDownloadNotifier(),
+        profile: AxionProfile?, notifier: (any DownloadNotifying)? = nil,
         localizer: Localizer = Localizer.preferred()
     ) {
         self.profile = profile
-        self.notifier = notifier
+        // A default argument would be built outside the main actor; the silent notifier is not.
+        self.notifier = notifier ?? SilentDownloadNotifier()
         self.localizer = localizer
         configStore = profile.flatMap { try? AxionSettings(configDirectory: $0.configDirectory) }
         reloadSettings()
