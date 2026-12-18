@@ -492,7 +492,7 @@ mod tests {
     fn search_engines_are_checked_by_the_core_and_saved_as_a_list() {
         let builtin = builtin_search_engines();
         assert_eq!(builtin.len(), 5);
-        assert_eq!((builtin[0].name.as_str(), builtin[0].keyword.as_str()), ("DuckDuckGo", "@duckduckgo"));
+        assert_eq!((builtin[0].name.as_str(), builtin[0].keyword.as_str()), ("Google", "@google"));
 
         let wiki = SearchEngineRecord {
             name: "Wikipedia".into(),

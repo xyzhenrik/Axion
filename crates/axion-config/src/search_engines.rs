@@ -10,15 +10,15 @@ use crate::SearchEngine;
 /// Axion's own engines: name and search address (`{}` is where the query goes). The first one
 /// is the default (`general.search_url`).
 pub const BUILTIN_SEARCH_ENGINES: [(&str, &str); 5] = [
-    ("DuckDuckGo", "https://duckduckgo.com/?q={}"),
     ("Google", "https://www.google.com/search?q={}"),
+    ("DuckDuckGo", "https://duckduckgo.com/?q={}"),
     ("Brave", "https://search.brave.com/search?q={}"),
     ("Startpage", "https://www.startpage.com/sp/search?query={}"),
     ("Ecosia", "https://www.ecosia.org/search?q={}"),
 ];
 
 /// The keywords of the built-in engines, in the order of [`BUILTIN_SEARCH_ENGINES`].
-pub const BUILTIN_KEYWORDS: [&str; 5] = ["@duckduckgo", "@google", "@brave", "@startpage", "@ecosia"];
+pub const BUILTIN_KEYWORDS: [&str; 5] = ["@google", "@duckduckgo", "@brave", "@startpage", "@ecosia"];
 
 /// A search address with `{}` where the query goes: `%s` is accepted too. Must be http(s) and
 /// have exactly one place for the query.

@@ -20,7 +20,7 @@ final class SettingsEditorsTests: XCTestCase {
     func testTheCoreDescribesTheSearchEnginePickerAsData() throws {
         let schema = try SettingsSchema.load()
         let search = try XCTUnwrap(schema.entry("general.search_url"))
-        XCTAssertEqual(search.choices.map(\.label), ["DuckDuckGo", "Google", "Brave", "Startpage", "Ecosia"])
+        XCTAssertEqual(search.choices.map(\.label), ["Google", "DuckDuckGo", "Brave", "Startpage", "Ecosia"])
         XCTAssertEqual(search.choices.first?.value.stringValue, AddressInput.defaultSearchTemplate)
         XCTAssertEqual(
             search.choicesFrom,
@@ -66,7 +66,7 @@ final class SettingsEditorsTests: XCTestCase {
         ]
         let values = [SearchEngines.customKey: SearchEngines.value(of: own)]
         let choices = search.allChoices(values: values)
-        XCTAssertEqual(choices.map(\.label), ["DuckDuckGo", "Google", "Brave", "Startpage", "Ecosia", "Wikipedia"])
+        XCTAssertEqual(choices.map(\.label), ["Google", "DuckDuckGo", "Brave", "Startpage", "Ecosia", "Wikipedia"])
         XCTAssertEqual(choices.last?.value, .string("https://w.org/?q={}"))
         // A key without a source keeps its own choices.
         let theme = try XCTUnwrap(schema.entry("appearance.theme"))
@@ -84,8 +84,8 @@ final class SettingsEditorsTests: XCTestCase {
 
     func testTheBuiltInEnginesHaveKeywords() {
         let builtin = SearchEngines.builtin()
-        XCTAssertEqual(builtin.map(\.name), ["DuckDuckGo", "Google", "Brave", "Startpage", "Ecosia"])
-        XCTAssertEqual(builtin.first?.keyword, "@duckduckgo")
+        XCTAssertEqual(builtin.map(\.name), ["Google", "DuckDuckGo", "Brave", "Startpage", "Ecosia"])
+        XCTAssertEqual(builtin.first?.keyword, "@google")
         XCTAssertEqual(builtin.first?.url, AddressInput.defaultSearchTemplate)
     }
 

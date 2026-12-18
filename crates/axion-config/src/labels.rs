@@ -777,7 +777,7 @@ mod tests {
     fn the_search_engine_picker_lists_the_builtin_engines_and_the_users_own() {
         let label = key_label("general.search_url").expect("row");
         assert_eq!(label.choices.len(), crate::BUILTIN_SEARCH_ENGINES.len());
-        assert_eq!(label.choices[1].label, "Google");
+        assert_eq!(label.choices[0].label, "Google");
         let from = label.choices_from.expect("the user's engines");
         assert_eq!(from.key, "preferences.search_engines.custom");
         // The fields it reads are the ones an engine has.
