@@ -1,138 +1,390 @@
 import AxionKit
+import CoreGraphics
 import SwiftUI
 
-/// The start page: Favourites (the first bookmarks) as tiles and Recently Visited, as in Safari.
+/// The start page (a new tab, Start Page): one of Axion's wallpapers (or the user's own photo)
+/// with the top sites as a row of tiles, the bookmarks and the unread Reading List over it,
+/// and Edit at the bottom (`StartPageEditor`). The same view on the Mac, the iPad and the iPhone.
+///
+/// The picture and the tiles are content: only the controls (Edit, Show More) are Liquid Glass.
+/// The tile plates are a blurred material so the icons stay readable on any picture.
 public struct StartPage: View {
     let model: BrowserModel
     @State private var position = ScrollPosition(edge: .top)
+    @State private var editing = false
+    /// Picks the built-in wallpaper while the setting is "landscapes" (a new one for every new
+    /// start page, as on the desktop).
+    @State private var seed = Int.random(in: 0..<10_000)
 
     public init(model: BrowserModel) {
         self.model = model
     }
 
+    private var store: StartPageStore { model.startPage }
+
     public var body: some View {
-        ScrollView {
-            StartPageContent(model: model)
-                .frame(maxWidth: .infinity)
+        ZStack {
+            StartWallpaperView(
+                store: store, choice: store.choice(random: seed), isPrivate: model.selectedTab?.isPrivate == true)
+            ScrollView {
+                StartPageSections(model: model, store: store)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { _, offset in
+                model.pageScrolled(to: offset)
+            }
+            .onChange(of: model.scrollDemoRequest) {
+                withAnimation { position.scrollTo(edge: .bottom) }
+            }
+            .scrollEdgeEffectStyle(.soft, for: .all)
         }
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { _, offset in
-            model.pageScrolled(to: offset)
+        .overlay(alignment: .bottom) {
+            StartPageFooter(store: store, choice: store.choice(random: seed)) { editing = true }
         }
-        .onChange(of: model.scrollDemoRequest) {
-            withAnimation { position.scrollTo(edge: .bottom) }
+        .task {
+            store.refresh()
         }
-        .scrollEdgeEffectStyle(.soft, for: .all)
-        // Content, not navigation: no glass here (HIG). Only the page background continues
-        // under the floating sidebar and the toolbar, so there is no seam behind the glass.
-        .background {
-            Rectangle()
-                .fill(.background)
-                .backgroundExtensionEffect()
+        .onChange(of: model.history.count) {
+            store.refresh()
+        }
+        .sheet(isPresented: $editing, onDismiss: { store.refresh() }) {
+            StartPageEditor(store: store, seed: seed) { editing = false }
         }
     }
 }
 
-/// The start page's content without its scroll view: Favourites (the first bookmarks) as
-/// tiles with the sites' icons, then Recently Visited. The tab overview shows it scaled down as
-/// the start page tab's picture.
+/// The start page as a picture, without scrolling or the Edit button: the tab overview shows
+/// it scaled down as the start page tab's card.
 public struct StartPageContent: View {
     let model: BrowserModel
-    @Environment(\.localizer) private var t
+    @State private var seed = Int.random(in: 0..<10_000)
 
     public init(model: BrowserModel) {
         self.model = model
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 84, maximum: 96), spacing: 16)]
-
     public var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            Text(t("Favourites"))
-                .font(.title2.weight(.bold))
-            if model.bookmarks.isEmpty {
-                Text(t("No Bookmarks"))
-                    .foregroundStyle(.secondary)
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                    ForEach(model.bookmarks.prefix(24)) { bookmark in
-                        FavoriteTile(title: bookmark.displayTitle, url: bookmark.url) {
-                            if let url = URL(string: bookmark.url) { model.open(url) }
-                        }
-                    }
-                }
-            }
-            if !model.history.isEmpty {
-                Text(t("Recently Visited"))
-                    .font(.title2.weight(.bold))
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(model.history.prefix(8)) { item in
-                        Button {
-                            if let url = URL(string: item.url) { model.open(url) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                FaviconView(address: item.url, size: 22)
-                                Text(item.displayTitle).lineLimit(1)
-                                Spacer()
-                                Text(URL(string: item.url)?.host ?? item.url)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .frame(maxWidth: 640)
-            }
+        ZStack(alignment: .top) {
+            StartWallpaperView(
+                store: model.startPage, choice: model.startPage.choice(random: seed),
+                isPrivate: model.selectedTab?.isPrivate == true)
+            StartPageSections(model: model, store: model.startPage)
         }
-        .padding(40)
-        .frame(maxWidth: 820, alignment: .leading)
+        .clipped()
     }
 }
 
-/// A favourite: the site's icon on a tile (a touch icon fills it, a small favicon sits in its
-/// middle, as in Safari), the title under it.
-private struct FavoriteTile: View {
-    let title: String
+// MARK: Wallpaper
+
+/// The picture under the page, dimmed by `home.background_dim` and blurred by
+/// `home.background_blur`, with a soft scrim at the top and bottom so white text and the bars'
+/// glass stay readable on a bright picture. Private tabs show no picture (as on the desktop).
+struct StartWallpaperView: View {
+    let store: StartPageStore
+    let choice: WallpaperChoice
+    let isPrivate: Bool
+    @State private var image: CGImage?
+
+    #if os(macOS)
+        private let maxPixel = 2880
+    #else
+        private let maxPixel = 2048
+    #endif
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.07, green: 0.08, blue: 0.10)
+            if let image, !isPrivate {
+                Color.clear.overlay {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .blur(radius: store.config.blur, opaque: true)
+                }
+                .clipped()
+                .transition(.opacity)
+                Color.black.opacity(store.config.dim)
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.28), location: 0),
+                    .init(color: .clear, location: 0.3),
+                    .init(color: .clear, location: 0.6),
+                    .init(color: .black.opacity(0.4), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.35), value: image == nil)
+        .task(id: choice) {
+            image = nil
+            image = await store.image(for: choice, maxPixel: maxPixel)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Edit at the bottom right (glass), the wallpaper's credit line at the bottom left.
+private struct StartPageFooter: View {
+    let store: StartPageStore
+    let choice: WallpaperChoice
+    let edit: () -> Void
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        HStack(alignment: .bottom) {
+            if let credit = choice.credit {
+                Text(t("Photo: {name}").replacingOccurrences(of: "{name}", with: credit))
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .shadow(color: .black.opacity(0.5), radius: 3)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            Button(action: edit) {
+                Label(t("Edit"), systemImage: "slider.horizontal.3")
+            }
+            .buttonStyle(.glass)
+            .controlSize(.regular)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
+    }
+}
+
+// MARK: Sections
+
+/// The page's rows, top to bottom: the privacy summary (hidden until a real counter exists),
+/// the top sites, the bookmarks and the unread Reading List, as far as the `home.*` switches
+/// and the data allow (`StartPageLayout.sections`).
+struct StartPageSections: View {
+    let model: BrowserModel
+    let store: StartPageStore
+    @Environment(\.localizer) private var t
+    @State private var rowWidth: CGFloat = 400
+    @State private var topSitesExpanded = false
+    @State private var bookmarksExpanded = false
+
+    private let padding: CGFloat = 24
+    private let cell: CGFloat = 84
+    private let spacing: CGFloat = 12
+
+    private var unread: [ReadingListItem] {
+        Array(model.readingList.filter { !$0.isRead }.prefix(4))
+    }
+
+    var body: some View {
+        let config = store.config
+        let sections = StartPageLayout.sections(
+            config, topSites: store.topSites.count, bookmarks: model.bookmarks.count,
+            unreadReadingList: unread.count, summary: store.privacySummary)
+        VStack(alignment: .leading, spacing: 30) {
+            ForEach(sections, id: \.self) { section in
+                switch section {
+                case .privacySummary:
+                    if let summary = store.privacySummary { PrivacySummaryCard(summary: summary) }
+                case .topSites:
+                    SiteTiles(
+                        title: t("Favourites"),
+                        sites: store.topSites.map { SiteTile(url: $0.url, title: $0.title) },
+                        limit: config.topSitesCount, expandedLimit: StartPageStore.expandedTopSites,
+                        rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $topSitesExpanded
+                    ) { open($0) }
+                case .favorites:
+                    SiteTiles(
+                        title: t("Bookmarks"),
+                        sites: model.bookmarks.map { SiteTile(url: $0.url, title: $0.displayTitle) },
+                        limit: config.bookmarkCount, expandedLimit: 24,
+                        rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $bookmarksExpanded
+                    ) { open($0) }
+                case .readingList:
+                    ReadingListRows(title: t("Reading List"), items: unread) { open($0) }
+                }
+            }
+        }
+        .padding(.horizontal, padding)
+        .padding(.top, 56)
+        .padding(.bottom, 90)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = max(0, $0 - padding * 2) }
+    }
+
+    private func open(_ address: String) {
+        if let url = URL(string: address) { model.open(url) }
+    }
+}
+
+struct SiteTile: Identifiable, Hashable {
     let url: String
+    let title: String
+    var id: String { url }
+}
+
+/// A titled row of site tiles: one row while collapsed, a grid after "Show More".
+private struct SiteTiles: View {
+    let title: String
+    let sites: [SiteTile]
+    let limit: Int
+    let expandedLimit: Int
+    let rowWidth: CGFloat
+    let cell: CGFloat
+    let spacing: CGFloat
+    @Binding var expanded: Bool
+    let open: (String) -> Void
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        let columns = StartPageLayout.columns(width: rowWidth, tile: cell, spacing: spacing)
+        let shown = StartPageLayout.visibleCount(
+            total: sites.count, columns: columns, limit: limit, expandedLimit: expandedLimit, expanded: expanded)
+        let hasMore = StartPageLayout.hasMore(
+            total: sites.count, columns: columns, limit: limit, expandedLimit: expandedLimit)
+        VStack(spacing: 14) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.white.opacity(0.92))
+                .shadow(color: .black.opacity(0.45), radius: 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.fixed(cell), spacing: spacing), count: max(1, min(columns, shown))),
+                spacing: 18
+            ) {
+                ForEach(sites.prefix(shown)) { site in
+                    SiteTileButton(site: site) { open(site.url) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if hasMore || expanded {
+                Button {
+                    withAnimation(.snappy) { expanded.toggle() }
+                } label: {
+                    Text(expanded ? t("Show Less") : t("Show More"))
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.glass)
+            }
+        }
+    }
+}
+
+/// A site: its real icon on a blurred plate (a touch icon fills it, a small favicon sits in its
+/// middle, as in Safari), the name under it.
+private struct SiteTileButton: View {
+    let site: SiteTile
     let action: () -> Void
 
     private let side: CGFloat = 64
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 7) {
                 icon
-                Text(title)
+                Text(site.title)
                     .font(.caption)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.55), radius: 3)
+                    .lineLimit(1)
                     .frame(maxWidth: 84)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(url)
+        .accessibilityLabel(site.title)
+        .help(site.url)
     }
 
     private var icon: some View {
-        let shape = RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
         return ZStack {
-            shape.fill(.quaternary)
-            if let image = FaviconStore.shared.image(for: URL(string: url)), image.pixelSide >= side * 1.5 {
+            shape.fill(.regularMaterial)
+            if let image = FaviconStore.shared.image(for: URL(string: site.url)), image.pixelSide >= side * 1.5 {
                 Image(platformImage: image)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
             } else {
-                FaviconView(address: url, size: side * 0.5)
+                FaviconView(address: site.url, size: side * 0.5)
             }
         }
         .frame(width: side, height: side)
         .clipShape(shape)
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+    }
+}
+
+/// The unread Reading List pages: icon, title and host on a blurred plate.
+private struct ReadingListRows: View {
+    let title: String
+    let items: [ReadingListItem]
+    let open: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.white.opacity(0.92))
+                .shadow(color: .black.opacity(0.45), radius: 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 0) {
+                ForEach(items) { item in
+                    Button {
+                        open(item.url)
+                    } label: {
+                        HStack(spacing: 10) {
+                            FaviconView(address: item.url, size: 24)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title.isEmpty ? item.url : item.title)
+                                    .lineLimit(1)
+                                Text(URL(string: item.url)?.host ?? item.url)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+}
+
+/// The privacy summary card: trackers blocked, data and time saved. It is drawn only when the
+/// store has a real `PrivacySummary` (SLOT, see `PrivacySummary`): never with made-up numbers.
+struct PrivacySummaryCard: View {
+    let summary: PrivacySummary
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            stat(summary.trackersBlocked.formatted(), t("trackers & ads blocked"))
+            stat(
+                ByteCountFormatter.string(fromByteCount: summary.bytesSaved, countStyle: .file),
+                t("bandwidth saved"))
+            stat(
+                Duration.seconds(summary.secondsSaved).formatted(
+                    .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)),
+                t("time saved"))
+        }
+        .padding(.vertical, 16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 3) {
+            Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

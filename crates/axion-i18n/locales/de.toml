@@ -2503,7 +2503,6 @@
 "The settings file could not be read. Changes are not saved." = "Die Einstellungsdatei konnte nicht gelesen werden. Änderungen werden nicht gesichert."
 
 # apple/Sources/AxionUI/StartPage.swift
-"Recently Visited" = "Zuletzt besucht"
 
 # apple/Sources/AxionUI/TabControls.swift
 "Pin Tab" = "Tab anheften"
@@ -2697,3 +2696,11 @@
 "The logs stay on this computer. Axion never sends them anywhere." = "Die Protokolle bleiben auf diesem Computer. Axion sendet sie nirgendwohin."
 "The last run of Axion did not end normally. Its log file may say why. It stays on this computer and is never sent anywhere." = "Der letzte Lauf von Axion wurde nicht normal beendet. Die Protokolldatei verrät vielleicht, warum. Sie bleibt auf diesem Computer und wird nirgendwohin gesendet."
 "Logging" = "Protokollierung"
+
+# apple/Sources/AxionUI/StartPage.swift
+"Show More" = "Mehr anzeigen"
+"Show Less" = "Weniger anzeigen"
+"Photo: {name}" = "Foto: {name}"
+
+# apple/Sources/AxionUI/StartPageEditor.swift
+"Random Landscape" = "Zufällige Landschaft"

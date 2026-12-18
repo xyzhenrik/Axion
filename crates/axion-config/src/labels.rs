@@ -578,6 +578,7 @@ fn build() -> Vec<KeyLabel> {
         config_only("layout.hide_single_tab_bar", tr_mark("Hide the tab bar with a single tab")),
         config_only("tabs.show_audio_indicator", tr_mark("Speaker on audible tabs")),
         config_only("tabs.remember_site_mute", tr_mark("Remember muted sites")),
+        config_only("home.show_reading_list", tr_mark("Reading List")),
         config_only("home.live_wallpapers", tr_mark("Live wallpapers")),
         config_only("home.neutral_ground", tr_mark("Chrome colour as background")),
         config_only("media.fullscreen_title", tr_mark("Title in fullscreen")),

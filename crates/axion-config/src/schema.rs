@@ -497,6 +497,9 @@ pub struct Home {
     top_sites_pages: Option<u32>,
     /// The most visited bookmarks as tiles under the top sites.
     pub show_bookmarks: bool,
+    /// The Reading List's unread pages as a row on the start page (the Apple apps' start page;
+    /// the desktop's start page has no such widget yet).
+    pub show_reading_list: bool,
     /// How many bookmark tiles at most (1-10): the most visited bookmarks, filled up with the
     /// most recently added ones.
     pub bookmark_count: u32,
@@ -681,6 +684,7 @@ impl Default for Home {
             top_sites_rows: 2,
             top_sites_pages: None,
             show_bookmarks: true,
+            show_reading_list: false,
             bookmark_count: 5,
             show_stats: true,
             background: "landscapes".to_owned(),

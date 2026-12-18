@@ -47,7 +47,11 @@ let package = Package(
             ]
         ),
         .target(name: "AxionKit", dependencies: ["AxionFFI"]),
-        .target(name: "AxionUI", dependencies: ["AxionKit"]),
+        // The start page's wallpapers (Resources/Wallpapers: copies of assets/wallpapers, about
+        // 0.9 MB in all) are a resource folder of this target.
+        .target(
+            name: "AxionUI", dependencies: ["AxionKit"],
+            resources: [.copy("Resources/Wallpapers")]),
         .target(name: "AxionMobile", dependencies: ["AxionKit", "AxionUI"]),
         .executableTarget(name: "AxionMac", dependencies: ["AxionKit", "AxionUI"]),
         .testTarget(name: "AxionKitTests", dependencies: ["AxionKit"]),

@@ -50,6 +50,22 @@ Rules carried over from the Rust side:
   directly, with no `#available` checks, `#if compiler` blocks or material fallbacks. Building needs
   Xcode 26 (the `macos-26` runner).
 
+## Start page
+
+`StartPage` (shared by the Mac window, the iPad and the iPhone) draws one of Axion's wallpapers
+(`Sources/AxionUI/Resources/Wallpapers`, copies of `assets/wallpapers`, the same names as
+`home.background` on the desktop) or the user's own photo, with the top sites (real icons from
+`FaviconStore`, ranked from the history by `TopSites`), the bookmarks and the unread Reading List
+over it; only Edit and Show More are Liquid Glass. Edit opens `StartPageEditor`: wallpaper picker
+(PhotosPicker on iOS, file importer on the Mac; photos are downscaled to 3072 px JPEG into
+`<profile>/home/backgrounds/`, the desktop's directory) and the row switches. Settings are the
+desktop's `home.*` keys (`show_top_sites`, `show_bookmarks`, `show_reading_list`, `background`,
+`background_dim`, ...) read and saved through the core by `StartPageStore`. The privacy summary
+card is a slot: `StartPageStore.privacySummary` is nil (card hidden, no numbers) until the blocker
+has a real counter. The wallpapers are procedurally drawn, so there is no photographer credit;
+`StartWallpaper.credit` shows a footer line as soon as one has a name. The Mac bundle script copies
+SwiftPM's `Axion_AxionUI.bundle` into `Contents/Resources`.
+
 ## Liquid Glass on the Mac (decisions)
 
 The window follows Safari on macOS 26 and Apple's rule that glass belongs to the navigation layer,
