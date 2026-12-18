@@ -25,6 +25,24 @@ public enum ShieldLevel: String, CaseIterable, Sendable {
     }
 }
 
+/// HTTPS-first (`security.https_mode`).
+public enum ShieldsHttpsMode: Sendable {
+    /// `http://` addresses load as they are.
+    case off
+    /// `https://` first; `http://` when the site has none.
+    case first
+    /// `https://` only.
+    case only
+
+    init(_ mode: HttpsModeRecord) {
+        switch mode {
+        case .off: self = .off
+        case .first: self = .first
+        case .only: self = .only
+        }
+    }
+}
+
 /// The `shields.*` settings the app acts on.
 public struct ShieldsSettings: Equatable, Sendable {
     public var defaultLevel: ShieldLevel
@@ -32,6 +50,8 @@ public struct ShieldsSettings: Equatable, Sendable {
     public var blockPopups: Bool
     public var blockRedirects: Bool
     public var stripTrackingParameters: Bool
+    /// `shields.debounce_redirects`.
+    public var debounceRedirects: Bool
     public var blockThirdPartyCookies: Bool
     public var lists: [String]
     public var updateIntervalHours: Float
@@ -39,12 +59,17 @@ public struct ShieldsSettings: Equatable, Sendable {
     public var pageListMax: Int
     /// `home.show_stats`.
     public var showStats: Bool
+    /// `security.https_mode`, `https_fallback_s`, `https_fallback_minutes`.
+    public var httpsMode: ShieldsHttpsMode
+    public var httpsFallbackSeconds: Int
+    public var httpsFallbackMinutes: Int
 
     public init(
         defaultLevel: ShieldLevel = .standard, hideAdElements: Bool = true, blockPopups: Bool = true,
         blockRedirects: Bool = true, stripTrackingParameters: Bool = true,
         blockThirdPartyCookies: Bool = true, lists: [String] = [], updateIntervalHours: Float = 96,
-        pageListMax: Int = 64, showStats: Bool = true
+        pageListMax: Int = 64, showStats: Bool = true, debounceRedirects: Bool = true,
+        httpsMode: ShieldsHttpsMode = .first, httpsFallbackSeconds: Int = 5, httpsFallbackMinutes: Int = 60
     ) {
         self.defaultLevel = defaultLevel
         self.hideAdElements = hideAdElements
@@ -55,6 +80,10 @@ public struct ShieldsSettings: Equatable, Sendable {
         self.lists = lists
         self.updateIntervalHours = updateIntervalHours
         self.pageListMax = pageListMax
+        self.debounceRedirects = debounceRedirects
+        self.httpsMode = httpsMode
+        self.httpsFallbackSeconds = httpsFallbackSeconds
+        self.httpsFallbackMinutes = httpsFallbackMinutes
         self.showStats = showStats
     }
 }
@@ -69,6 +98,31 @@ public enum ShieldsRuleFamily: Sendable {
     case cosmetic
     /// Third-party cookies blocked (`shields.block_third_party_cookies`).
     case cookies
+    /// `http://` subresources of `https://` pages upgraded: attached at every level.
+    case mixedContent
+}
+
+/// What the cosmetic filters say about one frame (see the core's `cosmetic` module).
+public struct ShieldsFrameResources: Equatable, Sendable {
+    public var hideSelectors: [String]
+    /// JSON-encoded procedural filters.
+    public var proceduralActions: [String]
+    /// Selectors generic hiding must not hide.
+    public var exceptions: [String]
+    /// Scriptlets for the page's own world, in their wrapper (empty: none).
+    public var injectedScript: String
+    public var genericHide: Bool
+
+    public init(
+        hideSelectors: [String] = [], proceduralActions: [String] = [], exceptions: [String] = [],
+        injectedScript: String = "", genericHide: Bool = false
+    ) {
+        self.hideSelectors = hideSelectors
+        self.proceduralActions = proceduralActions
+        self.exceptions = exceptions
+        self.injectedScript = injectedScript
+        self.genericHide = genericHide
+    }
 }
 
 /// One content blocker rule list: JSON at `fileURL`, named by a hash of its content.
@@ -153,7 +207,9 @@ public final class AxionShields: @unchecked Sendable {
             stripTrackingParameters: c.stripTrackingParameters,
             blockThirdPartyCookies: c.blockThirdPartyCookies, lists: c.lists,
             updateIntervalHours: c.updateIntervalHours, pageListMax: Int(c.pageListMax),
-            showStats: c.showStats)
+            showStats: c.showStats, debounceRedirects: c.debounceRedirects,
+            httpsMode: ShieldsHttpsMode(c.httpsMode), httpsFallbackSeconds: Int(c.httpsFallbackS),
+            httpsFallbackMinutes: Int(c.httpsFallbackMinutes))
     }
 
     /// Reads `config.toml` again.
@@ -182,6 +238,7 @@ public final class AxionShields: @unchecked Sendable {
                 case .networkFirstParty: .networkFirstParty
                 case .cosmetic: .cosmetic
                 case .cookies: .cookies
+                case .mixedContent: .mixedContent
                 }
             return ShieldsRuleSet(
                 identifier: $0.identifier, family: family, ruleCount: Int($0.ruleCount),
@@ -230,10 +287,45 @@ public final class AxionShields: @unchecked Sendable {
             url: url.absoluteString, userGesture: userGesture)
     }
 
-    /// Of the requests a page saw fail, those Shields is the reason for.
-    public func classifyBlocked(pageURL: URL, requests: [ShieldsFailedRequest]) -> [ShieldsBlockedRequest] {
+    /// Whether Shields would block a request of the frame at `frameURL` of the tab at `pageURL`.
+    public func wouldBlock(url: String, frameURL: String, pageURL: URL, kind: String) -> Bool {
+        engine.wouldBlockInFrame(url: url, frameUrl: frameURL, pageUrl: pageURL.absoluteString, kind: kind)
+    }
+
+    /// The cosmetic resources of a frame; nil when Shields or hiding is off for the page.
+    public func frameResources(frameURL: String, pageURL: URL) -> ShieldsFrameResources? {
+        engine.frameResources(frameUrl: frameURL, pageUrl: pageURL.absoluteString).map {
+            ShieldsFrameResources(
+                hideSelectors: $0.hideSelectors, proceduralActions: $0.proceduralActions,
+                exceptions: $0.exceptions, injectedScript: $0.injectedScript, genericHide: $0.generichide)
+        }
+    }
+
+    /// The generic hide selectors for the classes and ids a page uses.
+    public func genericSelectors(pageURL: URL, classes: [String], ids: [String], exceptions: [String]) -> [String] {
+        engine.genericSelectors(
+            pageUrl: pageURL.absoluteString, classes: classes, ids: ids, exceptions: exceptions)
+    }
+
+    /// The address a tracking redirector at `url` points at (nil: none, or switched off).
+    public func debounced(_ url: URL, from page: URL?) -> URL? {
+        engine.debounce(url: url.absoluteString, pageUrl: page?.absoluteString ?? "").flatMap { URL(string: $0) }
+    }
+
+    /// The `https://` address HTTPS-first tries for `url` (nil: not applicable or switched off).
+    public func httpsUpgrade(_ url: URL) -> URL? {
+        engine.upgradeHttps(url: url.absoluteString).flatMap { URL(string: $0) }
+    }
+
+    /// The registrable domain (eTLD+1) of an address.
+    public func registrableDomain(_ url: String) -> String? { engine.registrableDomain(url: url) }
+
+    /// Of the requests a frame saw fail or load, those Shields is the reason for.
+    public func classifyBlocked(
+        pageURL: URL, frameURL: String? = nil, requests: [ShieldsFailedRequest]
+    ) -> [ShieldsBlockedRequest] {
         engine.classifyBlocked(
-            pageUrl: pageURL.absoluteString,
+            pageUrl: pageURL.absoluteString, frameUrl: frameURL,
             requests: requests.map { ReportedRequest(url: $0.url, kind: $0.kind) }
         ).map { ShieldsBlockedRequest(url: $0.url, host: $0.host) }
     }

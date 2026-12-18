@@ -8,9 +8,9 @@ import WebKit
 ///
 /// Shields (`ShieldsController`): the tab has the content blocker lists of its site's level
 /// (`applyShields()`, swapped in the navigation policy when the next page has another level),
-/// tracking parameters are stripped from top-level links and ad redirects without a click are
-/// refused there, and a reporter script tells which requests failed so the ones Shields is the
-/// reason for are counted (see `ShieldsScripts`).
+/// tracking redirectors and parameters are cleaned from top-level links, http becomes https first
+/// and ad redirects without a click are refused there. The page scripts (request blocking,
+/// stats, cosmetic filtering, scriptlets) and the page counter live in `ShieldsPageSession`.
 ///
 /// Audio (the tab's speaker and Mute Tab): WebKit's public API has no "audible" flag and no
 /// per-view mute, so a script in an isolated content world (`axion-media`, invisible to the
@@ -33,16 +33,12 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     private var audibleFrames: Set<String> = []
     /// Shields (nil: none, e.g. in tests).
     private let shields: ShieldsController?
-    /// Names the event the page-world helper reports failures with (new for every host).
-    private let shieldsToken = "axion-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
-    /// The isolated world of the Shields reporter.
-    private let shieldsWorld = WKContentWorld.world(name: "axion-shields")
+    /// Page scripts, counter and address cleaning of Shields (nil without Shields).
+    private var shieldsSession: ShieldsPageSession?
     /// The level whose lists the tab has now (nil: none attached yet).
     private var attachedLevel: ShieldLevel?
     /// The generation of the lists the tab was last given (they may have been compiled since).
     private var attachedGeneration = -1
-    /// What the current page has had blocked.
-    private var pageCounter = ShieldsPageCounter()
     /// An address the app itself is loading (typed, bookmark, reload): not a page's redirect.
     private var browserLoad: URL?
     public private(set) var state = PageState()
@@ -59,7 +55,6 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     /// cookies or caches behind.
     public init(persistent: Bool = false, shields: ShieldsController? = nil) {
         self.shields = shields
-        pageCounter = ShieldsPageCounter(maxHosts: shields?.settings.pageListMax ?? 64)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = persistent ? .default() : .nonPersistent()
         contentController = WKUserContentController()
@@ -68,8 +63,11 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         super.init()
         // The proxy holds the host weakly (the controller keeps its handlers strongly).
         contentController.add(MediaMessageProxy(host: self), contentWorld: mediaWorld, name: Self.mediaHandler)
-        contentController.add(
-            ShieldsMessageProxy(host: self), contentWorld: shieldsWorld, name: ShieldsScripts.handler)
+        if let shields, shields.isAvailable {
+            shieldsSession = ShieldsPageSession(
+                shields: shields, webView: webView, contentController: contentController)
+            shieldsSession?.onChange = { [weak self] in self?.publish(finished: false) }
+        }
         installMediaScript()
         webView.navigationDelegate = self
         shields?.register(self)
@@ -240,7 +238,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
             canGoBack: webView.canGoBack,
             canGoForward: webView.canGoForward,
             isPlayingAudio: !audibleFrames.isEmpty,
-            isMuted: muted, shieldsBlocked: pageCounter.blocked)
+            isMuted: muted, shieldsBlocked: shieldsSession?.counter.blocked ?? 0)
         guard next != state || finished else { return }
         state = next
         onChange?(next, finished)
@@ -257,7 +255,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         // hello from their script).
         mediaFrames = [:]
         audibleFrames = []
-        pageCounter = ShieldsPageCounter(maxHosts: shields?.settings.pageListMax ?? 64)
+        shieldsSession?.didCommit()
         publish(finished: false)
     }
 
@@ -275,12 +273,13 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
+        shieldsSession?.didFailProvisional(error)
         publish(finished: false)
     }
 
     // MARK: Shields
 
-    public var shieldsBlockedHosts: [(host: String, count: Int)] { pageCounter.hosts }
+    public var shieldsBlockedHosts: [(host: String, count: Int)] { shieldsSession?.counter.hosts ?? [] }
 
     /// Gives the tab the lists of its current site's level (the page's, or the next one's when
     /// `url` is given). Lists take effect for loads after the change.
@@ -300,27 +299,18 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     /// The Shields level changed for this tab's site: lists swapped, page reloaded to use them.
     public func reloadForShields() {
         applyShields()
+        if let url = webView.url, shieldsSession?.prepare(for: url) == true {
+            installMediaScript()
+        }
         webView.reload()
-    }
-
-    /// A message of the reporter script: requests that failed. Those the lists would block are
-    /// the page's blocked count, and join the lifetime counter.
-    fileprivate func shieldsMessage(_ message: WKScriptMessage) {
-        guard let shields, let engine = shields.engine, let page = webView.url else { return }
-        let requests = ShieldsReport.parse(message.body)
-        guard !requests.isEmpty else { return }
-        let blocked = engine.classifyBlocked(pageURL: page, requests: requests)
-        let added = pageCounter.add(blocked)
-        guard added > 0 else { return }
-        shields.record(added)
-        publish(finished: false)
     }
 
     public func webView(
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        guard let shields, let engine = shields.engine, navigationAction.targetFrame?.isMainFrame == true,
+        guard let shields, let engine = shields.engine, let session = shieldsSession,
+            navigationAction.targetFrame?.isMainFrame == true,
             let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https"
         else {
             decisionHandler(.allow)
@@ -340,15 +330,15 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
             decisionHandler(.cancel)
             return
         }
-        // Tracking parameters come off links and typed addresses: load the clean address instead
-        // (it has nothing to strip, so this happens once).
-        if settings.stripTrackingParameters, navigationAction.request.httpMethod == "GET",
-            let clean = engine.strippedTracking(url)
-        {
+        // Tracking redirectors, tracking parameters and plain http: cancel and load the cleaned
+        // request instead (Referer kept; it has nothing left to clean, so this happens once).
+        if let cleaned = session.rewrite(navigationAction, to: url) {
             decisionHandler(.cancel)
-            webView.load(URLRequest(url: clean))
+            webView.load(cleaned)
             return
         }
+        // The page this load will become: its token, level and scriptlets.
+        if session.prepare(for: url) { installMediaScript() }
         decisionHandler(.allow)
     }
 
@@ -365,16 +355,9 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
             WKUserScript(
                 source: Self.mediaScript(muted: muted), injectionTime: .atDocumentStart,
                 forMainFrameOnly: false, in: mediaWorld))
-        // Failures are only reported while Shields is on for the tab (the lists are attached).
-        if shields?.isAvailable == true {
-            contentController.addUserScript(
-                WKUserScript(
-                    source: ShieldsScripts.reporter(token: shieldsToken), injectionTime: .atDocumentStart,
-                    forMainFrameOnly: false, in: shieldsWorld))
-            contentController.addUserScript(
-                WKUserScript(
-                    source: ShieldsScripts.pageHelper(token: shieldsToken), injectionTime: .atDocumentStart,
-                    forMainFrameOnly: false, in: .page))
+        // Shields' scripts exist only while Shields is on for the site the tab is going to.
+        for script in shieldsSession?.userScripts() ?? [] {
+            contentController.addUserScript(script)
         }
     }
 
@@ -464,24 +447,6 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
           if (muted) { setMuted(true); }
         })();
         """
-    }
-}
-
-/// Forwards the Shields reporter's messages to its host (weakly, like the media proxy).
-private final class ShieldsMessageProxy: NSObject, WKScriptMessageHandler {
-    private weak var host: WebKitPageHost?
-
-    init(host: WebKitPageHost) {
-        self.host = host
-    }
-
-    func userContentController(
-        _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
-    ) {
-        // WebKit delivers script messages on the main thread.
-        MainActor.assumeIsolated {
-            self.host?.shieldsMessage(message)
-        }
     }
 }
 

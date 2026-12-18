@@ -159,41 +159,77 @@ public final class ShieldsController {
     }
 
     /// Compiles the rule lists the default level and the sites' levels need (the first-party
-    /// counterparts only when something is Aggressive), and removes WebKit's older Axion lists.
+    /// counterparts only when something is Aggressive), the always-on mixed content list, and
+    /// removes WebKit's older Axion lists.
     private func compileNeeded() async {
         guard let engine, let store = Self.store else { return }
         let siteLevels = engine.siteLevels().map(\.level)
         let wantFirstParty = ShieldsAttachment.needsFirstParty(
             defaultLevel: settings.defaultLevel, siteLevels: siteLevels)
         var wanted = ShieldsAttachment.ruleSets(for: .standard, settings: settings, from: ruleSets)
+        wanted += ShieldsAttachment.alwaysOn(from: ruleSets)
         if wantFirstParty {
             wanted += ruleSets.filter { $0.family == .networkFirstParty }
         }
         compiled = compiled.filter { id, _ in wanted.contains { $0.identifier == id } }
         for set in wanted where compiled[set.identifier] == nil {
-            let found: WKContentRuleList? = try? await store.lookUpContentRuleList(forIdentifier: set.identifier)
-            if let found {
-                compiled[set.identifier] = found
-                continue
-            }
-            // Reading and decoding a big file: off the main thread.
-            let json = await Task.detached(priority: .utility) {
-                try? String(contentsOf: set.fileURL, encoding: .utf8)
-            }.value
-            guard let json else { continue }
-            do {
-                compiled[set.identifier] = try await store.compileContentRuleList(
-                    forIdentifier: set.identifier, encodedContentRuleList: json)
-            } catch {
-                // One list WebKit refuses (too big, an unsupported rule) must not take the rest
-                // down: its rules are not applied, the others are.
-                continue
-            }
+            await compile(set, in: store)
         }
         // Lists of earlier builds of the filter lists are not needed any more.
         let current = Set(ruleSets.map(\.identifier))
-        for id in await store.getAvailableContentRuleListIdentifiers() ?? [] where id.hasPrefix("axion-") && !current.contains(id) {
-            try? await store.removeContentRuleList(forIdentifier: id)
+        for id in await Self.availableIdentifiers(in: store) where id.hasPrefix("axion-") && !current.contains(id) {
+            await Self.remove(id, in: store)
+        }
+    }
+
+    /// Compiles one rule set (or finds it by its content-hash name) into `compiled`. A list WebKit
+    /// refuses (too big, an unsupported rule) is skipped: its rules are not applied, the others are.
+    private func compile(_ set: ShieldsRuleSet, in store: WKContentRuleListStore) async {
+        if let found = await Self.lookUp(set.identifier, in: store) {
+            compiled[set.identifier] = found
+            return
+        }
+        // Reading and decoding a big file: off the main thread.
+        let json = await Task.detached(priority: .utility) {
+            try? String(contentsOf: set.fileURL, encoding: .utf8)
+        }.value
+        guard let json else { return }
+        compiled[set.identifier] = await Self.compile(set.identifier, json: json, in: store)
+    }
+
+    // The store's completion-handler APIs, wrapped once (the async variants are not used).
+
+    private static func lookUp(_ identifier: String, in store: WKContentRuleListStore) async -> WKContentRuleList? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<WKContentRuleList?, Never>) in
+            store.lookUpContentRuleList(forIdentifier: identifier) { list, _ in
+                continuation.resume(returning: list)
+            }
+        }
+    }
+
+    private static func compile(
+        _ identifier: String, json: String, in store: WKContentRuleListStore
+    ) async -> WKContentRuleList? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<WKContentRuleList?, Never>) in
+            store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, _ in
+                continuation.resume(returning: list)
+            }
+        }
+    }
+
+    private static func availableIdentifiers(in store: WKContentRuleListStore) async -> [String] {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[String], Never>) in
+            store.getAvailableContentRuleListIdentifiers { identifiers in
+                continuation.resume(returning: identifiers ?? [])
+            }
+        }
+    }
+
+    private static func remove(_ identifier: String, in store: WKContentRuleListStore) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            store.removeContentRuleList(forIdentifier: identifier) { _ in
+                continuation.resume()
+            }
         }
     }
 
@@ -202,9 +238,10 @@ public final class ShieldsController {
         return store
     }
 
-    /// The compiled lists of a level (those compiled so far).
+    /// The compiled lists of a level (those compiled so far), and the always-on ones.
     func ruleLists(for level: ShieldLevel) -> [WKContentRuleList] {
-        ShieldsAttachment.ruleSets(for: level, settings: settings, from: ruleSets)
+        (ShieldsAttachment.ruleSets(for: level, settings: settings, from: ruleSets)
+            + ShieldsAttachment.alwaysOn(from: ruleSets))
             .compactMap { compiled[$0.identifier] }
     }
 
@@ -212,7 +249,9 @@ public final class ShieldsController {
     /// start compiled Standard only).
     func ensureCompiled(for level: ShieldLevel) {
         guard level == .aggressive, ruleSets.contains(where: { $0.family == .networkFirstParty }),
-            ruleLists(for: .aggressive).count < ShieldsAttachment.ruleSets(for: .aggressive, settings: settings, from: ruleSets).count
+            ruleLists(for: .aggressive).count
+                < ShieldsAttachment.ruleSets(for: .aggressive, settings: settings, from: ruleSets).count
+                + ShieldsAttachment.alwaysOn(from: ruleSets).count
         else { return }
         task = Task { [weak self] in
             guard let self else { return }
@@ -224,17 +263,7 @@ public final class ShieldsController {
     private func compileFirstParty() async {
         guard let store = Self.store else { return }
         for set in ruleSets where set.family == .networkFirstParty && compiled[set.identifier] == nil {
-            let found: WKContentRuleList? = try? await store.lookUpContentRuleList(forIdentifier: set.identifier)
-            if let found {
-                compiled[set.identifier] = found
-                continue
-            }
-            let json = await Task.detached(priority: .utility) {
-                try? String(contentsOf: set.fileURL, encoding: .utf8)
-            }.value
-            guard let json else { continue }
-            compiled[set.identifier] = try? await store.compileContentRuleList(
-                forIdentifier: set.identifier, encodedContentRuleList: json)
+            await compile(set, in: store)
         }
     }
 

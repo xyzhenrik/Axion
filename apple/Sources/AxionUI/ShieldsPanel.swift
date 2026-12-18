@@ -49,7 +49,11 @@ public struct ShieldsPanel: View {
                     dismiss()
                     openSettings()
                 }
-                .buttonStyle(.link)
+                #if os(macOS)
+                    .buttonStyle(.link)
+                #else
+                    .buttonStyle(.borderless)
+                #endif
                 .font(.callout)
             }
         }

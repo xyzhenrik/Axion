@@ -23,6 +23,11 @@ public enum ShieldsAttachment {
         return all.filter { wanted.contains($0.family) }
     }
 
+    /// The lists every tab has, whatever its level (mixed content upgrades).
+    public static func alwaysOn(from all: [ShieldsRuleSet]) -> [ShieldsRuleSet] {
+        all.filter { $0.family == .mixedContent }
+    }
+
     /// Whether the lists of `level` include the first-party counterparts (compiled only when a
     /// site or the default needs them).
     public static func needsFirstParty(defaultLevel: ShieldLevel, siteLevels: [ShieldLevel]) -> Bool {
