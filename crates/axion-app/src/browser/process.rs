@@ -369,7 +369,6 @@ impl Process {
                 config.window.decorations == axion_config::WindowDecorations::Custom
                     && transparent_windows(event_loop),
             )
-            .with_maximized(options.maximized || (restore && saved_window.maximized))
             // Test runs (`--capture`, `AXION_NO_FOCUS=1`) must not steal the focus from the user.
             .with_active(options.capture.is_none() && std::env::var_os("AXION_NO_FOCUS").is_none());
         if let Some((x, y)) = placement.as_ref().and_then(|p| p.position) {
@@ -386,7 +385,12 @@ impl Process {
             attributes,
             config.window.decorations == axion_config::WindowDecorations::Custom,
         );
-        let attributes = crate::a11y::attributes(attributes, &config);
+        let show = crate::a11y::plan_for(
+            event_loop,
+            &config,
+            options.maximized || (restore && saved_window.maximized),
+        );
+        let attributes = crate::a11y::attributes(attributes, show);
         let attributes = crate::app_icon::with_icon(
             attributes,
             crate::app_icon::Variant::startup(config.appearance.app_icon),
@@ -400,7 +404,7 @@ impl Process {
             &window,
             config.window.decorations == axion_config::WindowDecorations::Custom,
         );
-        // Screen readers: the adapter is attached before the window shows (it shows it).
+        // Screen readers: the adapter is attached before the window shows (`reveal` shows it).
         let access = crate::a11y::attach(event_loop, &window, &config);
 
         match options.position {
@@ -416,6 +420,7 @@ impl Process {
         {
             crate::platform::windows::fit_to_work_area(&window);
         }
+        crate::a11y::reveal(&window, show);
         // Test runs go straight to the taskbar: neither focus nor a visible window for the user.
         if options.capture.is_some() || std::env::var_os("AXION_NO_FOCUS").is_some() {
             minimize_test_window(&window);
@@ -845,7 +850,6 @@ impl Process {
             .with_min_inner_size(winit::dpi::LogicalSize::new(min_size.0, min_size.1))
             .with_decorations(!custom)
             .with_transparent(custom && transparent_windows(event_loop))
-            .with_maximized(maximized)
             .with_active(!test_run);
         if let Some((x, y)) = position {
             attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
@@ -866,7 +870,8 @@ impl Process {
         }
         #[cfg(windows)]
         let attributes = crate::platform::windows::frame_attributes(attributes, custom);
-        let attributes = crate::a11y::attributes(attributes, config);
+        let show = crate::a11y::plan_for(event_loop, config, maximized);
+        let attributes = crate::a11y::attributes(attributes, show);
         let attributes = crate::app_icon::with_icon(
             attributes,
             crate::app_icon::Variant::startup(config.appearance.app_icon),
@@ -883,6 +888,7 @@ impl Process {
                 crate::platform::windows::fit_to_work_area(&window);
             }
         }
+        crate::a11y::reveal(&window, show);
         // Test runs go straight to the taskbar, as the first window does.
         if test_run {
             minimize_test_window(&window);

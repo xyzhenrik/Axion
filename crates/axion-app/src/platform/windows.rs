@@ -92,6 +92,55 @@ pub fn fit_to_work_area(window: &Window) {
     window.set_outer_position(PhysicalPosition::new(x, y));
 }
 
+// ---------------------------------------------------------------- foreground
+
+/// The launching process lets the running Axion `pid` take the foreground. Windows' foreground
+/// lock only lets the process that has the user's input (the one just started from the icon or
+/// a link) hand that right on: it must do so before the running one tries to raise its window.
+pub fn allow_foreground(pid: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    // SAFETY: plain call with a process id; failure (the process is gone) is just false.
+    unsafe { AllowSetForegroundWindow(pid) != 0 }
+}
+
+/// Brings `window` to the front: restores it if minimized (a maximized one stays so), then
+/// `SetForegroundWindow`; if Windows refuses, the usual workaround of joining the input queue of
+/// the thread that owns the foreground window for a moment. False when the window still is not in
+/// front (the caller flashes its taskbar button).
+pub fn bring_to_front(window: &Window) -> bool {
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
+    };
+    let Ok(handle) = window.window_handle() else { return false };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else { return false };
+    let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: `hwnd` is this process's live window (winit keeps it alive while `window` is
+    // borrowed); every call below only reads or changes its z-order and activation state. The
+    // input attachment is undone on the same thread before returning.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        if SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd {
+            return true;
+        }
+        let front = GetForegroundWindow();
+        let front_thread =
+            if front.is_null() { 0 } else { GetWindowThreadProcessId(front, std::ptr::null_mut()) };
+        let ours = GetCurrentThreadId();
+        let attached =
+            front_thread != 0 && front_thread != ours && AttachThreadInput(ours, front_thread, 1) != 0;
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        if attached {
+            AttachThreadInput(ours, front_thread, 0);
+        }
+        GetForegroundWindow() == hwnd
+    }
+}
+
 // ---------------------------------------------------------------- custom frame
 
 use std::cell::Cell;
