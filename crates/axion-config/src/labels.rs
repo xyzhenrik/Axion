@@ -920,8 +920,7 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     ("network.disable_quic_when_routed", "no routing layer on Apple"),
     ("network.check_ip_url", "no routing layer on Apple"),
     ("translation.translate_changes", "no page translation on Apple yet"),
-    ("reader.button", "no Reader view on Apple yet"),
-    ("reader.remember_per_site", "no Reader view on Apple yet"),
+    ("reader.remember_per_site", "the Reader look is not remembered per site on Apple yet"),
 ];
 
 /// Keys that only the iPhone and iPad apps use.

@@ -23,6 +23,7 @@ mod autofill;
 mod bookmarks;
 mod library;
 mod passwords;
+mod reader;
 mod session;
 mod settings;
 mod shields;
@@ -38,6 +39,9 @@ pub use passwords::{
     PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE, VaultItemKind, VaultItemRecord,
     default_related_domains, delete_passwords_vault, generate_password, passwords_vault_exists,
 };
+pub use reader::{
+    ReaderLookRecord, ReaderMessageRecord, reader_exit_script, reader_parse_message, reader_probe_script,
+};
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 pub use sites::{SitePermissionRecord, SiteValueRecord};
 
@@ -49,7 +53,8 @@ pub use shields::{
 
 pub use settings::{
     LoadIssues, MacChordRecord, SearchEngineCheck, SearchEngineRecord, SettingPair, SettingValue, Settings,
-    ShortcutRecord, builtin_search_engines, check_search_engine, config_categories_json, default_shortcuts,
+    ShortcutCapture, ShortcutRecord, builtin_search_engines, capture_shortcut, check_search_engine,
+    config_categories_json, default_shortcuts,
 };
 
 uniffi::setup_scaffolding!();

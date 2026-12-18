@@ -379,9 +379,132 @@ impl Settings {
     pub fn shortcuts(&self) -> Vec<ShortcutRecord> {
         shortcuts_for(&lock(&self.state).current.keymap)
     }
+
+    /// The action (id) that already has this chord, if it is not `action` itself (the Keyboard
+    /// settings ask before taking a chord from another action).
+    pub fn shortcut_conflict(
+        &self,
+        action: String,
+        key: String,
+        command: bool,
+        option: bool,
+        control: bool,
+        shift: bool,
+    ) -> Option<String> {
+        let own: Action = action.parse().ok()?;
+        let chord = chord_of(&key, command, option, control, shift)?;
+        let keymap = axion_config::mac_keymap(&lock(&self.state).current.keymap);
+        keymap.action_for(&chord).filter(|found| *found != own).map(|found| found.to_string())
+    }
+
+    /// Gives `action` this chord (in memory; [`Settings::save`] writes it). Refused: an unknown
+    /// action, a chord that cannot be bound (see [`capture_shortcut`]).
+    pub fn set_shortcut(
+        &self,
+        action: String,
+        key: String,
+        command: bool,
+        option: bool,
+        control: bool,
+        shift: bool,
+    ) -> Result<(), FfiError> {
+        let bad = |message: String| FfiError::InvalidInput { message };
+        let parsed: Action = action.parse().map_err(|_| bad(format!("unknown action {action:?}")))?;
+        let chord = chord_of(&key, command, option, control, shift)
+            .ok_or_else(|| bad(format!("unknown key {key:?}")))?;
+        axion_config::check_binding(parsed, &chord).map_err(|r| bad(r.message().to_owned()))?;
+        let mut state = lock(&self.state);
+        if axion_config::mac_default_chord(parsed).as_ref() == Some(&chord) {
+            state.current.keymap.remove(&action);
+        } else {
+            state.current.keymap.insert(action, chord.to_string());
+        }
+        Ok(())
+    }
+
+    /// Takes the shortcut of `action` away (`""` in `[keymap]`; an action without a Mac default
+    /// just loses its entry).
+    pub fn clear_shortcut(&self, action: String) -> Result<(), FfiError> {
+        let parsed: Action = action
+            .parse()
+            .map_err(|_| FfiError::InvalidInput { message: format!("unknown action {action:?}") })?;
+        let mut state = lock(&self.state);
+        if axion_config::mac_default_chord(parsed).is_none() {
+            state.current.keymap.remove(&action);
+        } else {
+            state.current.keymap.insert(action, String::new());
+        }
+        Ok(())
+    }
+
+    /// Puts the Mac default back.
+    pub fn reset_shortcut(&self, action: String) {
+        lock(&self.state).current.keymap.remove(&action);
+    }
+}
+
+/// A chord in the keymap's form from the Mac's modifiers (Command is Ctrl, Option is Alt,
+/// Control is Super).
+fn chord_of(
+    key: &str,
+    command: bool,
+    option: bool,
+    control: bool,
+    shift: bool,
+) -> Option<axion_config::Chord> {
+    Some(axion_config::Chord {
+        modifiers: axion_config::Modifiers { ctrl: command, shift, alt: option, logo: control },
+        key: axion_config::Key::parse(key)?,
+    })
+}
+
+/// What a key event did to a shortcut being recorded.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ShortcutCapture {
+    /// Esc: the binding stays as it was.
+    Cancel,
+    /// Backspace or Delete alone: the action gets no shortcut.
+    Clear,
+    /// This chord can be the new binding.
+    Bind { chord: MacChordRecord },
+    /// This chord cannot be bound; `message` says why (translated); recording goes on.
+    Refused { message: String },
+}
+
+/// The core's rules of the Keyboard settings for one key event (Esc cancels, Backspace and
+/// Delete alone clear, keys that type need a modifier, the reserved chords are refused). The
+/// Mac reads Command as Ctrl, Option as Alt and Control as Super.
+#[uniffi::export]
+pub fn capture_shortcut(
+    action: String,
+    key: String,
+    command: bool,
+    option: bool,
+    control: bool,
+    shift: bool,
+) -> Result<ShortcutCapture, FfiError> {
+    let bad = |message: String| FfiError::InvalidInput { message };
+    let parsed: Action = action.parse().map_err(|_| bad(format!("unknown action {action:?}")))?;
+    let chord =
+        chord_of(&key, command, option, control, shift).ok_or_else(|| bad(format!("unknown key {key:?}")))?;
+    Ok(match axion_config::capture(parsed, &axion_config::CaptureInput::Key(chord)) {
+        axion_config::Captured::Cancel | axion_config::Captured::Waiting => ShortcutCapture::Cancel,
+        axion_config::Captured::Clear => ShortcutCapture::Clear,
+        axion_config::Captured::Bind(chord) => {
+            ShortcutCapture::Bind { chord: MacChord::from_chord(&chord).into() }
+        }
+        axion_config::Captured::Refused(refusal) => {
+            ShortcutCapture::Refused { message: refusal.message().to_owned() }
+        }
+    })
 }
 
 impl Settings {
+    /// The settings with this object's unsaved changes.
+    pub(crate) fn config(&self) -> Config {
+        lock(&self.state).current.clone()
+    }
+
     fn kind(&self, key: &str) -> Option<ValueKind> {
         self.entries.iter().find(|e| e.key == key).map(|e| e.kind)
     }
@@ -435,6 +558,49 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("config.toml")).unwrap();
         assert!(!text.contains("[toolbar]"), "{text}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_recorded_shortcut_is_saved_and_a_default_one_is_not() {
+        let dir = temp("shortcut");
+        let settings = open(&dir);
+        // Command-Shift-K for Back: not the default, so it is written.
+        settings.set_shortcut("back".into(), "k".into(), true, false, false, true).unwrap();
+        let back = settings.shortcuts().into_iter().find(|s| s.action == "back").unwrap();
+        assert_eq!(back.chord.map(|c| (c.key, c.command, c.shift)), Some(("k".into(), true, true)));
+        // Another action asking for it learns who has it.
+        assert_eq!(
+            settings.shortcut_conflict("forward".into(), "k".into(), true, false, false, true),
+            Some("back".into())
+        );
+        assert_eq!(settings.shortcut_conflict("back".into(), "k".into(), true, false, false, true), None);
+        settings.save().unwrap();
+        assert!(std::fs::read_to_string(dir.join("config.toml")).unwrap().contains("back"));
+        // The default chord again: the entry goes away.
+        settings.set_shortcut("back".into(), "[".into(), true, false, false, false).unwrap();
+        settings.clear_shortcut("forward".into()).unwrap();
+        let forward = settings.shortcuts().into_iter().find(|s| s.action == "forward").unwrap();
+        assert!(forward.chord.is_none());
+        settings.reset_shortcut("forward".into());
+        let forward = settings.shortcuts().into_iter().find(|s| s.action == "forward").unwrap();
+        assert!(forward.chord.is_some());
+        // A plain letter cannot be bound; unknown actions are refused.
+        assert!(settings.set_shortcut("back".into(), "k".into(), false, false, false, false).is_err());
+        assert!(settings.set_shortcut("nope".into(), "k".into(), true, false, false, false).is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn capturing_keys_follows_the_cores_rules() {
+        let cap = |k: &str, c, o, ctl, s| capture_shortcut("back".into(), k.into(), c, o, ctl, s).unwrap();
+        assert_eq!(cap("Escape", false, false, false, false), ShortcutCapture::Cancel);
+        assert_eq!(cap("Backspace", false, false, false, false), ShortcutCapture::Clear);
+        assert!(matches!(cap("k", false, false, false, false), ShortcutCapture::Refused { .. }));
+        match cap("k", true, false, false, true) {
+            ShortcutCapture::Bind { chord } => assert_eq!(chord.symbols, "\u{21e7}\u{2318}K"),
+            other => panic!("{other:?}"),
+        }
+        assert!(capture_shortcut("nope".into(), "k".into(), true, false, false, false).is_err());
     }
 
     #[test]

@@ -998,6 +998,7 @@ dependencies = [
  "axion-config",
  "axion-i18n",
  "axion-import",
+ "axion-reader",
  "axion-shields",
  "axion-store",
  "axion-vault",

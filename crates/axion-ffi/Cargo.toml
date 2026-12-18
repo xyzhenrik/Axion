@@ -18,6 +18,8 @@ path = "src/bin/uniffi-bindgen.rs"
 axion-config.workspace = true
 axion-i18n.workspace = true
 axion-import.workspace = true
+# Reader view: the article script and its protocol (WebKit runs the same reader.js).
+axion-reader.workspace = true
 axion-store.workspace = true
 # Filter lists and the WebKit content blocker export. No `download` feature: the apps fetch the
 # lists with URLSession, so no TLS stack (rustls, ring) is built for the Apple targets.
