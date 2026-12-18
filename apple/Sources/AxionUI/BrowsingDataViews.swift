@@ -170,10 +170,14 @@ private struct WebsiteDataSheet: View {
             }
             .overlay {
                 if loaded && shown.isEmpty {
-                    ContentUnavailableView(t("No Website Data"), systemImage: "externaldrive")
+                    if sites.isEmpty {
+                        ContentUnavailableView(t("No Website Data"), systemImage: "externaldrive")
+                    } else {
+                        ContentUnavailableView.search(text: search)
+                    }
                 }
             }
-            .searchable(text: $search, prompt: t("Search"))
+            .listSearchable(text: $search, prompt: t("Search Website Data"))
             .navigationTitle(t("Website Data"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

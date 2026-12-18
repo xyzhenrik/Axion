@@ -30,6 +30,9 @@ public struct QuickAccessView: View {
     @Environment(\.localizer) private var t
     /// A finished download shown with Quick Look (iPhone and iPad).
     @State private var previewURL: URL?
+    /// The search text of the Reading List, Playlist and Downloads (History, Bookmarks and
+    /// Passwords keep their own).
+    @State private var query = ""
 
     public init(kind: QuickAccessPanel, model: BrowserModel, dismiss: @escaping () -> Void) {
         self.kind = kind
@@ -50,6 +53,18 @@ public struct QuickAccessView: View {
                             Button(t("Clear List")) { model.clearDownloads() }
                         }
                     }
+                    if kind == .downloads || kind == .passwords {
+                        ToolbarItem(placement: .secondaryAction) {
+                            Button(kind == .downloads ? t("Download Settings…") : t("Password Settings…")) {
+                                dismiss()
+                                if kind == .downloads {
+                                    model.openSettings(pane: .general, key: "downloads.ask_where_to_save")
+                                } else {
+                                    model.openSettings(pane: .passwords, key: "passwords.autofill")
+                                }
+                            }
+                        }
+                    }
                     if kind == .readingList && model.readingList.contains(where: \.isRead) {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(t("Clear Read Items")) { model.clearReadReadingItems() }
@@ -67,6 +82,21 @@ public struct QuickAccessView: View {
         switch kind {
         case .bookmarks: t("Bookmarks")
         case .readingList: t("Reading List")
+        case .history: t("History")
+        case .playlist: t("Playlist")
+        case .downloads: t("Downloads")
+        case .passwords: t("Passwords")
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch kind {
+        case .bookmarks:
+            BookmarksView(model: model, dismiss: dismiss)
+        case .readingList:
+            readingListContent
+                .listSearchable(text: $query, prompt: t("Search Reading List"))
         case .history: t("History")
         case .playlist: t("Playlist")
         case .downloads: t("Downloads")
@@ -102,34 +132,84 @@ public struct QuickAccessView: View {
         case .history:
             HistoryView(model: model, dismiss: dismiss)
         case .playlist:
-            if model.playlist.isEmpty {
-                empty(
-                    t("No Videos"), "list.and.film",
-                    t("Save videos with the Playlist button in the address field, then watch them here."))
-            } else {
-                List {
-                    ForEach(model.playlist) { video in
-                        playlistRow(video)
-                    }
-                }
-            }
+            playlistContent
+                .listSearchable(text: $query, prompt: t("Search Playlist"))
         case .downloads:
-            if model.downloads.isEmpty {
-                empty(t("No Downloads"), "arrow.down.circle", t("Files you download appear here."))
-            } else {
-                List {
-                    ForEach(model.downloads) { download in
-                        DownloadRow(item: download, controller: model.downloadsController, preview: $previewURL)
-                    }
-                }
-                .quickLookPreview($previewURL)
-            }
+            downloadsContent
+                .listSearchable(text: $query, prompt: t("Search Downloads"))
         case .passwords:
             if let vault = model.vault {
                 PasswordsView(store: vault)
             } else {
                 // Only when the app made no vault (it always does): nothing to unlock.
                 empty(t("Passwords Unavailable"), "key", nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var readingListContent: some View {
+        if model.readingList.isEmpty {
+            empty(t("Nothing here yet"), "eyeglasses", nil)
+        } else {
+            let matching = ListFilter.filter(model.readingList, query: query, fields: \.searchFields)
+            if matching.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                // As on the desktop: the unread pages first, then the read ones.
+                let unread = matching.filter { !$0.isRead }
+                let read = matching.filter(\.isRead)
+                List {
+                    if !unread.isEmpty {
+                        Section(read.isEmpty ? "" : t("Unread")) {
+                            ForEach(unread) { readingRow($0) }
+                        }
+                    }
+                    if !read.isEmpty {
+                        Section(unread.isEmpty ? "" : t("Read")) {
+                            ForEach(read) { readingRow($0) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var playlistContent: some View {
+        if model.playlist.isEmpty {
+            empty(
+                t("No Videos"), "list.and.film",
+                t("Save videos with the Playlist button in the address field, then watch them here."))
+        } else {
+            let matching = ListFilter.filter(model.playlist, query: query, fields: \.searchFields)
+            if matching.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                List {
+                    ForEach(matching) { video in
+                        playlistRow(video)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var downloadsContent: some View {
+        if model.downloads.isEmpty {
+            empty(t("No Downloads"), "arrow.down.circle", t("Files you download appear here."))
+        } else {
+            let matching = ListFilter.filter(model.downloads, query: query, fields: \.searchFields)
+            if matching.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                List {
+                    ForEach(matching) { download in
+                        DownloadRow(item: download, controller: model.downloadsController, preview: $previewURL)
+                    }
+                }
+                .quickLookPreview($previewURL)
             }
         }
     }

@@ -694,3 +694,35 @@ only active while WebKit has nothing to go back to) pulls the page along with th
 (`homeSwipeOffset`) and commits by distance or speed (`HomeSwipe.commits`). Session restore: the
 core's tables know nothing of this, so the two flags are saved per tab id in the tab state archive
 (`home.json`, `TabStateArchive.homeMarks`).
+
+## Search in every list, collapsible History, private-tab lock, Settings links
+
+- **List search.** History, Bookmarks, Downloads, Reading List, Playlist, Passwords, Website Data,
+  the Website Settings site list (when no page is open), Settings and the tab overview all search.
+  One rule, `AxionKit/ListFilter.swift`: every word of the query must be found (case and
+  diacritics ignored) in the title, the address or the host; an empty result shows
+  `ContentUnavailableView.search`. The field is `.listSearchable` (`AxionUI/ListSearch.swift`):
+  always visible in the navigation bar on iPhone and iPad, in the toolbar on the Mac. The tab
+  overview keeps its own Safari-style magnifier that grows into a field (it uses `ListFilter` too);
+  History searches through the core (`historyByDay(query:)`, all pages, not only the loaded 1000).
+- **History days.** Each day is a `DisclosureGroup` with its count; only today starts open, older
+  days open on a tap, and while searching every day with a match is open (`HistoryDayExpansion`).
+- **Lock Private Tabs** (`privacy.lock_private_with_device`, default off; label "Face ID" on iOS,
+  "Touch ID or Password" on the Mac; `privacy.lock_private_after_minutes`, default 0). Entering the
+  private set (tab overview, new private tab, selecting a private tab) always locks. Returning
+  from the background locks when the app was away at least N minutes (0: always). While locked, and
+  while the app is inactive (the app switcher snapshot), `.privateTabLock(model)` covers the whole
+  window with a blur and an Unlock button (LocalAuthentication `.deviceOwnerAuthentication`, the
+  vault's policy: biometrics with passcode or account-password fallback; it asks once by itself).
+  "Show Normal Tabs" leaves without unlocking. No passcode: stays locked and says so. The state
+  machine is `AxionKit/PrivateLock.swift` (`PrivateLockState`, XCTests in `ListSearchTests.swift`
+  and `SettingsLinkAndLockTests.swift`). The desktop's own `privacy.lock_private_tabs` (account
+  password) is separate and stays desktop only.
+- **Settings links.** `model.openSettings(pane: SettingsPaneID, key:)` queues a
+  `SettingsDestination`; the window selects the pane (`SettingsModel.open`: the Mac's sidebar, the
+  iPhone's and iPad's pushed pane), scrolls to the key and highlights it for a moment
+  (`SettingsLinkResolver` picks the key's own pane if the given one does not hold it). Used by the
+  Shields panel (Privacy & Shields, `shields.default_level`), Website Settings ("Website Defaults
+  in Settings", Websites), Downloads ("Download Settings", `downloads.ask_where_to_save`) and
+  Passwords ("Password Settings", `passwords.autofill`). The plain gear buttons open Settings as
+  before.

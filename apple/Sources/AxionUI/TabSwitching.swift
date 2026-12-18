@@ -11,13 +11,8 @@ extension BrowserModel {
 
     /// The matching rule on its own.
     public static func filter(_ tabs: [BrowserTab], matching query: String) -> [BrowserTab] {
-        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return tabs }
-        return tabs.filter { tab in
-            let haystack = [tab.page.title, tab.page.url?.absoluteString ?? ""].joined(separator: "\n")
-            return words.allSatisfy {
-                haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
+        ListFilter.filter(tabs, query: query) {
+            [$0.page.title, $0.page.url?.absoluteString ?? "", $0.page.url?.host ?? ""]
         }
     }
 

@@ -153,6 +153,12 @@ public struct SiteSettingsTable: Equatable, Sendable {
         host.flatMap { sites[$0] }
     }
 
+    /// The sites that have any choice of their own matching the search text (`ListFilter`),
+    /// sorted.
+    public func configuredHosts(matching query: String = "") -> [String] {
+        ListFilter.filter(sites.keys.sorted(), query: query) { [$0] }
+    }
+
     /// The sites with an own choice for `keyPath`, sorted.
     public func hosts(where choice: (SiteOverrides) -> SiteChoice?, is wanted: SiteChoice) -> [String] {
         sites.filter { choice($0.value) == wanted }.map(\.key).sorted()

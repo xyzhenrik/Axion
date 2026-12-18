@@ -1259,6 +1259,13 @@ pub struct Privacy {
     pub lock_private_tabs: bool,
     /// Open the password card (focused) by itself when locked private browsing comes up.
     pub prompt_unlock_on_open: bool,
+    /// Apple apps: lock the private tabs behind Face ID, Touch ID or the device passcode (the
+    /// account password on the Mac). Private tabs and their overview cards are covered until the
+    /// user unlocks. The desktop browser uses `lock_private_tabs` instead. Default: off.
+    pub lock_private_with_device: bool,
+    /// Apple apps: minutes in the background after which the private tabs lock again (0: as
+    /// soon as the app leaves the foreground). Only with `lock_private_with_device`.
+    pub lock_private_after_minutes: u32,
     /// Older setting (locking again after time in the background), no longer used: an unlock
     /// lasts for the session. Accepted so old files load.
     #[serde(skip_serializing)]
@@ -1267,7 +1274,13 @@ pub struct Privacy {
 
 impl Default for Privacy {
     fn default() -> Self {
-        Self { lock_private_tabs: true, prompt_unlock_on_open: true, lock_after_seconds: None }
+        Self {
+            lock_private_tabs: true,
+            prompt_unlock_on_open: true,
+            lock_private_with_device: false,
+            lock_private_after_minutes: 0,
+            lock_after_seconds: None,
+        }
     }
 }
 

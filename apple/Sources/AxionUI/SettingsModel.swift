@@ -16,6 +16,12 @@ public final class SettingsModel {
     /// The last refused or failed change.
     public var lastError: String? = nil
     public var selectedSectionID: String? = nil
+    /// The pane an in-app link asked for; the iPhone's and iPad's Settings push it and set this
+    /// to nil (the Mac's window selects it in the sidebar).
+    public var requestedPaneID: String? = nil
+    /// The key an in-app link asked for: its row is scrolled to and highlighted, then this is
+    /// cleared (`SettingsPane`).
+    public var focusKey: String? = nil
     public var searchText = ""
     /// Advanced also lists the keys without a written label (`config.toml` names).
     public var showAllKeys = false

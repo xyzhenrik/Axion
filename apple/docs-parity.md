@@ -130,6 +130,7 @@ Core: `crates/axion-store` (`downloads` table, migration 24) and `crates/axion-f
 | `downloads.open_safe_files` | Mac: images, PDFs, text, audio and video open when done. Not on iOS |
 | `downloads.remove_list_items`, `downloads.list_limit` | applied when the list is read at launch ("on quit" = at the next start) |
 | `downloads.notify_when_finished` | new key (default on): local notification when a download finishes or fails |
+| `privacy.lock_private_with_device`, `privacy.lock_private_after_minutes` | new keys (default off, 0): private tabs and their overview cards are covered until Face ID / Touch ID / passcode (Mac: Touch ID or account password); also covered in the app switcher; relocks on entering the private set and after N minutes in the background |
 | `downloads.live_activity` | new key (default on, iPhone and iPad only): download progress as a Live Activity on the Lock Screen and in the Dynamic Island; updates only while the app runs. Hidden on the Mac |
 | `downloads.show_site_icons`, `downloads.drag_out`, `downloads.finish_watchdog_seconds` | not used |
 | `pdf.viewer = download` | PDFs are saved instead of shown |
@@ -256,7 +257,7 @@ rule list, so a change reloads the page.
 | `tabs.freeze_after_minutes`, `discard_after_minutes`, `limit_memory`, `keep_media_awake`, `preferences.performance.energy_saver` | WebKit and the system suspend, free and power-manage pages |
 | `home.show_search`, `show_clock`, `clock_format`, `show_notes`, `show_weather`, `weather_*`, `show_greeting`, `greeting_variety`, `background_rotation`, `live_wallpapers`, `neutral_ground` | the Apple start page has favourites, bookmarks, reading list, Shields statistics and one background |
 | `safe_browsing.check_subframes`, `heuristics` | WebKit's own check has no such options |
-| `privacy.lock_private_tabs`, `privacy.prompt_unlock_on_open` | private tabs are not locked on Apple |
+| `privacy.lock_private_tabs`, `privacy.prompt_unlock_on_open` | the desktop's account-password lock; Apple uses the two keys below |
 | `passwords.offer_to_save`, `passwords.autofill`, `autofill.*`, `passkeys.*` | no page AutoFill on Apple yet; passkeys are the system's |
 | `permissions.screen_sharing`, `notifications`, `clipboard`, `other`, `preferences.site.insecure_content` | WKWebView has no screen sharing or web notifications; WebKit asks for the clipboard itself and always blocks insecure active content |
 | `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (resume, autoadvance, volume, downloads, quick action, timeouts), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing card, Playlist playback and video downloader are desktop features |

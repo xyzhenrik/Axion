@@ -88,3 +88,36 @@ extension HistoryItem {
         return host
     }
 }
+
+/// Which days of the History list are open: only today at first, the older days are collapsed
+/// and open on a tap; while the list is searched every day with a match is open.
+public struct HistoryDayExpansion: Equatable, Sendable {
+    /// Days the user flipped away from their default (today open, older days closed).
+    public private(set) var flipped: Set<Date> = []
+
+    public init() {}
+
+    private static func isOpenByDefault(_ day: Date, now: Date, calendar: Calendar) -> Bool {
+        calendar.isDate(day, inSameDayAs: now)
+    }
+
+    /// Whether the day's entries are shown.
+    public func isExpanded(
+        _ day: Date, searching: Bool, now: Date = Date(), calendar: Calendar = .current
+    ) -> Bool {
+        if searching { return true }
+        return Self.isOpenByDefault(day, now: now, calendar: calendar) != flipped.contains(day)
+    }
+
+    /// The user opened or closed a day (ignored while searching, when every day stays open).
+    public mutating func set(
+        _ expanded: Bool, day: Date, searching: Bool, now: Date = Date(), calendar: Calendar = .current
+    ) {
+        guard !searching else { return }
+        if expanded == Self.isOpenByDefault(day, now: now, calendar: calendar) {
+            flipped.remove(day)
+        } else {
+            flipped.insert(day)
+        }
+    }
+}

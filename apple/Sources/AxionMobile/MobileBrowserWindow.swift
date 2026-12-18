@@ -69,12 +69,21 @@
                 .preferredColorScheme(session.colorScheme)
                 .tint(session.accentColor)
             }
+            // Covers the private tabs (and their overview cards) while locked or in the app switcher.
+            .privateTabLock(browser)
             // A tapped download notification asks for the Downloads screen.
             .onChange(of: browser.requestedPanel) {
                 if let requested = browser.requestedPanel {
                     browser.requestedPanel = nil
                     sheet = .quickAccess(requested)
                 }
+            }
+            // An in-app Settings link: the Settings sheet opens at its pane (and key).
+            .onChange(of: browser.requestedSettings) {
+                guard let destination = browser.requestedSettings else { return }
+                browser.requestedSettings = nil
+                session.settings.open(destination)
+                sheet = .settings
             }
             .onChange(of: scenePhase) {
                 switch scenePhase {

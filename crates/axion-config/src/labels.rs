@@ -512,6 +512,19 @@ fn build() -> Vec<KeyLabel> {
             tr_mark("Remove cookies and website data when Axion quits"),
         ),
         row("privacy.lock_private_tabs", "privacy", private, tr_mark("Lock private tabs")),
+        row(
+            "privacy.lock_private_with_device",
+            "privacy",
+            private,
+            tr_mark("Lock Private Tabs with Face ID"),
+        ),
+        row(
+            "privacy.lock_private_after_minutes",
+            "privacy",
+            private,
+            tr_mark("Lock again after (minutes in the background)"),
+        )
+        .range(0.0, 60.0, 1.0),
         row("extensions.enabled", "privacy", extensions, tr_mark("Allow extensions")).desktop_only(),
         row("extensions.web_store", "privacy", extensions, tr_mark("Install from the Chrome Web Store"))
             .desktop_only(),

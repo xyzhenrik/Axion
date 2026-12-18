@@ -55,6 +55,8 @@ struct BrowserWindow: View {
                 }
         }
         .frame(minWidth: 520, minHeight: 360)
+        // Covers the private tabs while they are locked (Touch ID or password) or the app is inactive.
+        .privateTabLock(model)
         // The window keeps its title (Window menu, Mission Control, VoiceOver); the toolbar
         // shows the Smart Search field instead, as Safari does.
         .navigationTitle(model.selectedTab?.displayTitle(t) ?? "Axion")
@@ -66,6 +68,14 @@ struct BrowserWindow: View {
                 get: { model.showsWebsiteSettings }, set: { model.showsWebsiteSettings = $0 })
         ) {
             WebsiteSettingsView(model: model) { model.showsWebsiteSettings = false }
+        }
+        // An in-app Settings link (Shields, a denied permission, ...): select its pane, then show
+        // the window.
+        .onChange(of: model.requestedSettings) {
+            guard let destination = model.requestedSettings else { return }
+            model.requestedSettings = nil
+            AppContext.settings?.open(destination)
+            openSettings()
         }
         .task {
             guard openSettingsAtLaunch else { return }

@@ -125,7 +125,7 @@ struct BookmarksView: View {
                 outline(tree)
             }
         }
-        .searchable(text: $query, prompt: Text(t("Search Bookmarks")))
+        .listSearchable(text: $query, prompt: t("Search Bookmarks"))
         .toolbar { toolbar(tree) }
         .sheet(item: $editDraft) { draft in
             BookmarkEditSheet(model: model, draft: draft)
