@@ -426,6 +426,34 @@ mod tests {
     }
 
     #[test]
+    fn clear_history_and_downloads_since() {
+        let dir = temp();
+        let p = profile(&dir);
+        p.record_visit("https://e.org/a".into(), "A".into()).unwrap();
+        p.add_download(
+            "https://e.org/f.zip".into(),
+            "/tmp/f.zip".into(),
+            "f.zip".into(),
+            String::new(),
+            1,
+            "complete".into(),
+        )
+        .unwrap();
+        // Everything so far happened before "the future": nothing goes.
+        let future = now() + 3600;
+        p.clear_history_since(future).unwrap();
+        p.clear_downloads_since(future).unwrap();
+        assert_eq!(p.recent_history(10).unwrap().len(), 1);
+        assert_eq!(p.downloads(10).unwrap().len(), 1);
+        // 0 clears all of it.
+        p.clear_history_since(0).unwrap();
+        p.clear_downloads_since(0).unwrap();
+        assert!(p.recent_history(10).unwrap().is_empty());
+        assert!(p.downloads(10).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn downloads_run_pause_finish_and_survive_clear() {
         let dir = temp();
         let p = profile(&dir);

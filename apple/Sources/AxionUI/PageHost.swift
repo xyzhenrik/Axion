@@ -91,6 +91,7 @@ public struct BrowserPageView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .overlay { PageDialogsOverlay(model: model) }
         .onChange(of: tab?.showsHome) { old, new in
             guard let old, let new, old != new else { return }
             slideBetweenStartPageAndPage(toStartPage: new)
@@ -121,6 +122,17 @@ public struct BrowserPageView: View {
                 sliding = false
                 slide = 0
             }
+        }
+    }
+}
+
+/// The selected page's JavaScript dialogs (alert, confirm, prompt) as native alerts.
+private struct PageDialogsOverlay: View {
+    let model: BrowserModel
+
+    var body: some View {
+        if model.selectedTab?.isStartPage == false, let center = (model.selectedHost as? any PageUIHost)?.dialogs {
+            PageDialogsView(center: center)
         }
     }
 }
@@ -214,6 +226,21 @@ public protocol PageHost: AnyObject {
     /// Puts back a state from `archivedState()` (in a host that has shown nothing yet); it loads
     /// the page shown. False when the engine did not take it (the caller loads the address).
     func restoreArchivedState(_ data: Data) -> Bool
+}
+
+/// What a page host that shows the page's own UI adds: JavaScript dialogs, the page closing
+/// itself, and links opened in new tabs (context menu, `target=_blank`, `window.open`).
+@MainActor
+public protocol PageUIHost: PageHost {
+    /// The page's JavaScript dialogs, shown by `PageDialogsView` while the tab is shown.
+    var dialogs: PageDialogCenter { get }
+    /// The page asked to close its window (`window.close()`).
+    var onCloseRequest: (() -> Void)? { get set }
+    /// The page or its context menu asked for a link in a new tab (`background`: without
+    /// switching to it).
+    var onOpenInNewTab: ((URL, _ background: Bool) -> Void)? { get set }
+    /// The host is going away: answers every open dialog so the engine is not left waiting.
+    func tearDown()
 }
 
 extension PageHost {

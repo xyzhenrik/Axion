@@ -58,6 +58,8 @@ targets:
         # Websites that ask for the camera or the location (Settings > Websites decides who may).
         NSCameraUsageDescription: Websites you allow can use the camera.
         NSLocationWhenInUseUsageDescription: Websites you allow can use your location.
+        NSPhotoLibraryUsageDescription: Axion lets you pick photos and videos from your library to upload to a website.
+        NSPhotoLibraryAddUsageDescription: Axion saves images you choose to save from a web page to your photo library.
         NSSpeechRecognitionUsageDescription: Axion turns what you say into text for voice search.
         # Downloads are saved in Documents/Downloads: the Files app shows them under
         # "On My iPhone > Axion" with these two keys.

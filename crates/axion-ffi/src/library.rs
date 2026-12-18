@@ -230,6 +230,22 @@ impl Profile {
         Ok(lock(&self.store).clear_ended_downloads()?)
     }
 
+    /// Deletes the history visited at or after `since` (unix seconds; 0 clears all of it).
+    pub fn clear_history_since(&self, since: i64) -> Result<(), FfiError> {
+        Ok(lock(&self.store).clear_history_since(since.max(0))?)
+    }
+
+    /// Removes the ended download list entries finished at or after `since` (unix seconds; 0
+    /// removes all ended ones; the files stay, running and paused downloads stay listed).
+    pub fn clear_downloads_since(&self, since: i64) -> Result<(), FfiError> {
+        let store = lock(&self.store);
+        if since <= 0 {
+            Ok(store.clear_ended_downloads()?)
+        } else {
+            Ok(store.clear_downloads_since(since)?)
+        }
+    }
+
     /// The Playlist: the videos of every list, each list in its order (newest first by
     /// default), at most `limit` in all.
     pub fn playlist_items(&self, limit: u32) -> Result<Vec<PlaylistRecord>, FfiError> {

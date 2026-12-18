@@ -137,6 +137,19 @@ public final class AxionProfile: @unchecked Sendable {
         try core { try profile.clearDownloads() }
     }
 
+    /// Removes the download list entries finished at or after `since` (unix seconds; 0 removes
+    /// all of them; the files stay).
+    public func clearDownloads(since: Int64) throws {
+        try core { try profile.clearDownloadsSince(since: since) }
+    }
+
+    // MARK: Clear Browsing Data
+
+    /// Deletes the history visited at or after `since` (unix seconds; 0 deletes all of it).
+    public func clearHistory(since: Int64) throws {
+        try core { try profile.clearHistorySince(since: since) }
+    }
+
     // MARK: Recent searches
 
     /// What was searched for ("Recent Searches"), newest first; empty while

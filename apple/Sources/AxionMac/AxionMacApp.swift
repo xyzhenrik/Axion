@@ -43,6 +43,12 @@ struct AxionMacApp: App {
         let template = settingsModel.value("general.search_url")?.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
+        // Settings › Privacy: Clear Browsing Data and the website data list use the same stores
+        // as the pages.
+        settingsModel.websiteData = model.websiteData
+        settingsModel.browsingData = BrowsingDataCleaner(
+            profile: profile, websiteData: model.websiteData
+        ) { [weak model] in model?.reloadLibrary() }
         // The password vault (Touch ID, else the account password; the CI's test mode keeps it
         // in memory with demo logins, debug builds only).
         let vault: VaultStore
@@ -190,6 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         AppContext.session?.saveNow()
         AppContext.browser?.vault?.lock()
+        // `data.clear_cookies_on_quit`: the normal tabs' store (the one the pages use) is emptied.
+        if AppContext.settings?.value("data.clear_cookies_on_quit")?.boolValue == true {
+            AppContext.browser?.websiteData.clearOnQuit()
+        }
     }
 
     /// Another app comes to the front: save now, so a crash or a forced quit loses nothing.

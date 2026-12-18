@@ -224,6 +224,11 @@ public final class BrowserModel {
     public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
     private let makeHost: @MainActor () -> any PageHost
+    /// Makes the host of a private tab (its own non-persistent website data).
+    private let makePrivateHost: @MainActor () -> any PageHost
+    /// The web views' data stores: one persistent store per account for normal tabs, one
+    /// non-persistent store per private session (see `WebsiteDataManager`).
+    public let websiteData: WebsiteDataManager
 
     /// Pictures of the tabs' pages for the tab overview, by tab (JPEG-backed images, so they
     /// stay small in memory). Only while `capturesThumbnails` is on.
@@ -250,10 +255,13 @@ public final class BrowserModel {
     /// How often the background pass tried a tab (a page that never draws is given up on).
     @ObservationIgnored private var backgroundAttempts: [UUID: Int] = [:]
 
-    /// `profile` is nil when it could not be opened (`errorMessage` says why).
+    /// `profile` is nil when it could not be opened (`errorMessage` says why). `makeHost` /
+    /// `makePrivateHost` replace the WebKit hosts (tests); without `makePrivateHost`, private
+    /// tabs use `makeHost` too.
     public init(
         profile: AxionProfile?, searchTemplate: String = AddressInput.defaultSearchTemplate,
-        makeHost: (@MainActor () -> any PageHost)? = nil
+        makeHost: (@MainActor () -> any PageHost)? = nil,
+        makePrivateHost: (@MainActor () -> any PageHost)? = nil
     ) {
         self.profile = profile
         self.searchTemplate = searchTemplate
@@ -263,9 +271,21 @@ public final class BrowserModel {
         downloadsController = downloads
         let appearance = AppleSettingsController.controller(for: profile)
         appleSettings = appearance
-        self.makeHost = makeHost ?? {
-            WebKitPageHost(shields: shields, downloads: downloads, appearance: appearance)
-        }
+        let data = WebsiteDataManager(profileDirectory: profile?.profileDirectory)
+        websiteData = data
+        let normalFactory: @MainActor () -> any PageHost =
+            makeHost ?? {
+                WebKitPageHost(
+                    dataStore: data.normalStore, shields: shields, downloads: downloads, appearance: appearance)
+            }
+        let privateFactory: @MainActor () -> any PageHost =
+            makePrivateHost ?? makeHost ?? {
+                WebKitPageHost(
+                    dataStore: data.privateSessionStore, shields: shields, downloads: downloads,
+                    appearance: appearance)
+            }
+        self.makeHost = normalFactory
+        self.makePrivateHost = privateFactory
         downloads.onShowDownloads = { [weak self] in self?.requestedPanel = .downloads }
         downloads.onError = { [weak self] message in self?.errorMessage = message }
         thumbnailFiles?.prune()
@@ -376,12 +396,36 @@ public final class BrowserModel {
         newTab()
     }
 
+    /// A link of a page's context menu in a new tab of the same set: shown, or loading in the
+    /// background (the tab that asked stays selected).
+    private func openLink(_ url: URL, from id: UUID, background: Bool) {
+        guard let openerTab = tabs.first(where: { $0.id == id }) else { return }
+        let tab = BrowserTab(tabSet: openerTab.tabSet)
+        tabs.append(tab)
+        if background {
+            guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            tabs[index].page.url = url
+            host(for: tab.id).load(url)
+            sessionChanged()
+        } else {
+            setSelection(tab.id)
+            open(url, fromStartPage: false)
+        }
+    }
+
+    /// Stops a tab's host and drops it (open dialogs are answered first).
+    private func discardHost(of id: UUID) {
+        guard let host = hosts[id] else { return }
+        host.stopLoading()
+        (host as? any PageUIHost)?.tearDown()
+        hosts[id] = nil
+    }
+
     public func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let set = tabs[index].tabSet
         if set != .privateTabs, let url = tabs[index].page.url { closedTabs.append(url) }
-        hosts[id]?.stopLoading()
-        hosts[id] = nil
+        discardHost(of: id)
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
         unloaded[id] = nil
@@ -389,6 +433,8 @@ public final class BrowserModel {
         tabs.remove(at: index)
         sessionChanged()
         if selectedInSet[set] == id { selectedInSet[set] = nil }
+        // The last private tab ends the private session: its cookies and storage go with it.
+        if set == .privateTabs, !tabs.contains(where: { $0.isPrivate }) { websiteData.resetPrivateSession() }
         let left = members(of: set)
         if left.isEmpty {
             // An empty group goes away; the last private tab ends private browsing.
@@ -507,8 +553,15 @@ public final class BrowserModel {
 
     private func host(for id: UUID) -> any PageHost {
         if let existing = hosts[id] { return existing }
-        let created = makeHost()
+        let isPrivateTab = tabs.first(where: { $0.id == id })?.isPrivate == true
+        let created = isPrivateTab ? makePrivateHost() : makeHost()
         if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
+        if let ui = created as? any PageUIHost {
+            ui.onCloseRequest = { [weak self] in self?.close(id) }
+            ui.onOpenInNewTab = { [weak self] url, background in
+                self?.openLink(url, from: id, background: background)
+            }
+        }
         created.onChange = { [weak self] state, finished in
             self?.pageChanged(id, state: state, finished: finished)
         }
@@ -1078,8 +1131,7 @@ public final class BrowserModel {
     /// Back to the start page in the selected tab (a fresh tab replaces it).
     public func showStartPage() {
         guard let id = selectedTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        hosts[id]?.stopLoading()
-        hosts[id] = nil
+        discardHost(of: id)
         dropThumbnail(of: id)
         demoAudibleTabs.remove(id)
         unloaded[id] = nil

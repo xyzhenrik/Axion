@@ -85,6 +85,15 @@
             store.apply(settingsModel)
             store.log = { mobileLog($0) }
             vault = store
+            // Settings › Privacy: Clear Browsing Data and the website data list use the account's
+            // persistent store (the same one the pages use: it is found by its saved identifier).
+            WebKitPageHost.localizer = localizer
+            let websiteData = WebsiteDataManager(profileDirectory: opened?.profileDirectory)
+            settingsModel.websiteData = websiteData
+            settingsModel.browsingData = BrowsingDataCleaner(profile: opened, websiteData: websiteData) {
+                [weak self] in
+                self?.browsers.forEach { $0.model?.reloadLibrary() }
+            }
             // A saved change reaches every window at once.
             settingsModel.onChange = { [weak self] in
                 self?.settingsChanged()
@@ -98,6 +107,10 @@
                 MainActor.assumeIsolated {
                     self?.sessionKeeper.saveNow()
                     self?.vault.lock()
+                    // `data.clear_cookies_on_quit`
+                    if settingsModel.value("data.clear_cookies_on_quit")?.boolValue == true {
+                        websiteData.clearOnQuit()
+                    }
                 }
             }
             // The app leaves the foreground (every window): the passwords lock, as other apps'

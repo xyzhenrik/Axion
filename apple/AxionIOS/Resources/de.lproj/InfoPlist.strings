@@ -8,3 +8,7 @@
 "NSLocationWhenInUseUsageDescription" = "Websites, die du erlaubst, können deinen Standort verwenden.";
 /* The speech recognition prompt's purpose string (Info.plist NSSpeechRecognitionUsageDescription). */
 "NSSpeechRecognitionUsageDescription" = "Axion wandelt deine Sprache für die Sprachsuche in Text um.";
+/* The photo library prompt's purpose string (Info.plist NSPhotoLibraryUsageDescription). */
+"NSPhotoLibraryUsageDescription" = "Axion lässt dich Fotos und Videos aus deiner Mediathek wählen, um sie auf eine Website hochzuladen.";
+/* The purpose string for saving to the photo library (Info.plist NSPhotoLibraryAddUsageDescription). */
+"NSPhotoLibraryAddUsageDescription" = "Axion sichert Bilder, die du von einer Webseite sichern möchtest, in deiner Mediathek.";

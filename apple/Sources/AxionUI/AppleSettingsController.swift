@@ -74,7 +74,9 @@ public final class AppleSettingsController {
         guard !clearedAtLaunch else { return }
         clearedAtLaunch = true
         guard settings.clearsWebsiteDataOnQuit else { return }
-        WKWebsiteDataStore.default().removeData(
+        // The store the pages use: the account's own (found by the identifier saved in its
+        // profile folder), not WebKit's shared default store.
+        WebsiteDataManager(profileDirectory: profile?.profileDirectory).normalStore.removeData(
             ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
         ) {}
     }

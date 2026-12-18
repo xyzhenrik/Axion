@@ -2,6 +2,12 @@ import AxionKit
 import Foundation
 import WebKit
 
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
+
 /// STAND-IN: a `PageHost` on WKWebView so the skeleton app can browse. It is NOT the decision
 /// for the macOS engine (CEF or WKWebView is open, docs/roadmap.md section 4). iOS/iPadOS will use
 /// WKWebView for real.
@@ -20,6 +26,15 @@ import WebKit
 /// a MutationObserver that only runs while muted; the page unmuting one is undone). Not covered:
 /// Web Audio and media elements that are never put into the document.
 ///
+/// Website data: the host uses the data store it is given (`WebsiteDataManager`: one persistent
+/// store per account for normal tabs, a non-persistent one per private session).
+///
+/// Page UI (`WKUIDelegate`, `PageUIHost`): JavaScript alert / confirm / prompt as native alerts
+/// (`PageDialogCenter`), `window.close()`, the file chooser of `<input type=file>` (macOS:
+/// `NSOpenPanel`; iOS: WebKit's own picker), a permission question for device motion and
+/// orientation, element fullscreen, and context menu items for links and images (Open in New
+/// Tab / Background, Copy Link, Save Image, Share).
+///
 /// Settings (`AppleSettingsController`): the page's values come from `config.toml` and the site's
 /// own choices (`PagePolicy`): zoom and text size (`pageZoom`), the minimum font size,
 /// JavaScript and the desktop or mobile version (per navigation, in the navigation policy), the
@@ -29,8 +44,22 @@ import WebKit
 /// tabs made after the change), swipe and pinch gestures, dark pages, the Develop menu and the
 /// fraud warning.
 @MainActor
-public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavigationDelegate, WKUIDelegate {
-    private let webView: WKWebView
+public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, WKNavigationDelegate, WKUIDelegate {
+    private let webView: AxionWKWebView
+    /// The page's JavaScript dialogs.
+    public let dialogs = PageDialogCenter()
+    public var onCloseRequest: (() -> Void)?
+    public var onOpenInNewTab: ((URL, _ background: Bool) -> Void)?
+    /// The language of the host's own strings (menu items, permission questions); the apps set it
+    /// at launch.
+    public static var localizer = Localizer(language: "en")
+    /// What the last `contextmenu` event of the page was on (link and image addresses).
+    private var lastContext: (link: URL?, image: URL?, at: Date)?
+    #if os(macOS)
+        /// The actions of the items added to the current context menu (a menu item holds its
+        /// target weakly).
+        private var menuActions: [MenuAction] = []
+    #endif
     private let contentController: WKUserContentController
     /// The isolated world of the media script and its message handler.
     private let mediaWorld = WKContentWorld.world(name: "axion-media")
@@ -74,18 +103,20 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
         private var programmaticScrollUntil = Date.distantPast
     #endif
 
-    /// `persistent: false` (the default) keeps no website data: the stand-in must not leave
-    /// cookies or caches behind.
+    /// `dataStore`: where cookies, storage and caches live (`WebsiteDataManager`); nil keeps
+    /// nothing (a non-persistent store: the page leaves no data behind).
     public init(
-        persistent: Bool = false, shields: ShieldsController? = nil, downloads: DownloadsController? = nil,
+        dataStore: WKWebsiteDataStore? = nil, shields: ShieldsController? = nil, downloads: DownloadsController? = nil,
         appearance: AppleSettingsController? = nil
     ) {
         self.shields = shields
         self.downloads = downloads
         self.appearance = appearance
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = persistent ? .default() : .nonPersistent()
+        configuration.websiteDataStore = dataStore ?? WKWebsiteDataStore.nonPersistent()
         configuration.preferences = webPreferences
+        // Fullscreen video and other elements (macOS 12.3, iOS 15.4).
+        webPreferences.isElementFullscreenEnabled = true
         if let settings = appearance?.settings {
             // The web view's configuration is read when it is made: autoplay applies to new tabs.
             configuration.mediaTypesRequiringUserActionForPlayback = settings.requiresUserActionForPlayback ? .all : []
@@ -96,10 +127,12 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
         #endif
         contentController = WKUserContentController()
         configuration.userContentController = contentController
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView = AxionWKWebView(frame: .zero, configuration: configuration)
         super.init()
         // The proxy holds the host weakly (the controller keeps its handlers strongly).
-        contentController.add(MediaMessageProxy(host: self), contentWorld: mediaWorld, name: Self.mediaHandler)
+        let proxy = MediaMessageProxy(host: self)
+        contentController.add(proxy, contentWorld: mediaWorld, name: Self.mediaHandler)
+        contentController.add(proxy, contentWorld: mediaWorld, name: Self.contextHandler)
         if let shields, shields.isAvailable {
             shieldsSession = ShieldsPageSession(
                 shields: shields, webView: webView, contentController: contentController)
@@ -108,6 +141,9 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
         installMediaScript()
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        #if os(macOS)
+            webView.onWillOpenMenu = { [weak self] menu in self?.extendContextMenu(menu) }
+        #endif
         shields?.register(self)
         appearance?.register(self)
         downloads?.attach(webView: webView)
@@ -125,6 +161,10 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
     }
 
     public var view: PlatformView { webView }
+
+    public func tearDown() {
+        dialogs.cancelAll()
+    }
 
     public func load(_ url: URL) {
         browserLoad = url
@@ -295,6 +335,8 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
         // hello from their script).
         mediaFrames = [:]
         audibleFrames = []
+        // Its dialogs are gone with it, and a new page may show dialogs again.
+        dialogs.cancelAll()
         shieldsSession?.didCommit()
         applyPageValues()
         publish(finished: false)
@@ -556,6 +598,10 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
             WKUserScript(
                 source: Self.mediaScript(muted: muted), injectionTime: .atDocumentStart,
                 forMainFrameOnly: false, in: mediaWorld))
+        contentController.addUserScript(
+            WKUserScript(
+                source: Self.contextScript, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+                in: mediaWorld))
         // Shields' scripts exist only while Shields is on for the site the tab is going to.
         for script in shieldsSession?.userScripts() ?? [] {
             contentController.addUserScript(script)
@@ -574,6 +620,15 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
                 WKUserScript(
                     source: PagePolicyScripts.denyGeolocation, injectionTime: .atDocumentStart,
                     forMainFrameOnly: false))
+        }
+    }
+
+    /// Any of the host's script messages (the media script's or the context menu script's).
+    fileprivate func scriptMessage(_ message: WKScriptMessage) {
+        if message.name == Self.contextHandler {
+            contextMessage(message)
+        } else {
+            mediaMessage(message)
         }
     }
 
@@ -666,7 +721,7 @@ public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavi
     }
 }
 
-/// Forwards the media script's messages to its host without keeping it alive (a
+/// Forwards the page scripts' messages to the host without keeping it alive (a
 /// `WKUserContentController` holds its handlers strongly, and the host holds the web view).
 private final class MediaMessageProxy: NSObject, WKScriptMessageHandler {
     private weak var host: WebKitPageHost?
@@ -681,7 +736,314 @@ private final class MediaMessageProxy: NSObject, WKScriptMessageHandler {
         // WebKit delivers script messages on the main thread.
         MainActor.assumeIsolated {
             guard let host = self.host else { return }
-            host.mediaMessage(message)
+            host.scriptMessage(message)
         }
+    }
+}
+
+/// The web view. On macOS it tells the host when a context menu is about to open, so the host
+/// can add its items.
+final class AxionWKWebView: WKWebView {
+    #if os(macOS)
+        var onWillOpenMenu: ((NSMenu) -> Void)?
+
+        override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+            super.willOpenMenu(menu, with: event)
+            onWillOpenMenu?(menu)
+        }
+    #endif
+}
+
+// MARK: WKUIDelegate (WebKit calls these on the main thread)
+
+extension WebKitPageHost {
+    /// The page's host, the title of its dialogs.
+    private static func dialogHost(_ frame: WKFrameInfo) -> String {
+        frame.request.url?.host ?? frame.securityOrigin.host
+    }
+
+    public func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
+    ) {
+        dialogs.present(kind: .alert, message: message, host: Self.dialogHost(frame)) { _ in
+            completionHandler()
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
+    ) {
+        dialogs.present(kind: .confirm, message: message, host: Self.dialogHost(frame)) { answer in
+            completionHandler(answer == .ok)
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        dialogs.present(
+            kind: .prompt(defaultText: defaultText ?? ""), message: prompt, host: Self.dialogHost(frame)
+        ) { answer in
+            if case .text(let text) = answer {
+                completionHandler(text)
+            } else {
+                completionHandler(nil)
+            }
+        }
+    }
+
+    /// `window.close()` (WebKit only asks for windows a script opened; the tab closes).
+    public func webViewDidClose(_ webView: WKWebView) {
+        onCloseRequest?()
+    }
+
+    /// Device motion and orientation (`DeviceMotionEvent.requestPermission()`): the user is asked.
+    public func webView(
+        _ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        let t = Self.localizer
+        dialogs.present(
+            kind: .permission, message: t("This site wants to use your device's motion and orientation."),
+            host: origin.host
+        ) { answer in
+            decisionHandler(answer == .ok ? .grant : .deny)
+        }
+    }
+
+    #if os(macOS)
+        /// `<input type=file>`: the open panel (several files and folders when the page allows).
+        /// On iOS WebKit shows its own picker (photos, camera, files) and needs no delegate.
+        public func webView(
+            _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+            initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
+        ) {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = parameters.allowsDirectories
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            let finish: (NSApplication.ModalResponse) -> Void = { response in
+                completionHandler(response == .OK ? panel.urls : nil)
+            }
+            if let window = webView.window {
+                panel.beginSheetModal(for: window, completionHandler: finish)
+            } else {
+                panel.begin(completionHandler: finish)
+            }
+        }
+    #endif
+}
+
+// MARK: Context menus (links and images)
+
+extension WebKitPageHost {
+    static let contextHandler = "axionContext"
+
+    /// Reports the link and the image under a context click (`contextmenu` comes before the
+    /// menu opens; the capture phase sees it first).
+    static let contextScript = """
+        (() => {
+          if (window.__axionContext) { return; }
+          window.__axionContext = true;
+          document.addEventListener('contextmenu', (event) => {
+            const node = event.target;
+            if (!node || !node.closest) { return; }
+            const link = node.closest('a[href]');
+            const image = node.closest('img');
+            try {
+              window.webkit.messageHandlers.\(contextHandler).postMessage({
+                link: link ? String(link.href) : null,
+                image: image ? String(image.currentSrc || image.src || '') : null
+              });
+            } catch (e) {}
+          }, true);
+        })();
+        """
+
+    func contextMessage(_ message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        let link = (body["link"] as? String).flatMap(URL.init(string:))
+        let image = (body["image"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        lastContext = (link: link, image: image, at: Date())
+    }
+
+    /// The last context click, if it was a moment ago (a stale one belongs to another menu).
+    var freshContext: (link: URL?, image: URL?)? {
+        guard let context = lastContext, Date().timeIntervalSince(context.at) < 5 else { return nil }
+        return (context.link, context.image)
+    }
+
+    /// Only web links are offered (not `javascript:` or `mailto:` links).
+    static func isWebURL(_ url: URL?) -> Bool {
+        guard let scheme = url?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+}
+
+#if os(macOS)
+    /// A menu item's action as a closure.
+    final class MenuAction: NSObject {
+        let run: () -> Void
+
+        init(_ run: @escaping () -> Void) {
+            self.run = run
+        }
+
+        @objc func fire() {
+            run()
+        }
+    }
+
+    extension WebKitPageHost {
+        /// Adds Axion's items to the page's context menu: links open in a new tab or in the
+        /// background (WebKit's own "Open Link in New Window" is replaced), can be shared, and
+        /// images can be saved to Downloads.
+        func extendContextMenu(_ menu: NSMenu) {
+            menuActions = []
+            guard let context = freshContext else { return }
+            let t = Self.localizer
+            var added: [NSMenuItem] = []
+            func item(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+                let action = MenuAction(run)
+                menuActions.append(action)
+                let item = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
+                item.target = action
+                return item
+            }
+            if let link = context.link, Self.isWebURL(link) {
+                added.append(item(t("Open Link in New Tab")) { [weak self] in self?.onOpenInNewTab?(link, false) })
+                added.append(
+                    item(t("Open Link in Background")) { [weak self] in self?.onOpenInNewTab?(link, true) })
+                if !menu.items.contains(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyLink" }) {
+                    added.append(
+                        item(t("Copy Link")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                        })
+                }
+                added.append(item(t("Share Link")) { [weak self] in self?.share(link) })
+            }
+            if let image = context.image, image.scheme != "blob" {
+                added.append(item(t("Save Image to Downloads")) { [weak self] in self?.saveImage(image) })
+            }
+            guard !added.isEmpty else { return }
+            // WebKit's "Open Link in New Window" goes (our items take its place); the rest stays.
+            var index = 0
+            if let position = menu.items.firstIndex(where: {
+                $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow"
+            }) {
+                menu.removeItem(at: position)
+                index = position
+            }
+            for new in added {
+                menu.insertItem(new, at: min(index, menu.items.count))
+                index += 1
+            }
+        }
+
+        private func share(_ url: URL) {
+            let picker = NSSharingServicePicker(items: [url])
+            let bounds = webView.bounds
+            picker.show(
+                relativeTo: NSRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1), of: webView,
+                preferredEdge: .minY)
+        }
+
+        /// Downloads the image (with the page as referrer) into the Downloads folder under a name
+        /// that is not taken, and shows it in Finder.
+        private func saveImage(_ url: URL) {
+            var request = URLRequest(url: url)
+            if let page = webView.url { request.setValue(page.absoluteString, forHTTPHeaderField: "Referer") }
+            Task { @MainActor in
+                do {
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    let folder = try FileManager.default.url(
+                        for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                    let name = Self.imageFileName(url: url, suggested: response.suggestedFilename)
+                    let target = Self.uniqueFile(named: name, in: folder)
+                    try data.write(to: target)
+                    NSWorkspace.shared.activateFileViewerSelecting([target])
+                } catch {
+                    NSSound.beep()
+                }
+            }
+        }
+    }
+#else
+    extension WebKitPageHost {
+        /// The long-press menu of a link: Open, Open in New Tab / Background, Copy Link, Share
+        /// (everything else keeps WebKit's own menu).
+        public func webView(
+            _ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo,
+            completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
+        ) {
+            guard let link = elementInfo.linkURL, Self.isWebURL(link) else {
+                completionHandler(nil)
+                return
+            }
+            let t = Self.localizer
+            let configuration = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) {
+                [weak self] _ in
+                UIMenu(children: [
+                    UIAction(title: t("Open"), image: UIImage(systemName: "safari")) { _ in
+                        MainActor.assumeIsolated { self?.load(link) }
+                    },
+                    UIAction(title: t("Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { _ in
+                        MainActor.assumeIsolated { self?.onOpenInNewTab?(link, false) }
+                    },
+                    UIAction(title: t("Open in Background"), image: UIImage(systemName: "square.on.square")) { _ in
+                        MainActor.assumeIsolated { self?.onOpenInNewTab?(link, true) }
+                    },
+                    UIAction(title: t("Copy Link"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                        UIPasteboard.general.url = link
+                    },
+                    UIAction(title: t("Share"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                        MainActor.assumeIsolated { self?.share(link) }
+                    },
+                ])
+            }
+            completionHandler(configuration)
+        }
+
+        private func share(_ url: URL) {
+            guard var top = webView.window?.rootViewController else { return }
+            while let presented = top.presentedViewController { top = presented }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            // The iPad shows it as a popover.
+            sheet.popoverPresentationController?.sourceView = webView
+            sheet.popoverPresentationController?.sourceRect = CGRect(
+                x: webView.bounds.midX, y: webView.bounds.midY, width: 1, height: 1)
+            top.present(sheet, animated: true)
+        }
+    }
+#endif
+
+extension WebKitPageHost {
+    /// The name for a saved image: the server's suggestion, else the address's last part, else
+    /// `image` (with `.jpg` when it has no extension).
+    public nonisolated static func imageFileName(url: URL, suggested: String?) -> String {
+        var name = (suggested?.isEmpty == false ? suggested : nil) ?? url.lastPathComponent
+        name = name.replacingOccurrences(of: "/", with: "-")
+        if name.isEmpty || name == "." { name = "image" }
+        if (name as NSString).pathExtension.isEmpty { name += ".jpg" }
+        return name
+    }
+
+    /// `name` in `folder`, or `name 2`, `name 3`... when the file exists.
+    public nonisolated static func uniqueFile(named name: String, in folder: URL) -> URL {
+        let files = FileManager.default
+        var candidate = folder.appendingPathComponent(name)
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var number = 2
+        while files.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)")
+            number += 1
+        }
+        return candidate
     }
 }
