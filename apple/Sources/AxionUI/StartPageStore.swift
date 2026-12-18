@@ -26,9 +26,15 @@ public final class StartPageStore {
     /// File names of the added pictures, oldest first.
     public private(set) var customFiles: [String] = []
     public private(set) var topSites: [TopSite] = []
-    /// The privacy summary card's numbers. SLOT: stays nil until the blocker has a real counter
-    /// (another work package sets it); while nil, the card is not drawn.
-    public var privacySummary: PrivacySummary? = nil
+    /// The privacy summary card's numbers: Shields' lifetime counters (nil without Shields, then
+    /// the card is not drawn). Setting it overrides them (screenshots, tests).
+    public var privacySummary: PrivacySummary? {
+        get { summaryOverride ?? shields?.summary }
+        set { summaryOverride = newValue }
+    }
+    @ObservationIgnored private var summaryOverride: PrivacySummary? = nil
+    /// The profile's Shields, where the numbers come from.
+    @ObservationIgnored private let shields: ShieldsController?
     /// The last failure (a setting that could not be saved, a photo that could not be added).
     public var lastError: StartPageError? = nil
 
@@ -43,8 +49,9 @@ public final class StartPageStore {
     /// The most sites "Show More" reveals.
     public static let expandedTopSites = 24
 
-    public init(profile: AxionProfile?) {
+    public init(profile: AxionProfile?, shields: ShieldsController? = nil) {
         self.profile = profile
+        self.shields = shields
         settings = profile.flatMap { try? AxionSettings(configDirectory: $0.configDirectory) }
         refresh()
     }
@@ -57,6 +64,7 @@ public final class StartPageStore {
     /// Reads the settings again (Settings or the desktop may have changed them), lists the added
     /// pictures and ranks the top sites.
     public func refresh() {
+        shields?.refreshTotals()
         if let settings {
             _ = try? settings.reload()
             config = StartPageConfig(values: settings.values())

@@ -4,7 +4,8 @@
 //! plus the search index over it, and the saved session: [`Profile::load_session`]), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
 //! labels as JSON, the keyboard shortcuts, the interface translations, and the password vault
 //! ([`PasswordVault`], unlocked by a Keychain secret behind Touch ID, Face ID or the passcode).
-//! More of the core (shields, sync, tabs planner) follows the same pattern: a thin wrapper type with
+//! [`ShieldsEngine`] is Shields (WebKit content blocker lists, matcher, levels, counters).
+//! More of the core (sync, tabs planner) follows the same pattern: a thin wrapper type with
 //! plain records, errors through [`FfiError`], no UI or windowing types in the signatures.
 //!
 //! The crate depends on core crates only (`tools/check-core-deps.sh` enforces it).
@@ -22,6 +23,7 @@ mod library;
 mod passwords;
 mod session;
 mod settings;
+mod shields;
 
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
@@ -29,6 +31,12 @@ pub use passwords::{
     delete_passwords_vault, generate_password, passwords_vault_exists,
 };
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
+
+pub use shields::{
+    BYTES_PER_BLOCKED_REQUEST, BlockedRequest, ListDownloadRecord, ReportedRequest, RuleFamily,
+    RuleListRecord, SECONDS_PER_BLOCKED_REQUEST, ShieldsConfigRecord, ShieldsEngine, ShieldsLevel,
+    ShieldsTotals, SiteLevelRecord,
+};
 
 pub use settings::{
     LoadIssues, MacChordRecord, SearchEngineCheck, SearchEngineRecord, SettingPair, SettingValue, Settings,

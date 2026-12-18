@@ -84,11 +84,15 @@ public struct PageState: Hashable, Sendable {
     public var isPlayingAudio: Bool
     /// The tab is muted (`BrowserModel.toggleMute`): its media play without sound.
     public var isMuted: Bool
+    /// Requests Shields blocked on the page (the lower bound it can recognise).
+    public var shieldsBlocked: Int
 
     public init(
         url: URL? = nil, title: String = "", isLoading: Bool = false, canGoBack: Bool = false,
-        canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false
+        canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false,
+        shieldsBlocked: Int = 0
     ) {
+        self.shieldsBlocked = shieldsBlocked
         self.url = url
         self.title = title
         self.isLoading = isLoading
@@ -136,6 +140,10 @@ public protocol PageHost: AnyObject {
     /// The page extends under the iPhone's bottom bar: its content scrolls this far (points)
     /// above the bottom edge. Hosts without a scroll view ignore it.
     func setObscuredBottom(_ inset: CGFloat)
+    /// The hosts Shields blocked on the page, most requests first.
+    var shieldsBlockedHosts: [(host: String, count: Int)] { get }
+    /// Loads the page again with the lists of its site's (new) Shields level.
+    func reloadForShields()
     /// The colour the page draws behind its content (a tab card shows it until the page's
     /// picture is there); nil before the page has one.
     var pageBackgroundColor: PlatformColor? { get }
@@ -156,6 +164,12 @@ public protocol PageHost: AnyObject {
 }
 
 extension PageHost {
+    /// The hosts Shields blocked on the page, most requests first (none without Shields).
+    public var shieldsBlockedHosts: [(host: String, count: Int)] { [] }
+
+    /// Loads the page again with the lists of its site's (new) Shields level.
+    public func reloadForShields() { reload() }
+
     public func setObscuredBottom(_ inset: CGFloat) {}
 
     public func navigationHistory() -> PageHistory? {

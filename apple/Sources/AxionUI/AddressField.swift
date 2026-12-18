@@ -34,13 +34,18 @@ public struct AddressField: View {
     /// turns into its small capsule and back); nil keeps the glass on its own.
     let glassID: String?
     let glassNamespace: Namespace.ID?
+    /// Opens Axion's Settings, for the Shields panel's link (nil: no link).
+    let openSettings: (() -> Void)?
+    /// The Shields panel the lock opens.
+    @State private var showsShields = false
     @Namespace private var ownNamespace
 
     public init(
         model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
         showsReload: Bool = false, fillsWidth: Bool = false, collapsesToHost: Bool = false,
-        glassID: String? = nil, glassNamespace: Namespace.ID? = nil
+        glassID: String? = nil, glassNamespace: Namespace.ID? = nil, openSettings: (() -> Void)? = nil
     ) {
+        self.openSettings = openSettings
         self.glassID = glassID
         self.glassNamespace = glassNamespace
         self.model = model
@@ -54,10 +59,7 @@ public struct AddressField: View {
 
     public var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: leadingSymbol)
-                .foregroundStyle(.secondary)
-                .imageScale(.small)
-                .frame(width: 16)
+            leadingIcon
             ZStack(alignment: .leading) {
                 editor
                     // While not editing, the address is drawn by `elidedAddress`.
@@ -216,6 +218,34 @@ public struct AddressField: View {
                 model.addressEdited()
             }
             .accessibilityLabel(t("Search or enter website name"))
+    }
+
+    /// The lock (or globe) of a web page opens the Shields panel; the magnifier is just an icon.
+    @ViewBuilder
+    private var leadingIcon: some View {
+        let icon = Image(systemName: leadingSymbol)
+            .foregroundStyle(.secondary)
+            .imageScale(.small)
+            .frame(width: 16)
+        if opensShields {
+            Button {
+                showsShields = true
+            } label: {
+                icon.frame(width: 24, height: max(24, height - 8)).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 16)
+            .popover(isPresented: $showsShields) {
+                ShieldsPanel(model: model, openSettings: openSettings)
+            }
+            .accessibilityLabel(t("Shields on This Website"))
+        } else {
+            icon
+        }
+    }
+
+    private var opensShields: Bool {
+        !focused && model.shields.isAvailable && ShieldsPanelLogic.canConfigure(model.selectedTab?.page.url)
     }
 
     private var leadingSymbol: String {

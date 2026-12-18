@@ -101,7 +101,9 @@ struct BrowserWindow: View {
         // The field is its own glass capsule; the item's shared glass background would put
         // glass on glass.
         ToolbarItem(placement: .principal) {
-            AddressField(model: model, width: addressWidth, style: .glass, showsReload: true)
+            AddressField(
+                model: model, width: addressWidth, style: .glass, showsReload: true,
+                openSettings: { openSettings() })
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
