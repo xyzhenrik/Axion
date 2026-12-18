@@ -27,6 +27,14 @@ public struct AddressBarOptions: Equatable, Sendable {
     /// the visited pages and the bookmarks.
     public var suggestHistory = true
     public var suggestBookmarks = true
+    /// `address.suggest_tabs`: list the open tabs ("Switch to Tab").
+    public var suggestTabs = true
+    /// `address.search_suggestions`: ask the current search engine for suggestions while typing
+    /// (never in a private tab), at most `searchSuggestionsMax` of them, `searchSuggestionsDebounceMs`
+    /// after the last keystroke.
+    public var searchSuggestions = true
+    public var searchSuggestionsMax = 5
+    public var searchSuggestionsDebounceMs = 150
     /// `address.inline_autocomplete`: complete the typed host from the history and bookmarks.
     public var inlineAutocomplete = true
     /// `address.private_suggest_history`: a private tab uses the history too (else bookmarks only).
@@ -55,6 +63,14 @@ public struct AddressBarOptions: Equatable, Sendable {
         if let on = value("address.private_suggest_history")?.boolValue { privateSuggestHistory = on }
         if let on = value("address.suggest_history")?.boolValue { suggestHistory = on }
         if let on = value("address.suggest_bookmarks")?.boolValue { suggestBookmarks = on }
+        if let on = value("address.suggest_tabs")?.boolValue { suggestTabs = on }
+        if let on = value("address.search_suggestions")?.boolValue { searchSuggestions = on }
+        if let max = value("address.search_suggestions_max")?.intValue {
+            searchSuggestionsMax = Int(clamping: max)
+        }
+        if let ms = value("address.search_suggestions_debounce_ms")?.intValue {
+            searchSuggestionsDebounceMs = Int(clamping: ms)
+        }
         if let seconds = value("address.voice_silence_seconds")?.doubleValue, seconds > 0 {
             voiceSilence = seconds
         }
@@ -70,15 +86,19 @@ public struct AddressBarOptions: Equatable, Sendable {
 /// logic: the views map a section's `Kind` to its title and a row to its picture.
 ///
 /// An empty field lists the recent searches and the recently visited sites; typed text lists
-/// "search for it", the recent searches that match, then the core's hits (Top Hit, Bookmarks,
-/// History).
+/// (as Safari does) the Top Hit (the entry the inline completion chose, else the best hit),
+/// "search for it", the matching recent searches, the search engine's own suggestions, then
+/// Bookmarks, History and the open tabs ("Switch to Tab").
 public struct SuggestionPlan: Equatable, Sendable {
     public enum Kind: Hashable, Sendable {
         case recentSearches
         case searchFor
         case topHit
+        /// What the current search engine suggests for the typed text.
+        case searchSuggestions
         case bookmarks
         case history
+        case tabs
         case recentlyVisited
     }
 
@@ -91,6 +111,10 @@ public struct SuggestionPlan: Equatable, Sendable {
         case site(SearchResult)
         /// Open the typed address as it is (shown when no known site matches it).
         case open(String)
+        /// A suggestion of the search engine (a magnifier).
+        case engineSuggestion(String)
+        /// An open tab: selecting the row shows that tab.
+        case tab(OpenTab)
 
         public var id: String {
             switch self {
@@ -98,8 +122,25 @@ public struct SuggestionPlan: Equatable, Sendable {
             case .search(let text): return "search|\(text)"
             case .site(let hit): return hit.id
             case .open(let text): return "open|\(text)"
+            case .engineSuggestion(let text): return "engine|\(text)"
+            case .tab(let tab): return "tab|\(tab.id.uuidString)"
             }
         }
+    }
+
+    /// An open tab the list offers to switch to.
+    public struct OpenTab: Hashable, Sendable {
+        public let id: UUID
+        public let title: String
+        public let url: String
+
+        public init(id: UUID, title: String, url: String) {
+            self.id = id
+            self.title = title
+            self.url = url
+        }
+
+        public var displayTitle: String { title.isEmpty ? url : title }
     }
 
     public struct Section: Hashable, Identifiable, Sendable {
@@ -116,9 +157,14 @@ public struct SuggestionPlan: Equatable, Sendable {
     /// `query` is what the user typed (empty while the field only has focus); `recents` the
     /// remembered searches, newest first; `hits` the core's "search everything" for `query`;
     /// `history` the recently visited pages, newest first.
+    ///
+    /// `topHit`: the entry the inline completion chose (it is the Top Hit even when it is not the
+    /// core's first hit); nil: the first hit. `engine`: what the search engine suggests for the
+    /// text (empty in a private tab). `tabs`: the open tabs that match.
     public static func make(
         query: String, recents: [String], hits: [SearchResult], history: [HistoryItem],
-        options: AddressBarOptions
+        options: AddressBarOptions, topHit: SearchResult? = nil, engine: [String] = [],
+        tabs: [OpenTab] = []
     ) -> SuggestionPlan {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let perSection = max(options.suggestPerSection, 1)
@@ -145,26 +191,37 @@ public struct SuggestionPlan: Equatable, Sendable {
             }
             add(.recentlyVisited, collapsingSites(visited).prefix(perSection).map(Row.site))
         } else {
-            if case .search(let search)? = AddressInput.parse(text) { add(.searchFor, [.search(search)]) }
-            if options.recentSearches {
-                let matches = recents.filter {
-                    $0.localizedCaseInsensitiveContains(text) && $0.caseInsensitiveCompare(text) != .orderedSame
-                }
-                add(.recentSearches, matches.prefix(perSection).map(Row.recentSearch))
-            }
-            if let top = hits.first {
+            let top = topHit ?? hits.first
+            if let top {
                 add(.topHit, [.site(top)])
             } else if case .url? = AddressInput.parse(text) {
                 // No known site matches the address: it can still be opened.
                 add(.topHit, [.open(text)])
             }
-            let rest = hits.dropFirst()
-            add(.bookmarks, rest.filter { $0.kind == .bookmark }.map(Row.site))
+            if case .search(let search)? = AddressInput.parse(text) { add(.searchFor, [.search(search)]) }
+            var shownSearches: [String] = []
+            if options.recentSearches {
+                let matches = recents.filter {
+                    $0.localizedCaseInsensitiveContains(text) && $0.caseInsensitiveCompare(text) != .orderedSame
+                }
+                shownSearches = Array(matches.prefix(perSection))
+                add(.recentSearches, shownSearches.map(Row.recentSearch))
+            }
+            // The engine's suggestions: not the text itself (that is "search for it") and not a
+            // recent search that is listed already.
+            var taken: Set<String> = [text.lowercased()]
+            for search in shownSearches { taken.insert(search.lowercased()) }
+            let suggested = engine.filter { !taken.contains($0.lowercased()) }
+            let engineCap = max(options.searchSuggestionsMax, 0)
+            add(.searchSuggestions, suggested.prefix(engineCap).map(Row.engineSuggestion))
+            let rest = hits.filter { $0 != top }
+            add(.bookmarks, rest.filter { $0.kind == .bookmark }.prefix(perSection).map(Row.site))
             // Visited pages of one site are one row, and not again what the Top Hit already is.
-            let topSite = hits.first.flatMap { SiteKey.key(of: $0.url) }
+            let topSite = top.flatMap { SiteKey.key(of: $0.url) }
             let pages = collapsingSites(rest.filter { $0.kind == .history })
                 .filter { topSite == nil || SiteKey.key(of: $0.url) != topSite }
-            add(.history, pages.map(Row.site))
+            add(.history, pages.prefix(perSection).map(Row.site))
+            add(.tabs, tabs.prefix(perSection).map(Row.tab))
         }
         return SuggestionPlan(sections: sections)
     }
@@ -203,6 +260,11 @@ extension SuggestionPlan {
 public enum InlineCompletion {
     /// The whole address the field should show, or nil when nothing completes `typed`.
     public static func complete(typed: String, candidates: [String]) -> String? {
+        match(typed: typed, candidates: candidates)?.address
+    }
+
+    /// The completion and the index of the candidate it came from (the Top Hit shows that entry).
+    public static func match(typed: String, candidates: [String]) -> (index: Int, address: String)? {
         guard !typed.isEmpty, !typed.contains(where: \.isWhitespace) else { return nil }
         // A typed scheme is kept as typed and not matched against the candidate's.
         let lower = typed.lowercased()
@@ -214,10 +276,11 @@ public enum InlineCompletion {
         guard !typedRest.isEmpty else { return nil }
         let hostOnly = !typedRest.contains("/")
         let wantsWWW = typedRest.lowercased().hasPrefix("www.")
-        for candidate in candidates {
+        for (index, candidate) in candidates.enumerated() {
             guard let bare = bareAddress(candidate, keepingWWW: wantsWWW, hostOnly: hostOnly) else { continue }
             if bare.count > typedRest.count, bare.lowercased().hasPrefix(typedRest.lowercased()) {
-                return String(typed.prefix(prefixLength)) + typedRest + bare.dropFirst(typedRest.count)
+                let address = String(typed.prefix(prefixLength)) + typedRest + bare.dropFirst(typedRest.count)
+                return (index, address)
             }
         }
         return nil
@@ -279,15 +342,74 @@ public enum SiteKey {
 extension BrowserModel {
     /// The list for the address field's current text (typed text only: the page's own address,
     /// shown while the field merely has focus, is not a query). A private tab shows no recent
-    /// searches or visited sites.
+    /// searches, visited sites or search engine suggestions.
     public var suggestionPlan: SuggestionPlan {
         let privateTab = selectedTab?.isPrivate == true
+        let query = addressTyped ? (completedFrom ?? addressText) : ""
         return SuggestionPlan.make(
-            query: addressTyped ? (completedFrom ?? addressText) : "",
+            query: query,
             recents: privateTab ? [] : recentSearches,
             hits: suggestions,
             history: privateTab ? [] : history,
-            options: addressBar)
+            options: addressBar,
+            topHit: inlineSource,
+            engine: privateTab ? [] : engineSuggestions,
+            tabs: openTabMatches(for: query))
+    }
+
+    /// The open tabs of the shown set (a private tab lists private tabs only, a normal one its own
+    /// set: private pages never show up in the normal list) whose title or address contains
+    /// `query`, except the tab already shown. Pages without an address are left out.
+    public func openTabMatches(for query: String) -> [SuggestionPlan.OpenTab] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard addressBar.suggestTabs, !text.isEmpty, let current = selectedTab else { return [] }
+        var matches: [SuggestionPlan.OpenTab] = []
+        for tab in tabs where tab.id != current.id && tab.tabSet == current.tabSet && !tab.showsHome {
+            guard let url = tab.page.url?.absoluteString else { continue }
+            if tab.page.title.localizedCaseInsensitiveContains(text) || url.localizedCaseInsensitiveContains(text) {
+                matches.append(SuggestionPlan.OpenTab(id: tab.id, title: tab.page.title, url: url))
+            }
+        }
+        return matches
+    }
+
+    /// A "Switch to Tab" row was chosen: that tab is shown and the field's editing ends.
+    public func switchToTab(_ id: UUID) {
+        endEditing()
+        select(id)
+    }
+
+    /// Asks the current search engine for suggestions of the typed text, after the debounce time;
+    /// a newer keystroke replaces the request. Nothing is asked in a private tab, when the setting
+    /// is off, for an engine without a suggest endpoint, or for text that looks like an address or
+    /// holds credentials (`SearchSuggestionPolicy`); the old suggestions go in those cases.
+    func requestEngineSuggestions(for text: String) {
+        let privateTab = selectedTab?.isPrivate == true
+        guard SearchSuggestionPolicy.allowed(enabled: addressBar.searchSuggestions, isPrivateTab: privateTab),
+            let query = SearchSuggestionPolicy.query(from: text),
+            let url = SearchSuggestEndpoint.url(searchTemplate: searchTemplate, query: query)
+        else {
+            dropEngineSuggestions()
+            return
+        }
+        suggester.request(query: query, url: url, debounceMilliseconds: addressBar.searchSuggestionsDebounceMs) {
+            [weak self] asked, found in
+            self?.engineSuggestionsArrived(for: asked, found)
+        }
+    }
+
+    /// The answer for `asked` counts only while the field still holds that text in an editing
+    /// session of a tab that may ask.
+    private func engineSuggestionsArrived(for asked: String, _ found: [String]) {
+        let typed = lastTypedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isEditingAddress, addressTyped, selectedTab?.isPrivate != true, typed == asked else { return }
+        engineSuggestions = found
+    }
+
+    /// Forgets the engine's suggestions and any request under way.
+    func dropEngineSuggestions() {
+        suggester.cancel()
+        if !engineSuggestions.isEmpty { engineSuggestions = [] }
     }
 
     /// The popover list (Mac, iPad) is shown: the field is being edited and there is something

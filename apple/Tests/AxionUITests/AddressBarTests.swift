@@ -62,11 +62,11 @@ final class SuggestionPlanTests: XCTestCase {
         ]
         let plan = SuggestionPlan.make(
             query: "rust", recents: ["rust lang", "swift", "RUST"], hits: hits, history: [], options: options)
-        XCTAssertEqual(plan.sections.map(\.kind), [.searchFor, .recentSearches, .topHit, .bookmarks, .history])
-        XCTAssertEqual(plan.sections[0].rows, [.search("rust")])
+        XCTAssertEqual(plan.sections.map(\.kind), [.topHit, .searchFor, .recentSearches, .bookmarks, .history])
+        XCTAssertEqual(plan.sections[1].rows, [.search("rust")])
         // The exact repeat (any case) is not offered again; the unrelated one is dropped.
-        XCTAssertEqual(plan.sections[1].rows, [.recentSearch("rust lang")])
-        XCTAssertEqual(plan.sections[2].rows, [.site(hits[0])])
+        XCTAssertEqual(plan.sections[2].rows, [.recentSearch("rust lang")])
+        XCTAssertEqual(plan.sections[0].rows, [.site(hits[0])])
         XCTAssertEqual(plan.sections[3].rows, [.site(hits[1])])
         XCTAssertEqual(plan.sections[4].rows, [.site(hits[2])])
     }
@@ -104,6 +104,10 @@ final class AddressBarOptionsTests: XCTestCase {
         XCTAssertEqual(options.recentSearchesMax, 25)
         XCTAssertTrue(options.voiceInput)
         XCTAssertEqual(options.phoneBarStyle, .compact)
+        XCTAssertTrue(options.searchSuggestions)
+        XCTAssertEqual(options.searchSuggestionsMax, 5)
+        XCTAssertEqual(options.searchSuggestionsDebounceMs, 150)
+        XCTAssertTrue(options.suggestTabs)
     }
 
     func testReadsTheKeys() {
@@ -112,6 +116,10 @@ final class AddressBarOptionsTests: XCTestCase {
             "address.recent_searches_max": .int(5),
             "address.suggest_per_section": .int(2),
             "address.voice_input": .bool(false),
+            "address.search_suggestions": .bool(false),
+            "address.search_suggestions_max": .int(2),
+            "address.search_suggestions_debounce_ms": .int(300),
+            "address.suggest_tabs": .bool(false),
             "address.voice_silence_seconds": .float(2.5),
             "address.voice_start_timeout_seconds": .int(9),
             "layout.phone_bar_style": .string("large"),
@@ -121,6 +129,10 @@ final class AddressBarOptionsTests: XCTestCase {
         XCTAssertEqual(options.recentSearchesMax, 5)
         XCTAssertEqual(options.suggestPerSection, 2)
         XCTAssertFalse(options.voiceInput)
+        XCTAssertFalse(options.searchSuggestions)
+        XCTAssertEqual(options.searchSuggestionsMax, 2)
+        XCTAssertEqual(options.searchSuggestionsDebounceMs, 300)
+        XCTAssertFalse(options.suggestTabs)
         XCTAssertEqual(options.voiceSilence, 2.5)
         XCTAssertEqual(options.voiceStartTimeout, 9)
         XCTAssertEqual(options.phoneBarStyle, .large)
@@ -562,7 +574,7 @@ final class SiteCollapseTests: XCTestCase {
         ]
         let plan = SuggestionPlan.make(
             query: "mango", recents: [], hits: hits, history: [], options: AddressBarOptions())
-        XCTAssertEqual(plan.sections.map(\.kind), [.searchFor, .topHit, .history])
+        XCTAssertEqual(plan.sections.map(\.kind), [.topHit, .searchFor, .history])
         XCTAssertEqual(urls(plan.sections.last), ["https://mango.example/x"])
     }
 

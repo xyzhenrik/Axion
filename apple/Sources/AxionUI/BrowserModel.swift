@@ -122,6 +122,14 @@ public final class BrowserModel {
     public var addressText = ""
     public var isEditingAddress = false
     public private(set) var suggestions: [SearchResult] = []
+    /// What the current search engine suggests for the typed text (`SearchSuggester`); empty in a
+    /// private tab and while `address.search_suggestions` is off.
+    public internal(set) var engineSuggestions: [String] = []
+    /// The entry the inline completion was taken from: the Top Hit of the suggestion list.
+    public internal(set) var inlineSource: SearchResult?
+    /// Asks the search engine for suggestions (debounced, one request at a time). Tests give it a
+    /// fake fetcher; a model with test hosts is offline by default.
+    @ObservationIgnored public let suggester: SearchSuggester
     /// The user typed into the field since it got focus (the page's own address, shown while the
     /// field merely has focus, is not a query).
     public internal(set) var addressTyped = false {
@@ -131,6 +139,7 @@ public final class BrowserModel {
                 lastTypedText = ""
                 completedFrom = nil
                 inlineCompletion = nil
+                inlineSource = nil
             }
         }
     }
@@ -295,6 +304,10 @@ public final class BrowserModel {
     ) {
         self.profile = profile
         self.searchTemplate = searchTemplate
+        // Only the real page hosts go online for suggestions (tests bring their own hosts).
+        suggester = SearchSuggester(
+            fetcher: makeHost == nil ? URLSessionSuggestionFetcher() : OfflineSuggestionFetcher(),
+            sleep: SearchSuggester.realSleep)
         let shields = ShieldsController.controller(for: profile)
         self.shields = shields
         let downloads = DownloadsController.controller(for: profile)
@@ -1158,6 +1171,7 @@ public final class BrowserModel {
         isEditingAddress = false
         addressTyped = false
         suggestions = []
+        dropEngineSuggestions()
         // A new address replaces what a restored tab would have loaded.
         unloaded[id] = nil
         host(for: id).load(url)
@@ -1310,6 +1324,7 @@ public final class BrowserModel {
         isEditingAddress = false
         addressTyped = false
         suggestions = []
+        dropEngineSuggestions()
         resetBarScroll()
         syncAddress()
         sessionChanged()
@@ -1386,7 +1401,9 @@ public final class BrowserModel {
         lastTypedText = text
         completedFrom = nil
         inlineCompletion = nil
+        inlineSource = nil
         let query = text.trimmingCharacters(in: .whitespaces)
+        requestEngineSuggestions(for: query)
         guard !query.isEmpty, let profile else {
             suggestions = []
             return
@@ -1400,25 +1417,32 @@ public final class BrowserModel {
         if allowCompletion, addressBar.inlineAutocomplete,
             InlineCompletion.isTypingForward(from: previous, to: text)
         {
-            inlineCompletion = InlineCompletion.complete(typed: text, candidates: completionCandidates())
+            let candidates = completionCandidates()
+            let match = InlineCompletion.match(typed: text, candidates: candidates.map(\.url))
+            inlineCompletion = match?.address
+            inlineSource = match.map { candidates[$0.index] }
         }
     }
 
     /// Where an inline completion may come from, the best first: the hits of the typed text
     /// (bookmarks, history), then the recently visited pages. A private tab uses bookmarks only
     /// unless `address.private_suggest_history` is on.
-    func completionCandidates() -> [String] {
+    func completionCandidates() -> [SearchResult] {
         let useHistory = selectedTab?.isPrivate != true || addressBar.privateSuggestHistory
-        var urls: [String] = []
+        var found: [SearchResult] = []
         for hit in suggestions {
             switch hit.kind {
-            case .bookmark where addressBar.suggestBookmarks: urls.append(hit.url)
-            case .history where useHistory && addressBar.suggestHistory: urls.append(hit.url)
+            case .bookmark where addressBar.suggestBookmarks: found.append(hit)
+            case .history where useHistory && addressBar.suggestHistory: found.append(hit)
             default: break
             }
         }
-        if useHistory && addressBar.suggestHistory { urls += history.map(\.url) }
-        return urls
+        if useHistory && addressBar.suggestHistory {
+            for item in history {
+                found.append(SearchResult(kind: .history, title: item.title, url: item.url, detail: "", score: 0))
+            }
+        }
+        return found
     }
 
     /// The field now shows the completed address for `typed` (`AddressField` applied it).
@@ -1433,6 +1457,7 @@ public final class BrowserModel {
         completedFrom = nil
         inlineCompletion = nil
         suggestions = []
+        dropEngineSuggestions()
         syncAddress()
     }
 

@@ -524,7 +524,7 @@ public struct SuggestionsPanel: View {
         ForEach(plan.sections) { section in
             header(for: section.kind)
             ForEach(section.rows) { row in
-                rowView(row, highlighted: style == .popover && section.kind == .topHit)
+                rowView(row, isTopHit: section.kind == .topHit)
             }
         }
     }
@@ -546,10 +546,11 @@ public struct SuggestionsPanel: View {
                         .padding(.top, 6)
                 }
             }
-        case .searchFor: EmptyView()
+        case .searchFor, .searchSuggestions: EmptyView()
         case .topHit: headerText(t("Top Hit"))
         case .bookmarks: headerText(t("Bookmarks"))
         case .history: headerText(t("History"))
+        case .tabs: headerText(t("Open Tabs"))
         case .recentlyVisited: headerText(t("Recently Visited"))
         }
     }
@@ -563,34 +564,71 @@ public struct SuggestionsPanel: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: SuggestionPlan.Row, highlighted: Bool) -> some View {
+    private func rowView(_ row: SuggestionPlan.Row, isTopHit: Bool) -> some View {
         switch row {
         case .recentSearch(let query):
-            HStack(spacing: 0) {
-                searchRow(query, systemImage: "magnifyingglass") { model.search(query) }
-                // The arrow puts the search into the field to edit it.
-                Button {
-                    model.useInField(query)
-                } label: {
-                    Image(systemName: "arrow.up.left")
-                        .imageScale(.small)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 32)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t("Edit Search"))
-            }
+            searchWithArrow(query)
+        case .engineSuggestion(let query):
+            searchWithArrow(query)
         case .search(let query):
             searchRow(
                 t("Search for “{query}”").replacingOccurrences(of: "{query}", with: query),
                 systemImage: "magnifyingglass"
             ) { model.search(query) }
         case .site(let hit):
-            siteRow(hit, highlighted: highlighted)
+            siteRow(hit, isTopHit: isTopHit)
         case .open(let text):
             searchRow(text, systemImage: "globe") { model.search(text) }
+        case .tab(let tab):
+            tabRow(tab)
         }
+    }
+
+    /// A search with an arrow that puts it into the field to edit it (a recent search, or a
+    /// suggestion of the search engine).
+    private func searchWithArrow(_ query: String) -> some View {
+        HStack(spacing: 0) {
+            searchRow(query, systemImage: "magnifyingglass") { model.search(query) }
+            Button {
+                model.useInField(query)
+            } label: {
+                Image(systemName: "arrow.up.left")
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 32)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(t("Edit Search"))
+        }
+    }
+
+    /// An open tab: its icon, title and site, and "Switch to Tab" at the end.
+    private func tabRow(_ tab: SuggestionPlan.OpenTab) -> some View {
+        Button {
+            model.switchToTab(tab.id)
+        } label: {
+            HStack(spacing: 8) {
+                FaviconView(url: URL(string: tab.url), size: 16, isPrivate: model.selectedTab?.isPrivate == true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tab.displayTitle).lineLimit(1)
+                    Text(SiteKey.label(of: tab.url))
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Label(t("Switch to Tab"), systemImage: "rectangle.on.rectangle")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// A pure search row: a magnifier, the text.
@@ -610,32 +648,42 @@ public struct SuggestionsPanel: View {
         .buttonStyle(.plain)
     }
 
-    private func siteRow(_ hit: SearchResult, highlighted: Bool) -> some View {
-        Button {
+    /// A site row. The Top Hit is the big one: a larger icon, the title and the site's name; in
+    /// the popover it is filled with the accent colour.
+    private func siteRow(_ hit: SearchResult, isTopHit: Bool) -> some View {
+        let highlighted = isTopHit && style == .popover
+        let iconSize: CGFloat = isTopHit ? 28 : 16
+        // A visited site is one row: its name, not the address of one of its pages.
+        let detail = hit.kind == .history || isTopHit ? SiteKey.label(of: hit.url) : hit.url
+        let detailColor = highlighted ? Color.white.opacity(0.8) : Color.secondary
+        return Button {
             model.open(hit)
         } label: {
-            HStack(spacing: 8) {
-                FaviconView(address: hit.url, size: 16)
+            HStack(spacing: isTopHit ? 12 : 8) {
+                FaviconView(address: hit.url, size: iconSize)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(hit.displayTitle).lineLimit(1)
-                    // A visited site is one row: its name, not the address of one of its pages.
-                    Text(hit.kind == .history ? SiteKey.label(of: hit.url) : hit.url)
+                    Text(hit.displayTitle)
+                        .font(isTopHit ? .body.weight(.semibold) : .body)
+                        .lineLimit(1)
+                    Text(detail)
                         .font(.caption)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .foregroundStyle(highlighted ? Color.white.opacity(0.8) : Color.secondary)
+                        .foregroundStyle(detailColor)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.vertical, isTopHit ? 8 : 4)
             .foregroundStyle(highlighted ? Color.white : Color.primary)
-            .background(
-                highlighted ? Color.accentColor : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
+            .background(topHitBackground(highlighted))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func topHitBackground(_ highlighted: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(highlighted ? Color.accentColor : Color.clear)
     }
 }
