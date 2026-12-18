@@ -3,104 +3,99 @@
     import AxionUI
     import SwiftUI
 
-    /// Safari's iPhone tab overview: a grid of cards of the shown tab set (tap: show the tab,
-    /// x: close it; a pinned tab shows a pin instead and comes first; the speaker mutes or
-    /// unmutes a tab that plays audio; the context menu has Mute, Pin and Close Tab). The top bar holds the search (a magnifier that grows into a field) and the tab sets as the
-    /// desktop sidebar lists them ("N Tabs" in the middle: Private, the Tab Groups, New Tab Group);
-    /// the bottom bar holds New Tab and Done. It opens
-    /// with the page shrinking into its own card and closes with the chosen card zooming up to the
-    /// full page (`OverviewPresenter`; the cards report where their pictures are). Each card shows the page's picture
-    /// (`BrowserModel.thumbnails`, top aligned and filled), the start page tab the live start page
-    /// scaled down; a page not pictured yet shows its own background colour, blank.
+    /// Safari's tab overview: a grid of cards of the shown tab set (tap: show the tab, x: close
+    /// it; a pinned tab shows a pin instead and comes first; the context menu has Mute, Pin and
+    /// Close Tab), the title under each card. iPad (regular width): landscape cards with the
+    /// page's aspect and every control at the top (the sidebar toggle while the sidebar is
+    /// hidden, "...", the Tabs | Private switch in the middle, New Tab, the search that grows into
+    /// a field, Done); iPhone: portrait cards, the search and the tab groups at the top, New Tab,
+    /// Private | N Tabs and Done at the bottom. The switch is the system's segmented control; the
+    /// grid slides to the other set (a horizontal swipe on the grid switches too).
+    ///
+    /// `OverviewPresenter` opens and closes it: it zooms the page into its card (the cards
+    /// report where their pictures are through `OverviewCardAnchors`) and fades the bars, the
+    /// other cards and the titles in with Safari's timing (`chromeOpacity`, `cardsShown`,
+    /// `titlesShown`).
     struct TabOverview: View {
-        /// A card's header and picture heights (the zoom lands on the picture).
-        static let headerHeight: CGFloat = 32
-        static let pictureHeight: CGFloat = 180
-        /// A card's corner radius.
-        static let cardRadius: CGFloat = 14
-
         let browser: BrowserModel
-        let dismiss: () -> Void
-        /// Where the cards' pictures are on screen (`OverviewPresenter` zooms into them).
-        let frames: OverviewCardFrames
+        let accent: Color
+        /// The page's area: the cards take its aspect.
+        let pageSize: CGSize?
         /// The card the zoom is drawing instead (it shows after the zoom).
         let hiddenTab: UUID?
+        /// The card the zoom landed on (shown whatever the other cards do).
+        let landedTab: UUID?
+        /// The page's picture taken on opening, for its own card (the zoom showed the same one).
+        let heroImage: PlatformImage?
+        let heroImageTab: UUID?
+        let chromeOpacity: CGFloat
+        let cardsShown: Bool
+        let titlesShown: Bool
+        /// iPad with the sidebar hidden: a sidebar button at the top left.
+        let showsSidebarToggle: Bool
+        let toggleSidebar: () -> Void
+        let dismiss: () -> Void
+
         @Environment(\.localizer) private var t
+        @Environment(\.horizontalSizeClass) private var sizeClass
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var namingGroup = false
         @State private var groupName = ""
         @State private var query = ""
         /// The search field is open (otherwise only the magnifier shows).
         @State private var searching = false
         @FocusState private var searchFocused: Bool
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        /// The segment just picked, until the model shows its set (the control never jumps back).
+        @State private var pickedSegment: OverviewSegment?
+        /// The next set's grid comes in from the trailing edge (else from the leading one).
+        @State private var slidesForward = true
 
-        private let columns = [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)]
-
-        // Written out: a private `@State` would make the memberwise initializer private.
+        // Written out: the private state would make the memberwise initializer private.
         init(
-            browser: BrowserModel, frames: OverviewCardFrames, hiddenTab: UUID?, dismiss: @escaping () -> Void
+            browser: BrowserModel, accent: Color, pageSize: CGSize?, hiddenTab: UUID?, landedTab: UUID?,
+            heroImage: PlatformImage?, heroImageTab: UUID?, chromeOpacity: CGFloat, cardsShown: Bool,
+            titlesShown: Bool, showsSidebarToggle: Bool, toggleSidebar: @escaping () -> Void,
+            dismiss: @escaping () -> Void
         ) {
             self.browser = browser
-            self.frames = frames
+            self.accent = accent
+            self.pageSize = pageSize
             self.hiddenTab = hiddenTab
+            self.landedTab = landedTab
+            self.heroImage = heroImage
+            self.heroImageTab = heroImageTab
+            self.chromeOpacity = chromeOpacity
+            self.cardsShown = cardsShown
+            self.titlesShown = titlesShown
+            self.showsSidebarToggle = showsSidebarToggle
+            self.toggleSidebar = toggleSidebar
             self.dismiss = dismiss
         }
 
         var body: some View {
+            let layout = TabOverviewLayout(isRegular: sizeClass == .regular)
             let shown = browser.visibleTabs(matching: query)
-            ScrollViewReader { reader in
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 14) {
-                    ForEach(shown) { tab in
-                        TabCard(
-                            tab: tab,
-                            browser: browser,
-                            title: tab.displayTitle(t),
-                            isSelected: tab.id == browser.selectedTabID,
-                            closeLabel: t("Close Tab"),
-                            isHidden: tab.id == hiddenTab,
-                            frames: frames,
-                            select: {
-                                browser.select(tab.id)
-                                dismiss()
-                            },
-                            close: {
-                                withAnimation(AxionMotion.reorder.animation(reduceMotion: reduceMotion)) {
-                                    browser.close(tab.id)
-                                }
-                            })
-                        // The grid's body runs again for any change of any tab (`visibleTabs`
-                        // reads `tabs`); a card whose own values are the same is not redrawn.
-                        .equatable()
-                        // Cards pop in (a new tab) and shrink away (a closed one).
-                        .transition(
-                            reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
-                    }
-                }
-                .padding(16)
-                // No implicit animation on the whole grid: it would also run while the overview
-                // zooms open. Closing a card and searching animate their own change
-                // (`withAnimation` at the call site), so the other cards flow into the gap.
-                .overlay {
-                    if !query.isEmpty && shown.isEmpty {
-                        ContentUnavailableView.search(text: query)
-                    }
+            GeometryReader { proxy in
+                gridStack(shown: shown, layout: layout, width: proxy.size.width)
+            }
+            // iPhone: an empty search blurs the grid (Safari); typing shows the matches sharp.
+            .blur(radius: searching && query.isEmpty && !layout.isRegular ? 14 : 0)
+            .animation(motion, value: searching)
+            .background {
+                backdrop
+                    .opacity(chromeOpacity)
+                    .ignoresSafeArea()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                topBar(layout)
+                    .opacity(chromeOpacity)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !layout.isRegular {
+                    bottomBar(layout)
+                        .opacity(chromeOpacity)
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
-            // The shown tab's card is in view when the overview opens (the zoom needs its place).
-            .onAppear {
-                if let id = browser.selectedTabID, shown.contains(where: { $0.id == id }) {
-                    reader.scrollTo(id, anchor: .center)
-                }
-            }
-            }
-            // Searching blurs the grid (Safari); closing the search brings it back with a spring.
-            .blur(radius: searching ? 14 : 0)
-            .animation(AxionMotion.overview.animation(reduceMotion: reduceMotion), value: searching)
-            .background(Color(uiColor: .systemGroupedBackground))
-            .safeAreaInset(edge: .top, spacing: 0) { topBar }
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .alert(t("New Tab Group"), isPresented: $namingGroup) {
                 TextField(t("Group Name"), text: $groupName)
                 Button(t("Create")) { browser.newGroup(name: groupName) }
@@ -110,109 +105,269 @@
 
         private var motion: Animation { AxionMotion.selection.animation(reduceMotion: reduceMotion) }
 
-        /// Safari's top row: the magnifier (top left), the tab groups next to it and the "..."
-        /// menu (top right). Searching moves the field to the bottom, above the keyboard.
-        private var topBar: some View {
-            HStack(spacing: 10) {
-                circleButton("magnifyingglass", label: t("Search Tabs")) {
-                    withAnimation(motion) { searching = true }
+        /// The overview's own background: the page's picture, blurred and dimmed, over the
+        /// grouped background (Safari's dark backdrop).
+        private var backdrop: some View {
+            ZStack {
+                Color(uiColor: .systemGroupedBackground)
+                if let heroImage {
+                    Image(platformImage: heroImage)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 50)
+                        .opacity(0.5)
                 }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+
+        // MARK: Grid
+
+        private func gridStack(shown: [BrowserTab], layout: TabOverviewLayout, width: CGFloat) -> some View {
+            ZStack {
+                OverviewGrid(
+                    browser: browser,
+                    tabs: shown,
+                    layout: layout,
+                    width: width,
+                    pageSize: pageSize,
+                    accent: accent,
+                    hiddenTab: hiddenTab,
+                    landedTab: landedTab,
+                    heroImage: heroImage,
+                    heroImageTab: heroImageTab,
+                    cardsShown: cardsShown,
+                    titlesShown: titlesShown,
+                    select: { id in
+                        browser.select(id)
+                        dismiss()
+                    },
+                    close: { id in
+                        withAnimation(AxionMotion.reorder.animation(reduceMotion: reduceMotion)) {
+                            browser.close(id)
+                        }
+                    }
+                )
+                .id(browser.shownSet)
+                .transition(gridTransition)
+            }
+            .frame(width: width)
+            .simultaneousGesture(swipeGesture(layout))
+            .overlay {
+                if !query.isEmpty && shown.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+        }
+
+        private var gridTransition: AnyTransition {
+            reduceMotion ? .opacity : .push(from: slidesForward ? .trailing : .leading)
+        }
+
+        /// A horizontal swipe on the grid shows the neighbouring set.
+        private func swipeGesture(_ layout: TabOverviewLayout) -> some Gesture {
+            DragGesture(minimumDistance: 30)
+                .onEnded { value in
+                    guard !searching else { return }
+                    let swipe = BarSwipe.decide(translation: value.translation, velocityX: value.velocity.width)
+                    guard let swipe else { return }
+                    let order = OverviewSets.order(isRegular: layout.isRegular)
+                    if let target = OverviewSets.segment(after: swipe, from: currentSegment, order: order) {
+                        switchTo(target, order: order)
+                    }
+                }
+        }
+
+        // MARK: Bars
+
+        @ViewBuilder
+        private func topBar(_ layout: TabOverviewLayout) -> some View {
+            if layout.isRegular {
+                padTopBar(layout)
+            } else {
+                phoneTopBar
+            }
+        }
+
+        /// iPad, Safari's row: sidebar, "..." | Tabs | Private | New Tab, search, Done.
+        private func padTopBar(_ layout: TabOverviewLayout) -> some View {
+            HStack(spacing: 10) {
+                if showsSidebarToggle {
+                    glassButton("sidebar.left", label: t("Show Sidebar"), action: toggleSidebar)
+                }
+                Menu {
+                    padMoreMenuContent
+                } label: {
+                    symbolLabel("ellipsis")
+                }
+                .menuStyle(.button)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(t("More"))
+                Spacer(minLength: 0)
+                glassButton("plus", label: t("New Tab"), action: newTab)
+                if searching {
+                    padSearchField
+                        .transition(
+                            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.5, anchor: .trailing)))
+                } else {
+                    glassButton("magnifyingglass", label: t("Search Tabs"), action: startSearch)
+                        .transition(.opacity)
+                }
+                doneButton
+            }
+            .overlay {
+                setPicker(layout)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            // White (primary), not the accent: Done sets its own tint.
+            .tint(.primary)
+        }
+
+        /// iPhone, Safari's top row: the magnifier, the tab groups; "..." on the right.
+        private var phoneTopBar: some View {
+            HStack(spacing: 10) {
+                glassButton("magnifyingglass", label: t("Search Tabs"), action: startSearch)
                 Menu {
                     groupsMenuContent
                 } label: {
-                    circleLabel("line.3.horizontal.decrease")
+                    symbolLabel("line.3.horizontal.decrease")
                 }
+                .menuStyle(.button)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
                 .accessibilityLabel(t("Tab Groups"))
                 Spacer()
                 Menu {
                     moreMenuContent
                 } label: {
-                    circleLabel("ellipsis")
+                    symbolLabel("ellipsis")
                 }
+                .menuStyle(.button)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
                 .accessibilityLabel(t("More"))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            // White (primary), not the accent: the menus' labels are tinted otherwise.
             .tint(.primary)
             .opacity(searching ? 0.4 : 1)
             .disabled(searching)
         }
 
-        private func circleLabel(_ symbol: String) -> some View {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: Circle())
-        }
-
-        private func circleButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-            Button(action: action) { circleLabel(symbol) }
-                .buttonStyle(.plain)
-                .accessibilityLabel(label)
-        }
-
-        /// Safari's bottom row: New Tab, the Private | "N Tabs" switcher and Done (a round
-        /// checkmark). While searching, the search field and its close button take its place.
-        private var bottomBar: some View {
+        /// iPhone, Safari's bottom row: New Tab, Private | N Tabs and Done. While searching the
+        /// search field and its close button take its place (above the keyboard).
+        private func bottomBar(_ layout: TabOverviewLayout) -> some View {
             Group {
                 if searching {
-                    searchBar
+                    phoneSearchBar
                         .transition(
                             reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
                 } else {
                     HStack {
-                        circleButton("plus", label: t("New Tab")) {
-                            browser.newTab()
-                            dismiss()
-                        }
-                        Spacer()
-                        setSwitcher
-                        Spacer()
-                        Button(action: dismiss) {
-                            // The same 44 pt circle as the '+', in the accent colour.
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 17, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .glassEffect(.regular.tint(.accentColor).interactive(), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(t("Done"))
+                        glassButton("plus", label: t("New Tab"), action: newTab)
+                        Spacer(minLength: 8)
+                        setPicker(layout)
+                        Spacer(minLength: 8)
+                        doneButton
                     }
                     .transition(.opacity)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .tint(.primary)
         }
 
-        private var searchBar: some View {
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField(t("Search Tabs"), text: $query.animation(motion))
-                        .focused($searchFocused)
-                        // The field exists only now: focusing it earlier did nothing.
-                        .onAppear { searchFocused = true }
-                        .submitLabel(.search)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+        private func symbolLabel(_ symbol: String) -> some View {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 30, height: 30)
+        }
+
+        /// A round glass button (the system's glass style: its own touch handling, no second
+        /// gesture on top of the button's).
+        private func glassButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+            Button(action: action) { symbolLabel(symbol) }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(label)
+        }
+
+        /// The round checkmark in the app's accent colour.
+        private var doneButton: some View {
+            Button(action: dismiss) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(accent)
+            .accessibilityLabel(t("Done"))
+        }
+
+        private func newTab() {
+            browser.newTab()
+            dismiss()
+        }
+
+        // MARK: Search
+
+        private var searchTextField: some View {
+            TextField(t("Search Tabs"), text: $query.animation(motion))
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .task {
+                    // The field must be on screen before it can take the focus.
+                    try? await Task.sleep(for: .milliseconds(80))
+                    searchFocused = true
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 44)
-                .glassEffect(.regular.interactive(), in: Capsule())
+        }
+
+        /// iPad: the magnifier grown into a field in a glass bubble.
+        private var padSearchField: some View {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                searchTextField
                 Button(action: endSearch) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: Circle())
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(t("Close"))
             }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .frame(width: 280, height: 44)
+            .glassEffect(.regular, in: Capsule())
+        }
+
+        /// iPhone: the field and a close button, in place of the bottom row.
+        private var phoneSearchBar: some View {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    searchTextField
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .glassEffect(.regular, in: Capsule())
+                glassButton("xmark", label: t("Close"), action: endSearch)
+            }
+        }
+
+        private func startSearch() {
+            withAnimation(motion) { searching = true }
         }
 
         private func endSearch() {
@@ -223,34 +378,51 @@
             }
         }
 
-        /// Private | "N Tabs" (the name of the group while one is shown).
-        private var setSwitcher: some View {
-            let isPrivate = browser.shownSet == .privateTabs
-            return HStack(spacing: 0) {
-                segment(t("Private"), selected: isPrivate) { browser.show(.privateTabs) }
-                segment(title(of: isPrivate ? .normal : browser.shownSet), selected: !isPrivate) {
-                    if isPrivate { browser.show(.normal) }
+        // MARK: Tabs | Private
+
+        private var currentSegment: OverviewSegment { OverviewSets.segment(of: browser.shownSet) }
+
+        /// The system's segmented control: its selection slides across by itself.
+        private func setPicker(_ layout: TabOverviewLayout) -> some View {
+            let order = OverviewSets.order(isRegular: layout.isRegular)
+            let selection = Binding<OverviewSegment>(
+                get: { pickedSegment ?? currentSegment },
+                set: { switchTo($0, order: order) })
+            return Picker(t("Tabs"), selection: selection) {
+                ForEach(order, id: \.self) { segment in
+                    Text(segmentTitle(segment)).tag(segment)
                 }
             }
-            .padding(3)
-            .glassEffect(.regular, in: Capsule())
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
         }
 
-        private func segment(_ text: String, selected: Bool, action: @escaping () -> Void) -> some View {
-            Button(action: action) {
-                Text(text)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 14)
-                    .frame(height: 38)
-                    .background {
-                        if selected { Capsule().fill(Color.primary.opacity(0.12)) }
-                    }
+        private func segmentTitle(_ segment: OverviewSegment) -> String {
+            switch segment {
+            case .privateTabs: return t("Private")
+            case .tabs: return title(of: browser.shownSet == .privateTabs ? .normal : browser.shownSet)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? .isSelected : [])
         }
+
+        /// Shows the segment's set; the grid slides in from the side the segment lies on.
+        private func switchTo(_ segment: OverviewSegment, order: [OverviewSegment]) {
+            let current = currentSegment
+            guard segment != current else { return }
+            pickedSegment = segment
+            slidesForward = OverviewSets.isForward(from: current, to: segment, order: order)
+            let target = OverviewSets.set(for: segment, current: browser.shownSet)
+            // The leaving grid keeps the transition it was last drawn with: the direction is set
+            // one pass before the set changes.
+            Task { @MainActor in
+                withAnimation(.spring(duration: OverviewZoom.openDuration + 0.07, bounce: 0)) {
+                    browser.show(target)
+                }
+                pickedSegment = nil
+            }
+        }
+
+        // MARK: Menus
 
         /// The tab groups, as the desktop sidebar lists them, and New Tab Group.
         @ViewBuilder
@@ -264,6 +436,24 @@
                 }
             }
             Divider()
+            newGroupButton
+        }
+
+        /// iPad: the actions on every tab of the shown set, then the tab groups.
+        @ViewBuilder
+        private var padMoreMenuContent: some View {
+            moreMenuContent
+            if !browser.groups.isEmpty {
+                Section(t("Tab Groups")) {
+                    setButton(.normal, systemImage: "square.on.square")
+                    ForEach(browser.groups) { group in
+                        setButton(.group(group.id), systemImage: "square.grid.2x2")
+                    }
+                }
+            }
+        }
+
+        private var newGroupButton: some View {
             Button {
                 groupName = ""
                 namingGroup = true
@@ -277,12 +467,7 @@
         private var moreMenuContent: some View {
             let tabs = browser.visibleTabs
             let links = browser.links(of: tabs)
-            Button {
-                groupName = ""
-                namingGroup = true
-            } label: {
-                Label(t("New Tab Group"), systemImage: "plus.square.on.square")
-            }
+            newGroupButton
             Button {
                 UIPasteboard.general.string = links.map(\.absoluteString).joined(separator: "\n")
             } label: {
@@ -307,7 +492,14 @@
 
         private func setButton(_ set: TabSet, systemImage: String) -> some View {
             Button {
-                browser.show(set)
+                let order = OverviewSets.order(isRegular: sizeClass == .regular)
+                let from = OverviewSets.segment(of: browser.shownSet)
+                slidesForward = OverviewSets.isForward(from: from, to: OverviewSets.segment(of: set), order: order)
+                Task { @MainActor in
+                    withAnimation(.spring(duration: OverviewZoom.openDuration + 0.07, bounce: 0)) {
+                        browser.show(set)
+                    }
+                }
             } label: {
                 if browser.shownSet == set {
                     Label(title(of: set), systemImage: "checkmark")
@@ -333,15 +525,121 @@
         }
     }
 
+    /// One set's cards. Laid out from the width it is given (no second pass to find the
+    /// columns), scrolled to the shown tab's card as it appears (before the zoom starts).
+    private struct OverviewGrid: View {
+        let browser: BrowserModel
+        let tabs: [BrowserTab]
+        let layout: TabOverviewLayout
+        let width: CGFloat
+        let pageSize: CGSize?
+        let accent: Color
+        let hiddenTab: UUID?
+        let landedTab: UUID?
+        let heroImage: PlatformImage?
+        let heroImageTab: UUID?
+        let cardsShown: Bool
+        let titlesShown: Bool
+        let select: (UUID) -> Void
+        let close: (UUID) -> Void
+        @Environment(\.localizer) private var t
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        init(
+            browser: BrowserModel, tabs: [BrowserTab], layout: TabOverviewLayout, width: CGFloat, pageSize: CGSize?,
+            accent: Color, hiddenTab: UUID?, landedTab: UUID?, heroImage: PlatformImage?, heroImageTab: UUID?,
+            cardsShown: Bool, titlesShown: Bool, select: @escaping (UUID) -> Void, close: @escaping (UUID) -> Void
+        ) {
+            self.browser = browser
+            self.tabs = tabs
+            self.layout = layout
+            self.width = width
+            self.pageSize = pageSize
+            self.accent = accent
+            self.hiddenTab = hiddenTab
+            self.landedTab = landedTab
+            self.heroImage = heroImage
+            self.heroImageTab = heroImageTab
+            self.cardsShown = cardsShown
+            self.titlesShown = titlesShown
+            self.select = select
+            self.close = close
+        }
+
+        var body: some View {
+            let cardWidth = layout.cardWidth(width: width)
+            let pictureHeight = layout.pictureHeight(cardWidth: cardWidth, pageSize: pageSize)
+            let count = layout.columns(width: width)
+            let items = Array(repeating: GridItem(.fixed(cardWidth), spacing: layout.spacing), count: count)
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVGrid(columns: items, spacing: layout.spacing) {
+                        ForEach(tabs) { tab in
+                            card(tab, pictureHeight: pictureHeight)
+                        }
+                    }
+                    .padding(layout.padding)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onAppear {
+                    if let id = browser.selectedTabID, tabs.contains(where: { $0.id == id }) {
+                        reader.scrollTo(id, anchor: .center)
+                    }
+                }
+            }
+        }
+
+        private func card(_ tab: BrowserTab, pictureHeight: CGFloat) -> some View {
+            let isHero = tab.id == hiddenTab
+            return TabCard(
+                tab: tab,
+                browser: browser,
+                title: tab.displayTitle(t),
+                isSelected: tab.id == browser.selectedTabID,
+                closeLabel: t("Close Tab"),
+                pictureHeight: pictureHeight,
+                layoutWidth: pageSize?.width ?? StartPagePreview.defaultLayoutWidth,
+                image: tab.id == heroImageTab ? heroImage : nil,
+                isHidden: isHero,
+                // The zoom's own card is never scaled (its place is the zoom's target).
+                revealed: cardsShown || isHero || tab.id == landedTab,
+                titleShown: titlesShown,
+                accent: accent,
+                cornerRadius: layout.cornerRadius,
+                titleHeight: layout.titleHeight,
+                titleGap: layout.titleGap,
+                select: { select(tab.id) },
+                close: { close(tab.id) }
+            )
+            // The grid's body runs again for any change of any tab (`visibleTabs` reads
+            // `tabs`); a card whose own values are the same is not redrawn.
+            .equatable()
+            .id(tab.id)
+            // Cards pop in (a new tab) and shrink away (a closed one).
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+        }
+    }
+
     private struct TabCard: View, Equatable {
         let tab: BrowserTab
         let browser: BrowserModel
         let title: String
         let isSelected: Bool
         let closeLabel: String
-        /// The zoom draws this card's picture (and the card shows once it is done).
+        let pictureHeight: CGFloat
+        /// The width the start page is laid out at before it is scaled into the card.
+        let layoutWidth: CGFloat
+        /// A sharper picture than the thumbnail (the one the zoom showed).
+        let image: PlatformImage?
+        /// The zoom draws this card's picture (it shows once the zoom has landed).
         let isHidden: Bool
-        let frames: OverviewCardFrames
+        /// Faded and a little small until the overview's cards join in.
+        let revealed: Bool
+        let titleShown: Bool
+        let accent: Color
+        let cornerRadius: CGFloat
+        let titleHeight: CGFloat
+        let titleGap: CGFloat
         let select: () -> Void
         let close: () -> Void
 
@@ -350,13 +648,17 @@
         /// the Shields counter, the page's media), which change many times while a page loads.
         nonisolated static func == (lhs: TabCard, rhs: TabCard) -> Bool {
             // Written as separate checks: one long `&&` chain is slow to type-check.
-            guard lhs.browser === rhs.browser, lhs.frames === rhs.frames else { return false }
+            guard lhs.browser === rhs.browser, lhs.image === rhs.image else { return false }
             guard sameTab(lhs.tab, rhs.tab) else { return false }
             guard lhs.title == rhs.title, lhs.closeLabel == rhs.closeLabel else { return false }
-            return lhs.isSelected == rhs.isSelected && lhs.isHidden == rhs.isHidden
+            guard lhs.pictureHeight == rhs.pictureHeight, lhs.layoutWidth == rhs.layoutWidth else { return false }
+            guard lhs.isSelected == rhs.isSelected, lhs.isHidden == rhs.isHidden else { return false }
+            guard lhs.revealed == rhs.revealed, lhs.titleShown == rhs.titleShown else { return false }
+            guard lhs.cornerRadius == rhs.cornerRadius, lhs.titleHeight == rhs.titleHeight else { return false }
+            return lhs.titleGap == rhs.titleGap && lhs.accent == rhs.accent
         }
 
-        /// The tab values a card shows (its header, picture and menu).
+        /// The tab values a card shows (its title, picture and menu).
         nonisolated private static func sameTab(_ a: BrowserTab, _ b: BrowserTab) -> Bool {
             guard a.id == b.id, a.tabSet == b.tabSet, a.isPinned == b.isPinned else { return false }
             guard a.startsAtHome == b.startsAtHome, a.showsHome == b.showsHome else { return false }
@@ -365,65 +667,14 @@
         }
 
         var body: some View {
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    if tab.isStartPage {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tint)
-                            .frame(width: 16, height: 16)
-                    } else {
-                        FaviconView(url: tab.page.url, size: 16, isPrivate: tab.isPrivate)
-                    }
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if browser.showsAudioIndicator && tab.showsSpeaker {
-                        TabSpeakerButton(isMuted: tab.page.isMuted, glyphSize: 11, side: 28) {
-                            browser.toggleMute(tab.id)
-                        }
-                    }
-                    if tab.isPinned {
-                        // Pinned: no close button (Unpin or Close Tab in the menu).
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .accessibilityHidden(true)
-                    } else {
-                        Button(action: close) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(closeLabel)
-                    }
-                }
-                .padding(.leading, 10)
-                .padding(.trailing, 2)
-                .frame(height: TabOverview.headerHeight)
-                TabPicture(tab: tab, browser: browser)
-                    .frame(height: TabOverview.pictureHeight)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        frames.pictures[tab.id] = frame
-                    }
-                    .onDisappear { frames.pictures[tab.id] = nil }
-                    .opacity(isHidden ? 0 : 1)
+            VStack(spacing: titleGap) {
+                picture
+                titleRow
+                    .opacity(titleShown ? 1 : 0)
             }
-            .background(Color(uiColor: .tertiarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .scaleEffect(revealed ? 1 : OverviewZoom.cardsStartScale)
+            .opacity(revealed ? 1 : 0)
+            .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .contextMenu {
                 TabMenuItems(model: browser, tab: tab)
@@ -431,34 +682,106 @@
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         }
+
+        private var shape: RoundedRectangle {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        }
+
+        private var picture: some View {
+            TabPicture(tab: tab, browser: browser, image: image, layoutWidth: layoutWidth)
+                .frame(height: pictureHeight)
+                .frame(maxWidth: .infinity)
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(
+                        isSelected ? accent : Color.primary.opacity(0.1), lineWidth: isSelected ? 3 : 1)
+                }
+                .overlay(alignment: .topTrailing) { cornerButton }
+                // The zoom lands exactly here (`OverviewPresenter` resolves the anchor).
+                .anchorPreference(key: OverviewCardAnchors.self, value: .bounds) { [tab.id: $0] }
+                .opacity(isHidden ? 0 : 1)
+        }
+
+        /// Close (x), or a pin for a pinned tab (Unpin or Close Tab in the menu).
+        @ViewBuilder
+        private var cornerButton: some View {
+            if tab.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .padding(6)
+                    .accessibilityHidden(true)
+            } else {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(closeLabel)
+            }
+        }
+
+        /// The site's icon and title under the picture (Safari), the speaker for a tab with sound.
+        private var titleRow: some View {
+            HStack(spacing: 5) {
+                if tab.isStartPage {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(accent)
+                        .frame(width: 14, height: 14)
+                } else {
+                    FaviconView(url: tab.page.url, size: 14, isPrivate: tab.isPrivate)
+                }
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                if browser.showsAudioIndicator && tab.showsSpeaker {
+                    TabSpeakerButton(isMuted: tab.page.isMuted, glyphSize: 10, side: 22) {
+                        browser.toggleMute(tab.id)
+                    }
+                }
+            }
+            .frame(height: titleHeight)
+            .frame(maxWidth: .infinity)
+        }
     }
 
-    /// A tab's picture: the page's picture, top aligned and filling its frame; the start page
+    /// A tab's picture: the page's picture drawn at the frame's width, its aspect kept, top
+    /// aligned and cropped below (never stretched, never scaled past the width); the start page
     /// live and scaled down; before the first picture, the page's own background colour (blank,
     /// no stand-in). The cards and the zoom (`OverviewPresenter`) draw the same view.
     struct TabPicture: View {
         let tab: BrowserTab
         let browser: BrowserModel
-        /// A sharper picture than the card's (the zoom's, taken at the screen's width).
+        /// A sharper picture than the card's thumbnail (the zoom's, of the whole visible page).
         var image: PlatformImage?
+        /// The width the start page is laid out at before it is scaled down.
+        var layoutWidth: CGFloat = StartPagePreview.defaultLayoutWidth
 
         var body: some View {
             if tab.isStartPage {
-                StartPagePreview(browser: browser, tabID: tab.id, isPrivate: tab.isPrivate)
+                StartPagePreview(browser: browser, tabID: tab.id, isPrivate: tab.isPrivate, layoutWidth: layoutWidth)
             } else {
-                Rectangle()
-                    .fill(pageBackground)
-                    .overlay(alignment: .top) {
-                        if let image = image ?? browser.thumbnail(of: tab.id) {
-                            Image(platformImage: image)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fill)
-                                .transition(.opacity)
-                        }
+                GeometryReader { proxy in
+                    if let picture = image ?? browser.thumbnail(of: tab.id) {
+                        Image(platformImage: picture)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(
+                                width: proxy.size.width,
+                                height: OverviewZoom.fittedHeight(imageSize: picture.size, width: proxy.size.width))
                     }
-                    .animation(.easeOut(duration: 0.2), value: browser.thumbnail(of: tab.id) != nil)
-                    .accessibilityHidden(true)
+                }
+                .background(pageBackground)
+                .clipped()
+                .accessibilityHidden(true)
             }
         }
 
@@ -467,33 +790,30 @@
         }
     }
 
-    /// Where the cards' pictures are on screen (global coordinates), by tab. A plain reference
-    /// type, not state: the places change with every scrolled point.
-    @MainActor
-    final class OverviewCardFrames {
-        var pictures: [UUID: CGRect] = [:]
-    }
-
-    /// The start page as it is (the same view, live), laid out at a phone's width and scaled to
+    /// The start page as it is (the same view, live), laid out at the page's width and scaled to
     /// the card; it does not take taps (the card does).
     struct StartPagePreview: View {
+        static let defaultLayoutWidth: CGFloat = 400
+
         let browser: BrowserModel
         let tabID: UUID
         let isPrivate: Bool
         /// The width the start page is laid out at before it is scaled down.
-        private let layoutWidth: CGFloat = 400
+        var layoutWidth: CGFloat = StartPagePreview.defaultLayoutWidth
 
         var body: some View {
             GeometryReader { proxy in
-                let scale = max(proxy.size.width, 1) / layoutWidth
+                let width = max(layoutWidth, 1)
+                let scale = max(proxy.size.width, 1) / width
                 StartPageContent(model: browser, tabID: tabID, isPrivate: isPrivate)
-                    .frame(width: layoutWidth, height: proxy.size.height / scale, alignment: .topLeading)
+                    .frame(width: width, height: proxy.size.height / scale, alignment: .topLeading)
                     // One flattened layer: the card then scales and moves as a picture while the
                     // overview zooms, instead of laying the start page out again each frame.
                     .drawingGroup()
                     .scaleEffect(scale, anchor: .topLeading)
             }
             .background(Color(uiColor: .systemBackground))
+            .clipped()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

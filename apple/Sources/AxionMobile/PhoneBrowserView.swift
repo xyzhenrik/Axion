@@ -65,6 +65,8 @@
             NavigationStack {
                 ZStack(alignment: .bottom) {
                     BrowserPageView(model: browser, bottomBarHeight: barClearance)
+                        // The tab overview's zoom starts from (and ends on) this area.
+                        .reportsOverviewPage()
                         .offset(x: reduceMotion ? 0 : switchPhase * 60)
                         .opacity(1 - abs(switchPhase) * 0.5)
                     // The list covers the whole screen (behind the keyboard too) and ends above
