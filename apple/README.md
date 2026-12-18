@@ -84,6 +84,19 @@ and commit the output; `AppIcon/preview.png` is a flat preview without glass).
   `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`) and `scripts/bundle-app.sh` (`actool` makes
   `Assets.car` + `AppIcon.icns`, `iconutil` is the fallback; `Support/Info.plist` names it with
   `CFBundleIconFile` / `CFBundleIconName`). CI prints and checks the icon in both bundles.
+- **Dark icon that switches itself** (iPhone and iPad): `AppIconDark.appiconset` in the same
+  catalog holds the dark artwork as its only (any) image, made by the same script. The build
+  settings `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIconDark` and
+  `ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES` put it in the Info.plist under
+  `CFBundleIcons > CFBundleAlternateIcons` (CI checks that and `Assets.car`). `AppIconSwitcher`
+  (AxionMobile) calls `UIApplication.setAlternateIconName` (public API) when a window becomes
+  active or its colour scheme changes: dark sets `AppIconDark`, light goes back to the primary
+  `AppIcon`; only while the app is active, debounced, and only when it differs from
+  `alternateIconName`. The decision is `AppIconPlan` (AxionUI, unit tested). Setting:
+  `appearance.icon_follows_dark_mode` (default on, Settings > Appearance; turning it off resets to
+  the primary icon once). Limit: iOS shows its own "You have changed the icon for Axion" alert at
+  every change and the icon cannot change while the app is closed; the system's own dark/tinted
+  Home Screen styles still work on the primary icon.
 - **Not wired**: `AppIcon.icon` is not part of any build yet. Its `icon.json` was written from
   memory of Icon Composer's format and never opened in Icon Composer. To use it (real Liquid
   Glass layers on macOS 26 and iOS 26): open it in Icon Composer (it saves the file in its own

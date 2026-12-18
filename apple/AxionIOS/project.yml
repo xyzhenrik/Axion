@@ -95,6 +95,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The dark icon the app sets itself in Dark Mode (UIApplication.setAlternateIconName):
+        # compiled into the bundle and listed under CFBundleIcons > CFBundleAlternateIcons.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconDark
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         CODE_SIGN_STYLE: Automatic
   # The download Live Activity (WidgetKit + ActivityKit). An .appex inside the app: sideloading
   # tools re-sign it with the app and register one more App ID for it.

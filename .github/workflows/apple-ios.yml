@@ -132,6 +132,17 @@ jobs:
                   print("AppIcon rendition:", e.get("RenditionName"), e.get("Appearance"), e.get("PixelWidth"), e.get("Idiom"))
           PY
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" | tee build-logs/app-icons.log
+          # The alternate icon the app sets itself in Dark Mode (appearance.icon_follows_dark_mode):
+          # listed under CFBundleAlternateIcons and compiled into Assets.car.
+          if ! /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundleAlternateIcons:AppIconDark' "$APP/Info.plist" >/dev/null 2>&1; then
+            echo "::error::CFBundleIcons > CFBundleAlternateIcons > AppIconDark is missing in the built Info.plist"
+            cat build-logs/app-icons.log
+            exit 1
+          fi
+          if ! grep -q AppIconDark build-logs/assets-car.json; then
+            echo "::error::AppIconDark is not compiled into Assets.car"
+            exit 1
+          fi
           ls "$APP"/*.lproj/InfoPlist.strings || echo "::warning::no localized InfoPlist.strings in the app"
           # The Live Activity's widget extension must be embedded in PlugIns (the app has
           # NSSupportsLiveActivities); it is signed first, then the app.

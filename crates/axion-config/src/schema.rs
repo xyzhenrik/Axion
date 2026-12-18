@@ -821,6 +821,10 @@ pub struct Appearance {
     /// Switch the chrome between light and dark to match the page's brightness (opt-in; off:
     /// the chrome follows `theme` only, so it never depends on the website).
     pub adapt_to_page: bool,
+    /// iPhone and iPad app: switch the app icon to its dark version in Dark Mode and back in
+    /// Light Mode (alternate app icon, set while the app is open; iOS shows a short notice at
+    /// every change). Off: the primary icon is restored once.
+    pub icon_follows_dark_mode: bool,
     /// What to do with site icons that are hard to see on the chrome (see `FaviconContrast`).
     pub favicon_contrast: FaviconContrast,
     /// Icon weight in the light chrome (`regular` or `bold`). Dark-on-light icons look lighter
@@ -921,6 +925,7 @@ impl Default for Appearance {
             font_family: "Inter".into(),
             text_scale: 1.0,
             adapt_to_page: false,
+            icon_follows_dark_mode: true,
             favicon_contrast: FaviconContrast::Invert,
             icon_weight_light: ChromeIconWeight::Regular,
             icon_weight_dark: ChromeIconWeight::Bold,

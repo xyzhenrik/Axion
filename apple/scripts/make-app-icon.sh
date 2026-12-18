@@ -3,7 +3,9 @@
 #   apple/AppIcon/AppIcon.icon/            layered Icon Composer document (SVG layers + icon.json)
 #   apple/AppIcon/Assets.xcassets/AppIcon.appiconset/   asset catalog set (iOS 1024 px any/dark/tinted,
 #                                          macOS 16..512 @1x/@2x), the one the builds compile
-#   apple/AppIcon/preview.png              flat preview of the layered composition (no glass)
+#   apple/AppIcon/Assets.xcassets/AppIconDark.appiconset/   alternate icon (the dark artwork as its
+#                                          only, "any" image) that the iOS app sets itself in Dark Mode
+#   apple/AppIcon/preview.png            flat preview of the layered composition (no glass)
 # Needs rsvg-convert and ImageMagick (`magick`). Linux or macOS; nothing Mac-specific.
 # Usage: apple/scripts/make-app-icon.sh
 set -euo pipefail
@@ -12,6 +14,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="$(cd "$here/.." && pwd)/AppIcon"
 icon="$out/AppIcon.icon"
 set_dir="$out/Assets.xcassets/AppIcon.appiconset"
+alt_dir="$out/Assets.xcassets/AppIconDark.appiconset"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -34,7 +37,7 @@ TINT_TOP="#3A3A3A";  TINT_BOT="#0E0E0E"; TINT_FG="#F2F2F2"
 SCALE=5.2          # layer size: 541 px wide of 1024, well inside the safe area
 TILE_SCALE=4.6     # macOS tile: 824 px square, mark ~ 58 % of it
 
-mkdir -p "$icon/Assets" "$set_dir"
+mkdir -p "$icon/Assets" "$set_dir" "$alt_dir"
 
 # 1. Icon Composer layers: square, unmasked, no gloss/shadow (the system adds glass itself).
 svg "$(glyph_g "$INK" "$SCALE")" > "$icon/Assets/glyph.svg"
@@ -128,6 +131,18 @@ cat > "$set_dir/Contents.json" <<'JSON'
     { "filename" : "mac-256@2x.png", "idiom" : "mac", "scale" : "2x", "size" : "256x256" },
     { "filename" : "mac-512.png", "idiom" : "mac", "scale" : "1x", "size" : "512x512" },
     { "filename" : "mac-512@2x.png", "idiom" : "mac", "scale" : "2x", "size" : "512x512" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+JSON
+# Alternate icon for Dark Mode (UIApplication.setAlternateIconName("AppIconDark")): the same dark
+# artwork as AppIcon's dark appearance, but as the set's ANY image, because an alternate icon is
+# shown as it is (the system's appearance switching only applies to the primary icon).
+cp "$set_dir/icon-dark.png" "$alt_dir/icon-dark-any.png"
+cat > "$alt_dir/Contents.json" <<'JSON'
+{
+  "images" : [
+    { "filename" : "icon-dark-any.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }
   ],
   "info" : { "author" : "xcode", "version" : 1 }
 }

@@ -19,6 +19,7 @@
         @State private var overviewOnScreen = false
         @Environment(\.horizontalSizeClass) private var sizeClass
         @Environment(\.scenePhase) private var scenePhase
+        @Environment(\.colorScheme) private var colorScheme
         @Environment(\.openWindow) private var openWindow
 
         public init(session: MobileSession) {
@@ -94,13 +95,20 @@
                 switch scenePhase {
                 case .active:
                     session.vault.lockIfIdle()
+                    session.iconSwitcher.update(isDark: colorScheme == .dark)
+                    session.iconSwitcher.appBecameActive()
                 // Leaving the foreground: the tabs as they are now are saved.
                 case .inactive, .background: session.sessionKeeper.saveNow()
                 @unknown default: break
                 }
             }
+            // The icon follows Dark Mode (`appearance.icon_follows_dark_mode`).
+            .onChange(of: colorScheme) { session.iconSwitcher.update(isDark: colorScheme == .dark) }
             // Both layouts have a tab overview (the iPad's toolbar button), so both picture their tabs.
-            .onAppear { browser.capturesThumbnails = true }
+            .onAppear {
+                browser.capturesThumbnails = true
+                session.iconSwitcher.update(isDark: colorScheme == .dark)
+            }
             .task {
                 guard let launch = session.takeLaunchActions() else { return }
                 await openSavedWindows(launch, browser: browser)
