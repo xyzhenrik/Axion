@@ -5,45 +5,95 @@ This file lists differences that come from the platform, not unfinished work.
 
 ## Shields
 
-Core: `crates/axion-shields` (`webkit` module) and `crates/axion-ffi` (`ShieldsEngine`). Swift:
-`AxionKit/AxionShields.swift` (wrapper), `AxionUI/ShieldsController.swift` (lists, compile, hosts),
-`ShieldsScripts.swift`, `ShieldsLogic.swift`, `ShieldsPanel.swift`, `WebKitPageHost.swift`.
+Core: `crates/axion-shields` (`webkit`, `cosmetic`, `debounce` modules) and `crates/axion-ffi`
+(`ShieldsEngine`). Swift: `AxionKit/AxionShields.swift` (wrapper), `AxionUI/ShieldsController.swift`
+(lists, compile, hosts), `ShieldsMessageHandler.swift` (`ShieldsPageSession`: page scripts, message
+handlers, counter, address cleaning), `ShieldsRequestScript.swift`, `ShieldsStatsScript.swift`,
+`ShieldsCosmeticScript.swift`, `ShieldsScripts.swift` (failure reporter), `ShieldsMessages.swift` and
+`ShieldsURLCleaning.swift` (pure logic, tested), `ShieldsLogic.swift`, `ShieldsPanel.swift`,
+`WebKitPageHost.swift`.
 
-How it works: the app downloads the filter lists (`shields.lists`, `shields.update_interval_hours`)
-with URLSession into `<profile>/shields/lists/` (the desktop's cache layout). The core converts them
-with adblock-rust's content blocking converter into WebKit rule lists (`net`: third-party network
-rules, `net-first-party`: their first-party counterparts, `cosmetic`: `css-display-none`, `cookies`:
-`block-cookies` with the sign-in hosts excepted), at most 150 000 rules per list, named by a hash of
-their content. `WKContentRuleListStore` compiles them off the main thread; a list already compiled
-under its name is not compiled again. A tab has the lists of its site's level: Off none, Standard
-`net` + `cosmetic` + `cookies`, Aggressive also `net-first-party`. Moving to a site with another level
-swaps the lists in the navigation policy; changing the level in the panel swaps them and reloads.
+Shields on Apple has four layers, like Brave's iOS Shields:
+
+1. **Content blockers** (static, WebKit applies them): the filter lists (`shields.lists`,
+   `shields.update_interval_hours`, downloaded with URLSession into `<profile>/shields/lists/`, the
+   desktop's cache layout) become WebKit rule lists with adblock-rust's converter: `net` (third-party
+   network rules; its last rule in every chunk is Brave's first-party protection: an
+   `ignore-previous-rules` for first-party loads), `net-first-party` (Aggressive only), `cosmetic`
+   (`css-display-none`), `cookies` (`block-cookies`, sign-in hosts excepted) and `mixed-content`
+   (always attached, every level: `make-https` for `http://` subresources of `https://` pages, local
+   addresses excepted; it needs `if-top-url`). At most 150 000 rules per list (the export chunks
+   instead of truncating), named by a hash of their content; `WKContentRuleListStore` compiles them
+   (completion-handler APIs) and a list already compiled under its name is not compiled again, so only
+   changed list texts recompile. A tab has the lists of its site's level (Off: only `mixed-content`);
+   a navigation to a site with another level swaps them in the navigation policy.
+2. **Request blocking from script** (`ShieldsRequestScript`, page world, all frames): `fetch`,
+   asynchronous `XMLHttpRequest`, `navigator.sendBeacon` and `WebSocket` ask the core over a
+   reply message handler before the request goes out; a blocked `fetch` rejects with
+   `TypeError('Load failed')`, a blocked XHR ends with `error`/`loadend`. Answers are cached per page.
+   Messages carry the page's random token (a ring of recent tokens is valid; pages cannot spoof the
+   handler); requests to the page's own host are only asked about on Aggressive.
+3. **Stats** (`ShieldsStatsScript`, isolated world): cross-origin `script`, `img` and `iframe` addresses
+   at load and from a MutationObserver, batched every 500 ms; the core re-checks each address (frame
+   and page aware) and counts those it would block, once per address. Reports of frames whose site
+   (eTLD+1) is neither the tab's nor that of an iframe the page showed are dropped. The old failure
+   reporter (`error` events of `link`, `video`, `object` ...) stays as a second source.
+4. **Cosmetic filtering and scriptlets** (`ShieldsCosmeticScript`): per frame the core gives the
+   selectors to hide, procedural filters (`:has-text`, `:upward`, `:matches-css`, `:xpath` with
+   `:remove`, `:style`, `:remove-attr`, `:remove-class`; this needs adblock-rust's `css-validation`
+   feature, which is now on for the desktop too), the exceptions and the scriptlets. Hiding is one
+   constructed stylesheet (a `<style>` where unsupported); generic hiding is lazy (classes and ids are
+   collected, throttled to 100 ms, the core says which generic selectors matter; above 1000 added
+   nodes the script polls every second). Aggressive also ignores the sites' `$generichide` opt-outs.
+   Scriptlets run in the page world: for the main frame as a user script prepared for the address
+   the tab is about to load (so they run at document start, guarded by the host name), for other
+   frames over `evaluateJavaScript(in:)` right after the frame's script asked (a moment after the
+   document started, so scriptlets that must beat the page's first script can lose the race there).
+   The resources are the embedded uBlock Origin set plus the extra set (`shields.resources_url`,
+   Brave's by default) that the app downloads next to the lists, like the desktop.
+
+Address cleaning of top-level navigations (all done by cancelling and loading the cleaned request with
+the click's Referer kept): tracking redirectors are skipped (`shields.debounce_redirects`, the
+embedded rule set `crates/axion-shields/resources/debounce.json` in Brave's rule shape, only when the
+site eTLD+1 changes; the desktop uses the same rules for document requests), tracking parameters
+are stripped (`shields.strip_tracking_parameters`), and `http://` goes to `https://` first
+(`security.https_mode`, as on the desktop: First falls back to `http://` after `security.https_fallback_s`
+seconds or a connection failure and remembers the host for `security.https_fallback_minutes`; Only does not
+fall back and shows WebKit's error page, there is no interstitial yet; local hosts, IPs and addresses with a
+port are not upgraded).
 
 | Shields key | Apple |
 |---|---|
-| `shields.default_level`, per-site level (profile, same table as the desktop) | works (lists per tab) |
+| `shields.default_level`, per-site level (profile, same table as the desktop) | works (lists, scripts and cleaning per tab) |
 | `shields.lists`, `shields.update_interval_hours` | works (URLSession download; reconverted when the texts change) |
-| `shields.hide_ad_elements` | works as static `css-display-none` rules |
+| `shields.resources_url` | works (downloaded next to the lists; scriptlets and `$redirect` resources) |
+| `shields.hide_ad_elements` | works: static `css-display-none` rules, cosmetic script, scriptlets |
 | `shields.block_third_party_cookies`, `shields.sign_in_hosts` | works as a `block-cookies` list with exceptions (WebKit's own tracking prevention applies as well) |
-| `shields.strip_tracking_parameters` | works: top-level navigations are cancelled and reloaded without the parameters (`utm_` on Aggressive) |
+| `shields.strip_tracking_parameters` | works (`utm_` on Aggressive) |
+| `shields.debounce_redirects` | new key (default on); Apple and desktop |
+| `security.https_mode`, `https_fallback_s`, `https_fallback_minutes` | works for top-level navigations |
 | `shields.block_redirects` | partly: see below |
 | `shields.block_popups` | pages cannot open windows at all in the stand-in host (no `createWebViewWith`); the core call `allowPopup` is ready for when that is added |
-| `shields.resources_url` | not used (no scriptlets or redirect resources) |
 | `shields.page_list_max` | works (hosts kept per page); `popover_list_rows` not used (the panel shows three) |
 | `home.show_stats` | works: the privacy card shows when Shields exists |
 
-### Blocked on Linux, not (or less) on Apple
+Not done (no equivalent setting on the desktop either): fingerprinting protection (farbling) and a
+cookie-blocking script.
 
-WebKit applies content blockers itself and from static rules, with no per-request code:
+### Differences that come from the platform
 
-- **Scriptlets and `$redirect` stand-ins** (uBlock Origin's anti-adblock and "neutered script" resources)
-  are not applied. Pages that need a stand-in may break or show an adblock warning.
-- **`$removeparam`, `$csp`, `$important`, `$badfilter` ordering, `$domain` with entity patterns, `$denyallow`,
-  regex rules WebKit rejects**: whatever adblock-rust's converter cannot express is dropped. Standard's
-  "first party stays alone unless the rule says `$important`" cannot be expressed, so `$important` rules
-  are third-party only on Standard.
-- **Cosmetic filters** are static: generic and domain-specific hiding (`css-display-none`), no procedural
-  filters (`:has-text()`, `:upward()`), no style injection, no per-frame script.
+- **Content blockers are static**: `$important` rules are third-party only on Standard, and whatever
+  adblock-rust's converter cannot express (`$removeparam`, `$csp`, `$badfilter` ordering, entity
+  patterns, regexes WebKit rejects) is dropped from the lists. The script layers above catch part of it
+  (requests made from script, cosmetics), not loads of the page itself (images, scripts in markup).
+- **Async answers**: request blocking costs one message round trip per distinct request (cached); a
+  `sendBeacon` to an address not asked about yet returns `true` and is sent after the answer, and goes out
+  unasked while the page is hidden. Wrapped `fetch`/`XMLHttpRequest` are visible to a page that
+  inspects `fetch.toString()`. A WebSocket to an address not asked about yet connects and is closed
+  when the answer is "blocked".
+- **Cosmetic and scriptlets in subframes** arrive after the document started (see above); the page's
+  main frame is prepared in the navigation policy and runs at document start, unless a redirect changes
+  the host (then it falls back to the late path; IDN hosts compare as WebKit spells them).
 - **Redirect blocking** is decided in `decidePolicyFor` for top-level navigations only. WebKit does not
   say whether a script navigation followed a click nor whether it was a server redirect, so only link
   and form activations count as a click: on Aggressive a script-driven cross-site navigation after a
@@ -54,18 +104,14 @@ WebKit applies content blockers itself and from static rules, with no per-reques
 ### The blocked counter (honest accuracy)
 
 WebKit gives no callback for content blocker blocks (and the private `_WKContentRuleListAction` is not
-used). Counting works from the page's side: a script in an isolated content world reports `error`
-events of `img`, `script`, `link`, `video`/`audio`/`source`, `embed`/`object` elements, the `src` of
-iframes after load, and (through a small page-world helper that wraps `fetch`, `XMLHttpRequest`,
-`sendBeacon` and `WebSocket`) their network failures. The core's own matcher (`ShieldsEngine.classifyBlocked`, the
-same lists and level) keeps the failed requests Shields would block; each address counts once per page.
+used). The counter is made of: addresses the request script had blocked (certain), cross-origin
+script, image and iframe addresses the core's matcher would block (Brave's way: it counts what the
+lists say, which can include a request WebKit let through because the static list could not express the
+rule), and failed loads of other elements. Each address counts once per page.
 
-This is a **lower bound**: not seen are CSS `url()` images and fonts, `<link rel=preload>`, prefetches,
-requests of elements that never enter the document without an error event (`new Image()` that is
-never attached), and anything that fails without telling the page. An iframe is counted when the lists
-would block it even if WebKit loaded it anyway (a rule WebKit did not take). A failed request that
-Shields would have blocked but that failed for another reason (offline) is counted too; the page-world
-helper makes pages that inspect `fetch.toString()` see a wrapped function.
+This is not exact in either direction: CSS `url()` images, fonts, `<link rel=preload>`, prefetches and
+requests of elements that never enter the document are not seen; a request the matcher would block but
+that failed for another reason counts too.
 
 Totals are the desktop's counter (`shields.blocked_total` in the profile database); bandwidth and time
 saved are the desktop's estimates (50 KiB and 50 ms per blocked request).
