@@ -66,6 +66,7 @@ impl Action {
             OpenHelp,
             CommandPalette,
             SearchEverything,
+            VoiceSearch,
             ContextMenu,
             Quit,
             OpenPasswords,
@@ -106,7 +107,7 @@ impl Action {
             | AddToReadingList => tr_mark("Bookmarks & History"),
             NewWindow | NewPrivateWindow | CloseWindow | MinimizeWindow | ToggleMaximize
             | ToggleFullscreen | ToggleSidebar | OpenSettings | OpenHelp | RenameGroup | CommandPalette
-            | SearchEverything | ContextMenu | Quit => tr_mark("Windows"),
+            | SearchEverything | VoiceSearch | ContextMenu | Quit => tr_mark("Windows"),
             OpenPasswords | Lock | ToggleNetwork => tr_mark("Privacy"),
             DevTools | DevToolsConsole | ViewSource | ToggleResponsiveMode | TaskManager => {
                 tr_mark("Developer")
@@ -178,6 +179,7 @@ impl Action {
             ContextMenu => tr_mark("Context menu"),
             CommandPalette => tr_mark("Command palette"),
             SearchEverything => tr_mark("Search everything"),
+            VoiceSearch => tr_mark("Voice search"),
             ToggleFullscreen => tr_mark("Toggle fullscreen"),
             Quit => tr_mark("Quit"),
             CloseWindow => tr_mark("Close window"),

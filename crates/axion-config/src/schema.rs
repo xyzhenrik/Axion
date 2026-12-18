@@ -46,6 +46,7 @@ pub struct Config {
     pub command_palette: CommandPalette,
     pub search_everything: SearchEverything,
     pub address: Address,
+    pub voice: Voice,
     pub print: Print,
     pub pdf: Pdf,
     pub screenshot: Screenshot,
@@ -2156,6 +2157,60 @@ impl Default for Address {
             voice_input: true,
             voice_silence_seconds: 1.5,
             voice_start_timeout_seconds: 6.0,
+        }
+    }
+}
+
+/// Which Whisper model recognises speech (`axion-voice`). Both are multilingual.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceModel {
+    /// About 78 MB; fast, less accurate.
+    Tiny,
+    /// About 148 MB; the default.
+    #[default]
+    Base,
+}
+
+/// Voice input (the microphone button): offline speech recognition with whisper.cpp on a model
+/// downloaded once, with the user's consent. Nothing is sent anywhere while listening. The
+/// button itself and the silence and start timeouts are `address.voice_*`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Voice {
+    /// The speech model (downloaded on first use).
+    pub model: VoiceModel,
+    /// `auto` (the model detects it), `follow_ui` (the interface language), or an ISO 639-1
+    /// code such as `de` or `en`.
+    pub language: String,
+    /// Threads the recogniser uses (it runs at low priority, so the page stays smooth).
+    pub threads: u32,
+    /// How often the text so far is refreshed while speaking (milliseconds).
+    pub partial_interval_ms: u32,
+    /// Listening ends after this many seconds in any case (Whisper handles up to 30).
+    pub max_seconds: f32,
+    /// How far above the background noise a sound must be to count as speech (dB).
+    pub vad_margin_db: f32,
+    /// Sounds quieter than this never count as speech (dBFS, whatever the noise floor).
+    pub vad_min_level_db: f32,
+    /// Speech must last this long to count as a start (milliseconds), so a click is ignored.
+    pub vad_min_speech_ms: u32,
+    /// A model download without progress for this long is given up (seconds).
+    pub download_timeout_seconds: u32,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            model: VoiceModel::Base,
+            language: "follow_ui".to_owned(),
+            threads: 2,
+            partial_interval_ms: 1000,
+            max_seconds: 28.0,
+            vad_margin_db: 9.0,
+            vad_min_level_db: -50.0,
+            vad_min_speech_ms: 120,
+            download_timeout_seconds: 30,
         }
     }
 }

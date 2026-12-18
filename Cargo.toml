@@ -39,6 +39,7 @@ axion-ui = { path = "crates/axion-ui" }
 axion-update = { path = "crates/axion-update" }
 axion-setup = { path = "crates/axion-setup" }
 axion-vault = { path = "crates/axion-vault", default-features = false }
+axion-voice = { path = "crates/axion-voice" }
 
 accesskit = "0.25"
 # The AccessKit adapter for winit (AT-SPI on Linux, UIA on Windows); see axion-app `a11y`.

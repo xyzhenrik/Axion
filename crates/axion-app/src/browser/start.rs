@@ -86,7 +86,7 @@ pub(super) struct StartUi {
     /// interval, see `tile_icons`).
     tile_asked: HashSet<String>,
     /// What the view edits: the search text, the sites' page, the gear's popover, the dialog.
-    query: String,
+    pub(super) query: String,
     page: usize,
     pub(super) panel: bool,
     /// The weather card stays open after a click on the pill.
@@ -722,6 +722,7 @@ impl Browser {
             greeting: s.greeting.clone(),
             over_picture: private || s.wallpaper.view().is_some(),
             query: s.query.clone(),
+            voice: self.voice_button(crate::voice::Target::Start),
             page: s.page,
             panel: s.panel,
             editor: s.editor.clone(),
@@ -793,6 +794,7 @@ impl Browser {
     pub(super) fn start_message(&mut self, msg: StartMsg) {
         match msg {
             StartMsg::Engine => self.start_engine_menu(),
+            StartMsg::Voice => self.voice_toggle(crate::voice::Target::Start),
             StartMsg::Search => {
                 let text = std::mem::take(&mut self.start_ui.query);
                 if !text.trim().is_empty() {

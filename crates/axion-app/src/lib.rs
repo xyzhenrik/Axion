@@ -140,6 +140,7 @@ mod typing_probe;
 mod update;
 mod update_alert;
 mod url;
+mod voice;
 mod web_select;
 mod window_frame;
 mod window_resize;

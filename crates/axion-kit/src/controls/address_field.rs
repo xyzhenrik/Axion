@@ -42,7 +42,7 @@ use crate::controls::editor::{self, FieldConfig};
 use crate::controls::search_field::clear_button;
 use crate::draw::Level;
 use crate::key::IntoKey;
-use crate::node::{Corner, GlassSpec, NodeId, PaintOp, Role, Sense, TextAlign};
+use crate::node::{Corner, GlassSpec, Ink, NodeId, PaintOp, Role, Sense, TextAlign};
 use crate::response::{Builder, Response, Widget};
 use crate::theme::{ColorRole, TextRole};
 use crate::ui::{CursorShape, Ui};
@@ -57,6 +57,8 @@ pub struct AddressTips<'a> {
     pub stop: &'a str,
 }
 
+/// The microphone button: (listening, tooltip range, click).
+pub(crate) type VoiceButton<M> = (bool, Option<(u32, u32)>, Option<M>);
 /// Builds the suggestions panel's rows.
 type Suggestions<'a, M> = Box<dyn FnOnce(&mut Ui<M>) + 'a>;
 /// Builds extra cells at the right end (indicators); returns how many it built.
@@ -84,6 +86,8 @@ pub struct AddressField<'a, M> {
     idle_text: Option<(u32, u32)>,
     /// Reader, page menu, Translate, Reload, Stop.
     tips: [Option<(u32, u32)>; 5],
+    /// The microphone button shown while editing: (listening, tooltip, click).
+    voice: Option<VoiceButton<M>>,
 }
 
 impl<M> Ui<M> {
@@ -121,6 +125,7 @@ impl<M> Ui<M> {
             favicon: None,
             idle_text: None,
             tips: [None; 5],
+            voice: None,
         };
         Builder::new(self, node, widget)
     }
@@ -225,6 +230,14 @@ impl<'a, M> Builder<'_, M, AddressField<'a, M>> {
         self
     }
 
+    /// A microphone button at the right end of the field while it is edited (voice search);
+    /// while `listening` it is accent coloured and pulses.
+    pub fn voice(mut self, listening: bool, tip: &str, msg: M) -> Self {
+        let tip = (!tip.is_empty()).then(|| self.ui().push_text(tip));
+        self.widget_mut().voice = Some((listening, tip, Some(msg)));
+        self
+    }
+
     /// The tooltips of the field's buttons.
     pub fn tooltips(mut self, tips: AddressTips<'_>) -> Self {
         let texts = [tips.reader, tips.page_menu, tips.translate, tips.reload, tips.stop];
@@ -269,6 +282,39 @@ fn cell<M>(ui: &mut Ui<M>, key: &'static str, icon: Icon, msg: Option<M>, tip: O
         Some(msg) => drop(b.on_click(msg)),
         None => drop(b),
     }
+}
+
+/// The microphone button of the edited field.
+pub(crate) fn voice_cell<M>(
+    ui: &mut Ui<M>,
+    field: NodeId,
+    listening: bool,
+    tip: Option<(u32, u32)>,
+    msg: Option<M>,
+) {
+    let tip = tip.map(|(a, b)| ui.arena.text(a, b).to_owned());
+    let ink = if listening {
+        // A slow pulse, so it is clear that the microphone is open.
+        ui.mark_animating();
+        let phase = (ui.time() * std::f32::consts::TAU / 1.2).sin();
+        Ink::from(ColorRole::Accent).opacity(0.65 + 0.35 * phase)
+    } else {
+        Ink::from(ColorRole::SecondaryLabel)
+    };
+    ui.with_parent(field, |ui| {
+        let mut b = ui.toolbar_button("voice", Icon::Microphone).ink(ink);
+        // Clicks only, no keyboard focus: the press must leave the field focused (and editing).
+        let n = b.node();
+        b.ui().node_mut(n).sense = Sense::CLICK;
+        let b = match &tip {
+            Some(text) => b.tooltip(text),
+            None => b.no_tooltip(),
+        };
+        match msg {
+            Some(msg) => drop(b.on_click(msg)),
+            None => drop(b),
+        }
+    });
 }
 
 /// An icon in a box `width` wide (no input).
@@ -334,7 +380,13 @@ impl<M> Widget<M> for AddressField<'_, M> {
                 glyph(ui, "magnifier", Icon::MagnifyingGlass, cell_w, ColorRole::SecondaryLabel)
             });
             let area = editor::text_area(ui, node);
-            let right = if edited { 0.5 * (height - tokens.search.clear_size) } else { addr.padding_x };
+            let right = if self.voice.is_some() {
+                0.0
+            } else if edited {
+                0.5 * (height - tokens.search.clear_size)
+            } else {
+                addr.padding_x
+            };
             editor::padding_x(ui, node, 0.0, right);
             let cfg = FieldConfig {
                 vertical_to_app: true,
@@ -351,6 +403,9 @@ impl<M> Widget<M> for AddressField<'_, M> {
                 self.text.clear();
                 ui.mark_changed();
                 ui.set_focus(Some(key));
+            }
+            if let Some((listening, tip, msg)) = self.voice.take() {
+                voice_cell(ui, node, listening, tip, msg);
             }
             if events.submitted {
                 if let Some(msg) = self.on_submit.take() {

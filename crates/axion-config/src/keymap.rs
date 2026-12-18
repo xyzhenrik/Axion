@@ -107,6 +107,8 @@ pub enum Action {
     /// Search Everything: the panel that finds tabs, bookmarks, history, downloads, Settings and
     /// commands (Safari's unified search).
     SearchEverything,
+    /// Voice search: listens through the microphone (offline) and searches what was said.
+    VoiceSearch,
     ToggleFullscreen,
     /// The help: Axion's About page (Chrome's F1).
     OpenHelp,
@@ -250,6 +252,7 @@ const SIMPLE_ACTIONS: &[(Action, &str)] = &[
     (Action::ContextMenu, "context_menu"),
     (Action::CommandPalette, "command_palette"),
     (Action::SearchEverything, "search_everything"),
+    (Action::VoiceSearch, "voice_search"),
     (Action::ToggleFullscreen, "toggle_fullscreen"),
     (Action::OpenHelp, "open_help"),
     (Action::RenameGroup, "rename_group"),

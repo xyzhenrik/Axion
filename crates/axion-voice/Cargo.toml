@@ -1,0 +1,33 @@
+[package]
+name = "axion-voice"
+description = "Axion's offline voice input: microphone capture, voice-activity detection, and speech-to-text with whisper.cpp on a downloaded model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal = "0.18"
+sha2 = "0.11"
+thiserror.workspace = true
+tracing.workspace = true
+ureq = "3"
+whisper-rs = { version = "0.16", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = ["whisper"]
+# Speech-to-text with whisper.cpp (builds C++ with cmake). Without it the crate still captures
+# and detects speech, but a session reports `Error::NoRecognizer`.
+whisper = ["dep:whisper-rs"]
+
+[lints]
+workspace = true
