@@ -166,10 +166,20 @@ final class AddressFieldIconsTests: XCTestCase {
 }
 
 final class PadToolbarLayoutTests: XCTestCase {
-    func testButtonsMoveIntoMoreAsTheWindowNarrows() {
-        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 1200), .wide)
-        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 700), .medium)
-        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 500), .narrow)
+    func testTheCompactLayoutTakesOverAsTheWindowNarrows() {
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 1200), .full)
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: PadToolbarLayout.fullMinWidth), .full)
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 700), .compact)
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 500), .compact)
+    }
+
+    func testTheFullLayoutKeepsTheSameRoomOnBothSidesOfTheField() {
+        for width in stride(from: PadToolbarLayout.fullMinWidth, through: 1600, by: 40) {
+            let field = PadToolbarLayout.addressWidth(detailWidth: width)
+            // The room left of the field equals the room right of it (the field is centred),
+            // unless the maximum width cuts it (then more room is left, still the same on both sides).
+            XCTAssertGreaterThanOrEqual((width - field) / 2, PadToolbarLayout.sideReserve)
+        }
     }
 
     func testTheFieldStaysWithinItsBounds() {

@@ -353,36 +353,42 @@ extension BrowserModel {
     }
 }
 
-/// The iPad toolbar's layout rules: every glass capsule is as tall as the address field, the
-/// field keeps a flexible width with a minimum, and buttons that do not fit move into the More
-/// menu as the window narrows, so nothing overlaps at any width.
+/// The iPad toolbar's layout rules: every glass capsule is as tall as the address field, and
+/// the full layout keeps the field exactly in the middle of the bar (the same room on both
+/// sides), so nothing overlaps at any width. Narrow windows use the compact layout.
 public enum PadToolbarLayout {
     public enum Tier: Equatable, Sendable {
-        /// Bookmark, Reading List, New Tab, tabs button and More.
-        case wide
-        /// New Tab, tabs button and More (Bookmark and Reading List are in More).
-        case medium
-        /// Tabs button and More (New Tab is in More too).
-        case narrow
+        /// Sidebar toggle, Home, Back/Forward | the field, centred | Share, New Tab and the tab
+        /// overview in one bubble (the tab overview right-most).
+        case full
+        /// Back/Forward, the field, the tab overview and More (Home, Share, New Tab, Bookmark ...).
+        case compact
     }
 
     /// The height of the field and of the toolbar's buttons (points).
     public static let capsuleHeight: CGFloat = 44
     public static let minAddressWidth: CGFloat = 160
     public static let maxAddressWidth: CGFloat = 680
+    /// Below this column width the compact layout is used.
+    public static let fullMinWidth: CGFloat = 760
+    /// The room each side of the full layout's field keeps free: the sidebar toggle, Home and the
+    /// Back/Forward bubble on the left are the wider side.
+    public static let sideReserve: CGFloat = 250
+    /// What the compact layout's other items take altogether.
+    public static let compactReserve: CGFloat = 300
 
     /// `detailWidth`: the width of the column the toolbar is in.
     public static func tier(detailWidth: CGFloat) -> Tier {
-        detailWidth >= 900 ? .wide : detailWidth >= 620 ? .medium : .narrow
+        detailWidth >= fullMinWidth ? .full : .compact
     }
 
-    /// What the field gets: the width minus what the other toolbar items need at this tier.
+    /// What the field gets. Full: the width minus the same reserve on both sides, so the field is
+    /// centred; compact: the width minus what the other items need.
     public static func addressWidth(detailWidth: CGFloat) -> CGFloat {
         let reserved: CGFloat =
             switch tier(detailWidth: detailWidth) {
-            case .wide: 460
-            case .medium: 380
-            case .narrow: 300
+            case .full: sideReserve * 2
+            case .compact: compactReserve
             }
         return min(max(detailWidth - reserved, minAddressWidth), maxAddressWidth)
     }

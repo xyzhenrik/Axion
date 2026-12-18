@@ -6,10 +6,11 @@
     /// The iPad layout: the Mac window (`AxionMac/BrowserWindow.swift`) with the system's own
     /// iPadOS components. The floating glass sidebar with the desktop sidebar's content
     /// (`LibrarySidebar`: tab sets, Private, Tab Groups, Quick Access, Settings); toolbar items in
-    /// system glass groups (Back/Forward, the Smart Search field in its own glass capsule with
-    /// Reload at its end, Bookmark and New Tab, Settings); the glass tab bar as a safe-area bar
-    /// at the top of the detail column. A web page lays out below the tab bar; the start page
-    /// scrolls under it with the soft scroll edge effect.
+    /// system glass groups (Home, Back/Forward, the Smart Search field centred in its own glass
+    /// capsule showing the site's host with Reload at its end, one bubble with Share, New Tab and
+    /// the tab overview); the neutral flat tab bar as a safe-area bar at the top of the detail
+    /// column. Toolbar and tab bar sit on one solid chrome surface, so the page (a web page lays
+    /// out below the bars) and the start page never show through them.
     struct PadBrowserView: View {
         let browser: BrowserModel
         @Binding var sheet: MobileSheet?
@@ -38,10 +39,16 @@
                 BrowserPageView(model: browser)
                     .safeAreaBar(edge: .top, spacing: 0) {
                         // Safari: no tab bar for a single tab; it slides in with the second tab.
-                        if showsTabBar {
-                            TabStrip(model: browser)
-                                .transition(.move(edge: .top).combined(with: .opacity))
+                        // The bar sits on the same solid chrome surface as the toolbar above it
+                        // (the desktop's bar background): the page never shows through.
+                        VStack(spacing: 0) {
+                            if showsTabBar {
+                                TabStrip(model: browser, flat: true)
+                                    .transition(.move(edge: .top).combined(with: .opacity))
+                            }
                         }
+                        .frame(maxWidth: .infinity)
+                        .background(Self.chrome)
                     }
                     .animation(
                         AxionMotion.popover.animation(reduceMotion: reduceMotion), value: showsTabBar)
@@ -67,6 +74,10 @@
                         detailWidth = width
                     }
                     .navigationBarTitleDisplayMode(.inline)
+                    // A solid bar behind the toolbar (not the page or the start page showing
+                    // through); iPhone keeps its floating glass.
+                    .toolbarBackground(Self.chrome, for: .navigationBar)
+                    .toolbarBackgroundVisibility(.visible, for: .navigationBar)
                     .toolbar { padToolbar }
             }
         }
@@ -91,100 +102,150 @@
             showsOverview = true
         }
 
-        @ToolbarContentBuilder
-        private var padToolbar: some ToolbarContent {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                Button {
-                    browser.goBack()
-                } label: {
-                    Label(t("Back"), systemImage: "chevron.backward")
-                }
-                .disabled(!browser.canGoBack)
-                Button {
-                    browser.goForward()
-                } label: {
-                    Label(t("Forward"), systemImage: "chevron.forward")
-                }
-                .disabled(!browser.canGoForward)
+        /// The chrome surface behind the toolbar and the tab bar: opaque, neutral, light and dark.
+        static let chrome = Color(uiColor: .secondarySystemBackground)
+
+        /// The address of the shown web page, for Share (nil on the start page).
+        private var shareURL: URL? {
+            browser.selectedTabID.flatMap { browser.tabMenuPlan(for: $0)?.link }
+        }
+
+        private var homeButton: some View {
+            Button {
+                browser.showStartPage()
+            } label: {
+                Label(t("Home"), systemImage: "house")
             }
-            // The field is its own glass capsule; the item's shared glass background would put
-            // glass on glass.
-            ToolbarItem(placement: .principal) {
-                AddressField(
-                    model: browser, height: PadToolbarLayout.capsuleHeight, width: addressWidth, style: .glass, showsReload: true,
-                    openSettings: { sheet = .settings })
+            .disabled(browser.selectedTab?.isStartPage != false)
+        }
+
+        private var backButton: some View {
+            Button {
+                browser.goBack()
+            } label: {
+                Label(t("Back"), systemImage: "chevron.backward")
             }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if tier == .wide {
-                    Button {
-                        browser.beginAddBookmark()
-                    } label: {
-                        Label(
-                            t("Add Bookmark"),
-                            systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
-                    }
-                    .disabled(!browser.canAddBookmark)
-                    Button {
-                        browser.addSelectedToReadingList()
-                    } label: {
-                        Label(t("Add to Reading List"), systemImage: "eyeglasses")
-                    }
-                    .disabled(!browser.canAddSelectedToReadingList)
-                }
-                if tier != .narrow {
-                    Button {
-                        browser.newTab()
-                    } label: {
-                        Label(t("New Tab"), systemImage: "plus")
-                    }
-                }
-                // The tab overview (as the iPhone's tabs button); Settings is in the More menu
-                // and the sidebar.
-                Button {
-                    openOverview()
-                } label: {
-                    Label(t("Show All Tabs"), systemImage: "square.on.square")
-                }
+            .disabled(!browser.canGoBack)
+        }
+
+        private var forwardButton: some View {
+            Button {
+                browser.goForward()
+            } label: {
+                Label(t("Forward"), systemImage: "chevron.forward")
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) {
-                moreMenu
+            .disabled(!browser.canGoForward)
+        }
+
+        private var newTabButton: some View {
+            Button {
+                browser.newTab()
+            } label: {
+                Label(t("New Tab"), systemImage: "plus")
             }
         }
 
-        /// What the toolbar has no room for at the current width, and Settings.
+        /// The tab overview (as the iPhone's tabs button), always the right-most button.
+        private var overviewButton: some View {
+            Button {
+                openOverview()
+            } label: {
+                Label(t("Show All Tabs"), systemImage: "square.on.square")
+            }
+        }
+
+        /// Wide windows: sidebar toggle (the system's), Home, Back/Forward | the field, centred |
+        /// one bubble with Share, New Tab and the tab overview. Narrow windows: Back/Forward, the
+        /// field, the tab overview and More.
+        @ToolbarContentBuilder
+        private var padToolbar: some ToolbarContent {
+            if tier == .full {
+                ToolbarItem(placement: .topBarLeading) {
+                    homeButton
+                }
+                ToolbarSpacer(.fixed, placement: .topBarLeading)
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    backButton
+                    forwardButton
+                }
+            } else {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    backButton
+                    forwardButton
+                }
+            }
+            // The field is its own glass capsule; the item's shared glass background would put
+            // glass on glass. Its width leaves the same room on both sides, so it sits in the
+            // middle of the bar.
+            ToolbarItem(placement: .principal) {
+                AddressField(
+                    model: browser, height: PadToolbarLayout.capsuleHeight, width: addressWidth, style: .glass,
+                    showsReload: true, collapsesToHost: true, openSettings: { sheet = .settings })
+            }
+            .sharedBackgroundVisibility(.hidden)
+            if tier == .full {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let url = shareURL {
+                        ShareLink(item: url) {
+                            Label(t("Share"), systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        Button {
+                        } label: {
+                            Label(t("Share"), systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(true)
+                    }
+                    newTabButton
+                    overviewButton
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    overviewButton
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    moreMenu
+                }
+            }
+        }
+
+        /// What the narrow toolbar has no room for, and Settings.
         private var moreMenu: some View {
             Menu {
-                if tier != .wide {
-                    Button {
-                        browser.beginAddBookmark()
-                    } label: {
-                        Label(
-                            t("Add Bookmark"),
-                            systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
-                    }
-                    .disabled(!browser.canAddBookmark)
-                    Button {
-                        browser.addSelectedToReadingList()
-                    } label: {
-                        Label(t("Add to Reading List"), systemImage: "eyeglasses")
-                    }
-                    .disabled(!browser.canAddSelectedToReadingList)
+                Button {
+                    browser.showStartPage()
+                } label: {
+                    Label(t("Home"), systemImage: "house")
                 }
+                .disabled(browser.selectedTab?.isStartPage != false)
+                if let url = shareURL {
+                    ShareLink(item: url) {
+                        Label(t("Share"), systemImage: "square.and.arrow.up")
+                    }
+                }
+                newTabButton
+                Divider()
+                Button {
+                    browser.beginAddBookmark()
+                } label: {
+                    Label(
+                        t("Add Bookmark"),
+                        systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
+                }
+                .disabled(!browser.canAddBookmark)
+                Button {
+                    browser.addSelectedToReadingList()
+                } label: {
+                    Label(t("Add to Reading List"), systemImage: "eyeglasses")
+                }
+                .disabled(!browser.canAddSelectedToReadingList)
                 Button {
                     browser.addSelectedToPlaylist()
                 } label: {
                     Label(t("Add to Playlist"), systemImage: "text.badge.plus")
                 }
                 .disabled(!browser.canAddSelectedToPlaylist)
-                if tier == .narrow {
-                    Button {
-                        browser.newTab()
-                    } label: {
-                        Label(t("New Tab"), systemImage: "plus")
-                    }
-                }
                 Button {
                     sheet = .websiteSettings
                 } label: {

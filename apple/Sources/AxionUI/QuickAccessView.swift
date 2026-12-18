@@ -258,6 +258,11 @@ public struct QuickAccessView: View {
                 model.openReadingItem(item)
                 dismiss()
             }
+            Button(t("Open in New Tab")) {
+                if let url = URL(string: item.url) { model.newTab(url: url) }
+                dismiss()
+            }
+            LinkMenuExtras(model: model, address: item.url) { dismiss() }
             Button(item.isRead ? t("Mark as Unread") : t("Mark as Read")) { model.setRead(item, !item.isRead) }
             Button(t("Copy Link")) { copyToPasteboard(item.url) }
             Button(t("Remove from Reading List"), role: .destructive) { model.removeReadingItem(item) }
@@ -302,6 +307,11 @@ public struct QuickAccessView: View {
                 if let url = URL(string: video.pageURL) { model.open(url) }
                 dismiss()
             }
+            Button(t("Open in New Tab")) {
+                if let url = URL(string: video.pageURL) { model.newTab(url: url) }
+                dismiss()
+            }
+            LinkMenuExtras(model: model, address: video.pageURL) { dismiss() }
             Button(t("Copy Address")) { copyToPasteboard(video.pageURL) }
             Button(t("Remove"), role: .destructive) { model.removePlaylistItem(video) }
         }

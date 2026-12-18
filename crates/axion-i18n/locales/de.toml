@@ -2512,10 +2512,14 @@
 "The settings file could not be read. Changes are not saved." = "Die Einstellungsdatei konnte nicht gelesen werden. Änderungen werden nicht gesichert."
 
 # apple/Sources/AxionUI/StartPage.swift
+"Remove from Favourites" = "Aus Favoriten entfernen"
 
 # apple/Sources/AxionUI/TabControls.swift
 "Pin Tab" = "Tab anheften"
 "Unpin Tab" = "Tab loslösen"
+"Close Tabs to the Right" = "Tabs rechts davon schließen"
+"Move to Tab Group" = "In Tabgruppe bewegen"
+"New Group" = "Neue Gruppe"
 
 # apple/Sources/AxionMobile/MobileSettingsView.swift
 

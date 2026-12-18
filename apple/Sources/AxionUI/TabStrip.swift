@@ -14,14 +14,19 @@ import SwiftUI
 /// Tab. No drag, previews or overflow scrolling yet.
 public struct TabStrip: View {
     let model: BrowserModel
+    /// Flat (the iPad's bar on its solid chrome surface): neutral capsules without glass, the
+    /// selected tab a subtle light or dark fill, the others plain; no accent, no New Tab button
+    /// (the toolbar has one).
+    let flat: Bool
     @Environment(\.localizer) private var t
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
     /// The row's width, for the capsules' width.
     @State private var width: CGFloat = 800
 
-    public init(model: BrowserModel) {
+    public init(model: BrowserModel, flat: Bool = false) {
         self.model = model
+        self.flat = flat
     }
 
     private enum Metrics {
@@ -46,9 +51,10 @@ public struct TabStrip: View {
         let pinned = tabs.filter(\.isPinned)
         let pinnedRow = pinned.reduce(CGFloat(0)) { $0 + pinnedWidth($1) + Metrics.gap }
         let count = CGFloat(max(tabs.count - pinned.count, 1))
-        let tabWidth = (width - pinnedRow - Metrics.height - Metrics.gap * count) / count
+        let newTabWidth = flat ? 0 : Metrics.height
+        let tabWidth = (width - pinnedRow - newTabWidth - Metrics.gap * count) / count
         let compact = tabWidth < Metrics.compactBelow
-        GlassEffectContainer(spacing: Metrics.blend) {
+        container {
             HStack(spacing: Metrics.gap) {
                 ForEach(tabs) { tab in
                     TabCapsule(
@@ -63,6 +69,7 @@ public struct TabStrip: View {
                         isPinned: tab.isPinned,
                         showsSpeaker: model.showsAudioIndicator && tab.showsSpeaker,
                         isMuted: tab.page.isMuted,
+                        flat: flat,
                         compact: compact || tab.isPinned,
                         closeLabel: t("Close Tab"),
                         muteLabel: tab.page.isMuted ? t("Unmute Tab") : t("Mute Tab"),
@@ -80,19 +87,21 @@ public struct TabStrip: View {
                         TabMenuItems(model: model, tab: tab)
                     }
                 }
-                Button {
-                    model.newTab()
-                } label: {
-                    Image(systemName: "plus")
-                        .fontWeight(.medium)
-                        .frame(width: Metrics.height, height: Metrics.height)
-                        .contentShape(.circle)
+                if !flat {
+                    Button {
+                        model.newTab()
+                    } label: {
+                        Image(systemName: "plus")
+                            .fontWeight(.medium)
+                            .frame(width: Metrics.height, height: Metrics.height)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(Glass.regular.interactive(), in: .circle)
+                    .glassEffectID("new-tab", in: glass)
+                    .help(t("New Tab"))
+                    .accessibilityLabel(t("New Tab"))
                 }
-                .buttonStyle(.plain)
-                .glassEffect(Glass.regular.interactive(), in: .circle)
-                .glassEffectID("new-tab", in: glass)
-                .help(t("New Tab"))
-                .accessibilityLabel(t("New Tab"))
             }
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -104,6 +113,18 @@ public struct TabStrip: View {
         .axionAnimation(.swap, value: tabs.map(\.id))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+}
+
+extension TabStrip {
+    /// The glass tabs blend in one container; the flat ones need none.
+    @ViewBuilder
+    fileprivate func container<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if flat {
+            content()
+        } else {
+            GlassEffectContainer(spacing: Metrics.blend) { content() }
+        }
     }
 }
 
@@ -119,6 +140,7 @@ private struct TabCapsule: View {
     let isPinned: Bool
     let showsSpeaker: Bool
     let isMuted: Bool
+    let flat: Bool
     let compact: Bool
     let closeLabel: String
     let muteLabel: String
@@ -128,13 +150,17 @@ private struct TabCapsule: View {
     @State private var hovered = false
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .contentShape(.capsule)
-            .glassEffect(glass, in: .capsule)
-            .glassEffectID(id, in: namespace)
-            .onTapGesture(perform: select)
+        glassed(
+            content
+                .frame(maxWidth: .infinity)
+                .frame(height: 30)
+                .background {
+                    // Flat: the selected tab is a faint fill, never the accent.
+                    if flat && isSelected { Capsule().fill(Color.primary.opacity(0.12)) }
+                }
+                .contentShape(.capsule)
+        )
+        .onTapGesture(perform: select)
             .onHover { hovered = $0 }
             .help(title)
             .accessibilityElement(children: .combine)
@@ -142,6 +168,15 @@ private struct TabCapsule: View {
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(named: Text(closeLabel), close)
             .accessibilityAction(named: Text(muteLabel), toggleMute)
+    }
+
+    @ViewBuilder
+    private func glassed<Content: View>(_ view: Content) -> some View {
+        if flat {
+            view
+        } else {
+            view.glassEffect(glass, in: .capsule).glassEffectID(id, in: namespace)
+        }
     }
 
     private var glass: Glass {

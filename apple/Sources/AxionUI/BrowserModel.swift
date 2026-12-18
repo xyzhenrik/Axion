@@ -538,6 +538,123 @@ public final class BrowserModel {
         addressFocusRequest += 1
     }
 
+    // MARK: Tab menu actions
+
+    /// What the context menu of the tab `id` offers (`TabMenuPlan`).
+    public func tabMenuPlan(for id: UUID) -> TabMenuPlan? {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return nil }
+        return TabMenuPlan.make(tab: tab, tabs: tabs, groups: groups, hasProfile: profile != nil)
+    }
+
+    /// Duplicate: a new tab right after `id`'s, in its set, loading the same address.
+    public func duplicateTab(_ id: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }), let url = tabs[index].page.url else { return }
+        var copy = BrowserTab(tabSet: tabs[index].tabSet)
+        copy.page.isMuted = tabs[index].page.isMuted
+        tabs.insert(copy, at: index + 1)
+        setSelection(copy.id)
+        open(url, fromStartPage: false)
+    }
+
+    /// Close Other Tabs: every unpinned tab of `id`'s set but `id`; `id` ends selected.
+    public func closeOtherTabs(_ id: UUID) {
+        for other in TabMenuPlan.others(of: id, in: tabs) { close(other) }
+        if tabs.contains(where: { $0.id == id }) { select(id) }
+    }
+
+    /// Close Tabs to the Right: the unpinned tabs of `id`'s set after it.
+    public func closeTabsToTheRight(_ id: UUID) {
+        for other in TabMenuPlan.right(of: id, in: tabs) { close(other) }
+        if tabs.contains(where: { $0.id == id }) { select(id) }
+    }
+
+    /// Moves a tab into a group (nil: out of its group, back to the ungrouped tabs). Private and
+    /// pinned tabs stay where they are (as on the desktop). A group left empty goes away.
+    public func moveTab(_ id: UUID, toGroup groupID: UUID?) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }), tabs[index].canPin, !tabs[index].isPinned else {
+            return
+        }
+        let target: TabSet
+        if let groupID {
+            guard groups.contains(where: { $0.id == groupID }) else { return }
+            target = .group(groupID)
+        } else {
+            target = .normal
+        }
+        let source = tabs[index].tabSet
+        guard source != target else { return }
+        let wasSelected = selectedTabID == id
+        tabs[index].tabSet = target
+        if selectedInSet[source] == id { selectedInSet[source] = nil }
+        dropEmptyGroup(source)
+        if wasSelected {
+            select(id)
+        } else if shownSet == source, members(of: source).isEmpty {
+            show(.normal)
+        }
+        sessionChanged()
+    }
+
+    /// Add to New Group: a group (coloured in turn, named "Untitled Group" in the UI until
+    /// renamed) that holds the tab.
+    public func moveTabToNewGroup(_ id: UUID, name: String = "") {
+        guard let tab = tabs.first(where: { $0.id == id }), tab.canPin, !tab.isPinned else { return }
+        let colors = TabGroupColor.allCases
+        let group = TabGroup(
+            name: name.trimmingCharacters(in: .whitespaces), color: colors[groups.count % colors.count])
+        groups.append(group)
+        moveTab(id, toGroup: group.id)
+        // The new group is shown, with the tab selected in it.
+        select(id)
+    }
+
+    /// Renames a group (an empty name shows as "Untitled Group").
+    public func renameGroup(_ id: UUID, to name: String) {
+        guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups[index].name = name.trimmingCharacters(in: .whitespaces)
+        sessionChanged()
+    }
+
+    public func setGroupColor(_ id: UUID, _ color: TabGroupColor) {
+        guard let index = groups.firstIndex(where: { $0.id == id }), groups[index].color != color else { return }
+        groups[index].color = color
+        sessionChanged()
+    }
+
+    /// Ungroup Tabs: the group goes away, its tabs become ungrouped ones.
+    public func ungroup(_ id: UUID) {
+        let set = TabSet.group(id)
+        guard groups.contains(where: { $0.id == id }) else { return }
+        for index in tabs.indices where tabs[index].tabSet == set { tabs[index].tabSet = .normal }
+        selectedInSet[set] = nil
+        dropEmptyGroup(set)
+        if shownSet == set {
+            shownSet = .normal
+            if let selected = selectedTabID { select(selected) }
+        }
+        sessionChanged()
+    }
+
+    /// Close Group: closes every tab of the group (the group goes with its last tab).
+    public func closeGroup(_ id: UUID) {
+        for tab in members(of: .group(id)) { close(tab.id) }
+        // A group of no tabs (it should not exist) still goes.
+        dropEmptyGroup(.group(id))
+    }
+
+    /// Removes the group of `set` when no tab is left in it.
+    private func dropEmptyGroup(_ set: TabSet) {
+        guard case .group(let groupID) = set, !tabs.contains(where: { $0.tabSet == set }) else { return }
+        groups.removeAll { $0.id == groupID }
+        foldedSets.remove(set)
+    }
+
+    /// A new private tab loading `url`, shown.
+    public func newPrivateTab(url: URL) {
+        newPrivateTab()
+        open(url, fromStartPage: false)
+    }
+
     // MARK: Pin and mute
 
     /// Pins or unpins a tab (private tabs cannot be pinned). Like the desktop's tab list, a
