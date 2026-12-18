@@ -22,25 +22,71 @@
     if (m && (m[4] === undefined || parseFloat(m[4]) > 0.5)) return [m[1], m[2], m[3]].join(",");
     return null;
   };
-  // Whether the page itself paints a dark background (its own dark theme): the first opaque
-  // background from the middle of the viewport up to the root. Computed styles do not include
-  // Blink's force dark filter, so this is the page's own look.
-  const ownDark = () => {
+  // Whether the page itself is dark (its own dark theme). Computed styles do not include
+  // Blink's force dark filter, so they show the page's own look. Two signals, cheapest first:
+  // the document declares `color-scheme: dark` (and the browser prefers dark), else most of nine
+  // viewport points paint a dark background: the first opaque background of the elements at the
+  // point, topmost first (Discord paints its dark theme on deep app containers, not on html or
+  // body, and only after load).
+  const DARK_LUMA = 0.35;
+  const luma = (m) => (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
+  const RGBA = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/;
+  const declaredDark = () => {
     try {
-      let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2) || document.body;
-      const chain = [];
-      for (; el; el = el.parentElement) chain.push(el);
-      // The middle may be empty page (the root): the body's background then paints the canvas.
-      const root = document.documentElement;
-      if (document.body && !chain.includes(document.body)) chain.splice(chain.indexOf(root) < 0 ? chain.length : chain.indexOf(root), 0, document.body);
-      if (root && !chain.includes(root)) chain.push(root);
-      for (const e of chain) {
-        const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(getComputedStyle(e).backgroundColor);
-        if (!m || (m[4] !== undefined && parseFloat(m[4]) < 0.9)) continue;
-        return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255 < 0.35;
+      const scheme = (getComputedStyle(document.documentElement).colorScheme || "").toLowerCase().split(/\s+/);
+      if (!scheme.includes("dark")) return false;
+      // "dark" alone is dark; "light dark" follows the preference.
+      return !scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches;
+    } catch (_) {
+      return false;
+    }
+  };
+  // 1: dark, 0: light, -1: unknown (an image or gradient paints there).
+  const pointDark = (x, y) => {
+    const stack = document.elementsFromPoint(x, y);
+    const root = document.documentElement;
+    if (root && !stack.includes(root)) stack.push(root);
+    for (const e of stack) {
+      const style = getComputedStyle(e);
+      const m = RGBA.exec(style.backgroundColor);
+      if (m && (m[4] === undefined || parseFloat(m[4]) >= 0.9)) return luma(m) < DARK_LUMA ? 1 : 0;
+      if (style.backgroundImage && style.backgroundImage !== "none") return -1;
+    }
+    // Nothing paints: the canvas, white.
+    return 0;
+  };
+  const sampledDark = () => {
+    const w = innerWidth, h = innerHeight;
+    if (!w || !h) return false;
+    let dark = 0, light = 0;
+    for (const fy of [0.15, 0.5, 0.85]) {
+      for (const fx of [0.15, 0.5, 0.85]) {
+        const d = pointDark(Math.floor(w * fx), Math.floor(h * fy));
+        if (d > 0) dark++;
+        else if (d === 0) light++;
       }
+    }
+    // Images and gradients abstain; the rest decides.
+    return dark > light;
+  };
+  // Once found dark, a document stays dark while it settles (a single-page app's renders must
+  // not flip it back and forth: no forced-dark flicker loops). Later, an explicit theme switch
+  // (class/style/data-theme on html or body) may turn it light again.
+  const STARTED = performance.now();
+  const SETTLE_MS = 10000;
+  const MIN_GAP_MS = 250;
+  let latched = false;
+  let sampledAt = -MIN_GAP_MS;
+  const ownDark = () => {
+    const now = performance.now();
+    if (latched && now - STARTED < SETTLE_MS) return true;
+    // Churning pages (style tags coming and going) must not be sampled on every change.
+    if (now - sampledAt < MIN_GAP_MS) return latched;
+    sampledAt = now;
+    try {
+      latched = declaredDark() || sampledDark();
     } catch (_) {}
-    return false;
+    return latched;
   };
   let last = "";
   const report = () => {
@@ -64,14 +110,23 @@
   const soon = () => {
     if (!pending) pending = setTimeout(() => { pending = 0; report(); }, 120);
   };
+  // Layout-driven checks (a single-page app mounting its UI) only matter while the page settles.
+  const settling = () => {
+    if (performance.now() - STARTED < SETTLE_MS) soon();
+  };
   const watch = () => {
     report();
     // Single-page apps (Discord) set their theme after the first paint.
-    for (const ms of [400, 1500, 4000]) setTimeout(report, ms);
+    for (const ms of [400, 1500, 4000, 8000]) setTimeout(report, ms);
     addEventListener("load", soon, { once: true });
     for (const node of [document.documentElement, document.body]) {
       if (node) new MutationObserver(soon).observe(node, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
     }
+    // The app's root arrives as a child of the body, and its first layout resizes the document.
+    if (document.body) new MutationObserver(settling).observe(document.body, { childList: true });
+    try {
+      new ResizeObserver(settling).observe(document.documentElement);
+    } catch (_) {}
     if (document.head) {
       new MutationObserver(soon).observe(document.head, {
         childList: true, subtree: true, attributes: true,

@@ -146,6 +146,18 @@ impl ViewDrag {
                 host.drag_source_system_drag_ended();
                 running = false;
             }
+            // A new left press means the release of the drag was lost (focus change, a
+            // release over the chrome): end the drag and give the press to the page, or every
+            // later press, drag-select included, would vanish into the dead drag.
+            InputEvent::MouseButton { button: MouseButton::Left, pressed: true, .. } => {
+                if drag.inside {
+                    host.drag_target_drag_leave();
+                }
+                host.drag_source_ended_at(0, 0, mask(NONE));
+                host.drag_source_system_drag_ended();
+                tracing::debug!("page drag ended by a new press (its release was lost)");
+                return false;
+            }
             // Other buttons, the wheel and keys don't end a drag; the page gets nothing else.
             _ => {}
         }
