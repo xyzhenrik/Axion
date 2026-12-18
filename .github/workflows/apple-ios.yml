@@ -1,7 +1,7 @@
 name: Apple iOS
 
 # Builds the SwiftUI iOS/iPadOS app (apple/AxionIOS, an XcodeGen project over the apple/ Swift
-# package, with the generated Settings.bundle) for the simulator, runs the AxionKit tests on an
+# package) for the simulator, runs the AxionKit tests on an
 # iOS Simulator, installs the app on an iPhone and an iPad simulator and uploads screenshots
 # (light/dark, German/English: start page, pages with four demo tabs, tab overview with page
 # pictures, Quick Access sheets, the in-app Settings screen, a scrolled page with the minimized
@@ -104,12 +104,6 @@ jobs:
             -derivedDataPath build/ios ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build-logs/xcodebuild-ios-sim.log
           ls -l "$APP"
-          # The generated Settings.bundle must be inside the app (the system Settings app's page).
-          if [ ! -f "$APP/Settings.bundle/Root.plist" ]; then
-            echo "::error::Settings.bundle/Root.plist is missing in the built app"
-            exit 1
-          fi
-          plutil -lint "$APP"/Settings.bundle/*.plist
           # iPad windows need UIApplicationSupportsMultipleScenes in the scene manifest.
           /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest' "$APP/Info.plist" | tee build-logs/scene-manifest.log
           multi="$(/usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes' "$APP/Info.plist" 2>&1 || true)"
@@ -123,8 +117,6 @@ jobs:
             exit 1
           fi
           ls "$APP"/*.lproj/InfoPlist.strings || echo "::warning::no localized InfoPlist.strings in the app"
-          ls "$APP/Settings.bundle" "$APP/Settings.bundle/de.lproj"
-          cp -R "$APP/Settings.bundle" build-logs/
           # Ad-hoc signature so the simulator installs the app on every Xcode version.
           codesign --force --sign - --timestamp=none "$APP" || echo "ad-hoc signing failed (optional)"
 
@@ -186,6 +178,7 @@ jobs:
           fi
           shot iphone-light-settings light --open-settings
           shot iphone-dark-settings dark --open-settings
+          shot iphone-light-settings-search light --open-settings --settings-pane search
           AXION_CAPTURE_AFTER=10 shot iphone-light-scrolled light --scroll-demo --sheet-after 3
           AXION_CAPTURE_AFTER=16 shot iphone-light-page-scrolled light --demo-tabs --select-tab 3 --scroll-demo --sheet-after 10
           AXION_CAPTURE_LANG=en shot en-iphone-light-main light
@@ -227,6 +220,7 @@ jobs:
           shot ipad-light-passwords light --quick-access passwords --vault-test-mode --vault-unlocked
           shot ipad-light-settings light --open-settings
           shot ipad-dark-settings dark --open-settings
+          shot ipad-light-settings-search light --open-settings --settings-pane search
           AXION_CAPTURE_AFTER=14 shot ipad-light-two-windows light --demo-tabs --select-tab 2 --open-second-window
           # --demo-audio: tab 2 shows its speaker (marked as playing, no sound), tab 3 is pinned;
           # capture-ready comes --sheet-after seconds after the window appeared (pages loaded).

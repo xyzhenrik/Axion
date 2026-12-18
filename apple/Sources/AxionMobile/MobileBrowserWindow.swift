@@ -74,7 +74,6 @@
             .onChange(of: scenePhase) {
                 switch scenePhase {
                 case .active:
-                    session.syncSystemSettings()
                     session.vault.lockIfIdle()
                 // Leaving the foreground: the tabs as they are now are saved.
                 case .inactive, .background: session.sessionKeeper.saveNow()

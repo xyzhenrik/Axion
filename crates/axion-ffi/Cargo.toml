@@ -14,10 +14,6 @@ crate-type = ["lib", "cdylib", "staticlib"]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
-[[bin]]
-name = "gen-settings-bundle"
-path = "src/bin/gen-settings-bundle.rs"
-
 [dependencies]
 axion-config.workspace = true
 axion-i18n.workspace = true
@@ -25,15 +21,12 @@ axion-store.workspace = true
 # The password vault (Apple: unlocked by a Keychain secret, no TPM; the workspace entry already
 # has default features off).
 axion-vault.workspace = true
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror.workspace = true
 uniffi = { version = "0.33", features = ["cli"] }
 zeroize = "1"
 
 [dev-dependencies]
-# Only to check the generated Settings.bundle property lists parse (tests).
-plist = "1"
 # Only to make the saved session unreadable in a test (the store's own SQLite).
 rusqlite = { version = "0.40", features = ["bundled"] }
 

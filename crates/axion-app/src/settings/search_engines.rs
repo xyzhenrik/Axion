@@ -2,53 +2,14 @@
 //! engines, and keywords that search one engine from the address field (`@wiki rust`).
 
 use axion_config::SearchEngine;
+pub use axion_config::{BUILTIN_KEYWORDS, normalize_keyword, normalize_url};
 
 use super::*;
 
-/// The keywords of the built-in engines, in the order of `SEARCH_ENGINES`.
-pub const BUILTIN_KEYWORDS: [&str; 5] = ["@duckduckgo", "@google", "@brave", "@startpage", "@ecosia"];
-
-/// A search address with `{}` where the query goes: `%s` is accepted too. Must be http(s) and
-/// have exactly one place for the query.
-pub fn normalize_url(input: &str) -> Option<String> {
-    let url = input.trim().replace("%s", "{}");
-    let lower = url.to_ascii_lowercase();
-    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
-    let valid = !rest.is_empty()
-        && !url.contains(char::is_whitespace)
-        && url.matches("{}").count() == 1
-        && !rest.starts_with(['/', '{']);
-    valid.then_some(url)
-}
-
-/// A keyword as it is stored: lower case, no spaces, `@` allowed in front.
-pub fn normalize_keyword(input: &str) -> Option<String> {
-    let keyword = input.trim().to_lowercase();
-    let body = keyword.strip_prefix('@').unwrap_or(&keyword);
-    let valid = !body.is_empty()
-        && keyword.chars().count() <= 24
-        && body.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    valid.then_some(keyword)
-}
-
-/// Why an engine can't be added (`None`: it can).
+/// Why an engine can't be added (`None`: it can), in the current language. The rules are the
+/// core's (`axion_config::engine_problem`), shared with the Apple apps.
 pub fn engine_problem(list: &[SearchEngine], max: usize, engine: &SearchEngine) -> Option<&'static str> {
-    if list.len() >= max {
-        return Some(tr("There are as many engines as can be kept."));
-    }
-    if engine.name.trim().is_empty() {
-        return Some(tr("Give the engine a name."));
-    }
-    if normalize_url(&engine.url).is_none() {
-        return Some(tr("The address needs https:// and %s where the search words go."));
-    }
-    if normalize_keyword(&engine.keyword).is_none() {
-        return Some(tr("A keyword is one word, like @wiki."));
-    }
-    let keyword = engine.keyword.trim().to_lowercase();
-    let taken = BUILTIN_KEYWORDS.contains(&keyword.as_str())
-        || list.iter().any(|e| e.keyword.trim().to_lowercase() == keyword);
-    taken.then_some(tr("Another engine has that keyword."))
+    axion_config::engine_problem(list, max, engine).map(tr)
 }
 
 /// The search address a keyword in front of the query selects (`@google cats` → Google's

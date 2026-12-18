@@ -122,6 +122,37 @@ public struct SettingChoice: Hashable, Sendable, Decodable {
     public let value: SchemaValue
     /// English; run it through a `Localizer`.
     public let label: String
+
+    public init(value: SchemaValue, label: String) {
+        self.value = value
+        self.label = label
+    }
+}
+
+/// Where a picker gets more choices at run time: a list of tables in the user's settings, such
+/// as the user's own search engines (`preferences.search_engines.custom`, each with a `name`
+/// and a `url`) next to Axion's.
+public struct ChoicesSource: Hashable, Sendable, Decodable {
+    /// The key that holds the list.
+    public let key: String
+    /// The field of each table that names the choice.
+    public let label: String
+    /// The field of each table that is the value to set.
+    public let value: String
+
+    public init(key: String, label: String, value: String) {
+        self.key = key
+        self.label = label
+        self.value = value
+    }
+}
+
+/// The editor a list key needs (the core says which: `editor` in the schema).
+public enum SettingEditor: String, Hashable, Sendable, Decodable {
+    /// A list of text lines (sites, languages, words).
+    case strings
+    /// The user's own search engines next to the built-in ones.
+    case searchEngines = "search-engines"
 }
 
 /// A slider's range.
@@ -148,13 +179,18 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
     /// The English title of the box the row sits in; empty: the pane's first box.
     public let group: String
     public let choices: [SettingChoice]
+    /// More choices, read from a list in the user's settings (after `choices`).
+    public let choicesFrom: ChoicesSource?
     public let range: SettingRange?
+    /// The editor of a list key; nil: the kind decides the control.
+    public let editor: SettingEditor?
     /// Only matters to the Linux and Windows app or the Chromium engine.
     public let desktopOnly: Bool
 
     enum CodingKeys: String, CodingKey {
-        case key, section, kind, label, labeled, category, group, choices, range
+        case key, section, kind, label, labeled, category, group, choices, range, editor
         case defaultValue = "default"
+        case choicesFrom = "choices_from"
         case desktopOnly = "desktop_only"
     }
 
@@ -169,7 +205,10 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
         choices = try c.decodeIfPresent([SettingChoice].self, forKey: .choices) ?? []
+        choicesFrom = try c.decodeIfPresent(ChoicesSource.self, forKey: .choicesFrom)
         range = try c.decodeIfPresent(SettingRange.self, forKey: .range)
+        // An editor this app does not know falls back to the kind's control, not to a schema error.
+        editor = (try? c.decodeIfPresent(SettingEditor.self, forKey: .editor)) ?? nil
         desktopOnly = try c.decodeIfPresent(Bool.self, forKey: .desktopOnly) ?? false
     }
 

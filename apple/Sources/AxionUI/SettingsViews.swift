@@ -172,7 +172,20 @@ struct SettingRow: View {
 
     @ViewBuilder
     private var row: some View {
-        if !entry.choices.isEmpty {
+        switch entry.editor {
+        case .searchEngines:
+            SearchEnginesRow(model: model)
+        case .strings:
+            StringListRow(model: model, entry: entry, label: label)
+        case nil:
+            valueRow
+        }
+    }
+
+    /// The row of a key without a list editor: its kind (or its choices) decides the control.
+    @ViewBuilder
+    private var valueRow: some View {
+        if !model.choices(for: entry).isEmpty {
             ChoiceRow(model: model, entry: entry, label: label)
         } else {
             switch entry.kind {
@@ -218,7 +231,7 @@ private struct ChoiceRow: View {
 
     var body: some View {
         Picker(label, selection: selection) {
-            ForEach(Array(entry.choices.enumerated()), id: \.offset) { index, choice in
+            ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
                 Text(t(choice.label)).tag(index)
             }
             if current == nil {
@@ -228,17 +241,21 @@ private struct ChoiceRow: View {
         .pickerStyle(.menu)
     }
 
+    /// The fixed choices and, for the search engine, the user's own engines.
+    private var choices: [SettingChoice] { model.choices(for: entry) }
+
     private var current: Int? {
         let value = model.value(entry)
-        return entry.choices.firstIndex { $0.value.sameValue(as: value) }
+        return choices.firstIndex { $0.value.sameValue(as: value) }
     }
 
     private var selection: Binding<Int> {
         Binding(
             get: { current ?? -1 },
             set: { index in
-                guard entry.choices.indices.contains(index) else { return }
-                model.set(entry, entry.choices[index].value)
+                let choices = self.choices
+                guard choices.indices.contains(index) else { return }
+                model.set(entry, choices[index].value)
             })
     }
 }

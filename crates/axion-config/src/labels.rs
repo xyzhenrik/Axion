@@ -125,6 +125,51 @@ pub struct SliderRange {
     pub step: f64,
 }
 
+/// Choices a picker gets from another key's list at run time, next to the fixed ones (the
+/// user's own search engines next to Axion's: `general.search_url`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ChoicesFrom {
+    /// The key that holds the list of tables (`preferences.search_engines.custom`).
+    pub key: &'static str,
+    /// The field of each table that names the choice.
+    pub label: &'static str,
+    /// The field of each table that is the value the key is set to.
+    pub value: &'static str,
+}
+
+/// An editor for a key whose value is a list: a switch, a pick or a slider cannot change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Editor {
+    /// A list of text lines (sites, languages, words): add and remove entries.
+    Strings,
+    /// The user's own search engines (`name`, `keyword`, `url`) next to the built-in ones.
+    SearchEngines,
+}
+
+/// Keys that hold a list of text lines: [`Editor::Strings`] edits them even without a row.
+pub const STRING_LISTS: &[&str] = &[
+    "autofill.sites_off",
+    "media.ignored_media_sites",
+    "media.trusted_player_sites",
+    "preferences.accessibility.force_dark_sites_off",
+    "preferences.languages.accept",
+    "preferences.languages.custom_words",
+    "preferences.languages.spellcheck_languages",
+    "preferences.performance.memory_saver_exceptions",
+    "preferences.startup.pages",
+    "safe_browsing.exceptions",
+    "shields.sign_in_hosts",
+    "tabs.external_protocol_allow",
+    "translation.known_languages",
+    "translation.never_sites",
+];
+
+/// The editor of `key` without a row of its own: the text lines editor for [`STRING_LISTS`].
+pub fn default_editor(key: &str) -> Option<Editor> {
+    STRING_LISTS.contains(&key).then_some(Editor::Strings)
+}
+
 /// The human side of one settings key.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeyLabel {
@@ -137,14 +182,28 @@ pub struct KeyLabel {
     pub label: &'static str,
     /// The values a picker offers (empty: the key's kind decides the control).
     pub choices: Vec<Choice>,
+    /// More choices, taken from a list in the user's settings (listed after the fixed ones).
+    pub choices_from: Option<ChoicesFrom>,
     pub range: Option<SliderRange>,
+    /// The key is edited with an editor of its own (a list).
+    pub editor: Option<Editor>,
     /// The key describes the desktop (wgpu) interface or the Chromium engine and does nothing
     /// in the native Apple apps.
     pub desktop_only: bool,
 }
 
 fn row(key: &'static str, category: &'static str, group: &'static str, label: &'static str) -> KeyLabel {
-    KeyLabel { key, category, group, label, choices: Vec::new(), range: None, desktop_only: false }
+    KeyLabel {
+        key,
+        category,
+        group,
+        label,
+        choices: Vec::new(),
+        choices_from: None,
+        range: None,
+        editor: None,
+        desktop_only: false,
+    }
 }
 
 /// A row of the desktop's "keys only in config.toml" list: shown under Advanced.
@@ -161,6 +220,16 @@ fn choice<T: Serialize>(value: T, label: &'static str) -> Choice {
 impl KeyLabel {
     fn choices(mut self, choices: Vec<Choice>) -> Self {
         self.choices = choices;
+        self
+    }
+
+    fn choices_from(mut self, key: &'static str, label: &'static str, value: &'static str) -> Self {
+        self.choices_from = Some(ChoicesFrom { key, label, value });
+        self
+    }
+
+    fn editor(mut self, editor: Editor) -> Self {
+        self.editor = Some(editor);
         self
     }
 
@@ -216,6 +285,7 @@ fn build() -> Vec<KeyLabel> {
     let private = tr_mark("Private Browsing");
     let extensions = tr_mark("Extensions");
     let suggestions = tr_mark("Address Suggestions");
+    let engines = tr_mark("Search Engines");
     let asks = tr_mark("When a Website Asks");
     let content = tr_mark("Website Content");
     let show = tr_mark("Show on Start Page");
@@ -225,6 +295,7 @@ fn build() -> Vec<KeyLabel> {
     vec![
         // General
         row("general.homepage", "general", "", tr_mark("Homepage")),
+        row("tabs.restore_session", "general", "", tr_mark("Reopen the last session")),
         row("window.restore_windows", "general", "", tr_mark("Reopen every window")),
         row("general.language", "general", "", tr_mark("Language")).choices(language_choices()),
         row("links.external_in_new_window", "general", "", tr_mark("Links from other apps")).choices(vec![
@@ -233,6 +304,8 @@ fn build() -> Vec<KeyLabel> {
             choice(ExternalInNewWindow::Always, tr_mark("Always in a Window")),
         ]),
         row("preferences.languages.spellcheck", "general", "", tr_mark("Check spelling")),
+        row("network.navigation_timeout_seconds", "general", "", tr_mark("Stop waiting for a page after"))
+            .range(0.0, 120.0, 5.0),
         row("downloads.ask_where_to_save", "general", downloads, tr_mark("Ask where to save each file")),
         row(
             "downloads.save_without_dialog",
@@ -321,6 +394,11 @@ fn build() -> Vec<KeyLabel> {
         row("preferences.fonts.serif", "appearance", fonts, tr_mark("Serif font")),
         row("preferences.fonts.sans_serif", "appearance", fonts, tr_mark("Sans-serif font")),
         row("preferences.fonts.fixed", "appearance", fonts, tr_mark("Fixed-width font")),
+        row("preferences.fonts.size", "appearance", fonts, tr_mark("Text size")).range(9.0, 72.0, 1.0),
+        row("preferences.fonts.fixed_size", "appearance", fonts, tr_mark("Fixed-width text size"))
+            .range(9.0, 72.0, 1.0),
+        row("preferences.fonts.minimum_size", "appearance", fonts, tr_mark("Minimum text size"))
+            .range(0.0, 40.0, 1.0),
         // Tabs
         row("layout.tab_bar", "tabs", "", tr_mark("Tab layout")).choices(vec![
             choice(TabBarStyle::Separate, tr_mark("Separate")),
@@ -340,6 +418,7 @@ fn build() -> Vec<KeyLabel> {
         row("home.show_search", "start-page", show, tr_mark("Search field")),
         row("home.show_top_sites", "start-page", show, tr_mark("Favourites")),
         row("home.show_bookmarks", "start-page", show, tr_mark("Show bookmarks")),
+        row("home.bookmark_count", "start-page", show, tr_mark("Number of bookmarks")).range(1.0, 10.0, 1.0),
         row("home.show_stats", "start-page", show, tr_mark("Shields statistics")),
         row("home.show_clock", "start-page", show, tr_mark("Clock")),
         row("home.clock_format", "start-page", show, tr_mark("Clock format")).choices(vec![
@@ -494,11 +573,18 @@ fn build() -> Vec<KeyLabel> {
         row("media.widevine_path", "media", codecs, tr_mark("Widevine folder")).desktop_only(),
         // Search
         row("preferences.search_engines.keywords", "search", "", tr_mark("Search with keywords")),
-        row("general.search_url", "search", "", tr_mark("Search engine")),
+        // Axion's engines are fixed choices; the user's own come from their list at run time.
+        row("general.search_url", "search", "", tr_mark("Search engine"))
+            .choices(crate::BUILTIN_SEARCH_ENGINES.iter().map(|(name, url)| choice(*url, name)).collect())
+            .choices_from("preferences.search_engines.custom", "name", "url"),
         row("address.suggest_history", "search", suggestions, tr_mark("Suggest from history")),
         row("address.suggest_bookmarks", "search", suggestions, tr_mark("Suggest from bookmarks")),
         row("address.suggest_tabs", "search", suggestions, tr_mark("Suggest open tabs")),
         row("address.suggest_downloads", "search", suggestions, tr_mark("Suggest downloads")),
+        row("address.suggest_per_section", "search", suggestions, tr_mark("Suggestions per section"))
+            .range(1.0, 10.0, 1.0),
+        row("preferences.search_engines.custom", "search", engines, tr_mark("Search Engines"))
+            .editor(Editor::SearchEngines),
         // Keyboard and trackpad
         row("input.swipe_navigation", "keyboard", trackpad, tr_mark("Swipe to go back and forward")),
         row("input.swipe_fingers", "keyboard", trackpad, tr_mark("Swipe with"))
@@ -520,14 +606,18 @@ fn build() -> Vec<KeyLabel> {
         row("sync.bookmarks", "account", sync, tr_mark("Bookmarks")),
         row("sync.history", "account", sync, tr_mark("History")),
         row("sync.settings", "account", sync, tr_mark("Settings")),
-        // About
-        row("updates.auto_check_on_start", "about", "", tr_mark("Check for updates automatically")),
-        row("updates.channel", "about", "", tr_mark("Update channel")).choices(vec![
-            choice(UpdateChannel::Stable, tr_mark("Releases")),
-            choice(UpdateChannel::Prerelease, tr_mark("Releases and Pre-releases")),
-        ]),
-        row("updates.require_signature", "about", "", tr_mark("Require signed updates")),
-        row("updates.require_checksum", "about", "", tr_mark("Require checksums for updates")),
+        // About. The desktop updates itself from GitHub releases; the Apple apps update through
+        // the App Store or TestFlight, so the update rows do not apply to them.
+        row("updates.auto_check_on_start", "about", "", tr_mark("Check for updates automatically"))
+            .desktop_only(),
+        row("updates.channel", "about", "", tr_mark("Update channel"))
+            .choices(vec![
+                choice(UpdateChannel::Stable, tr_mark("Releases")),
+                choice(UpdateChannel::Prerelease, tr_mark("Releases and Pre-releases")),
+            ])
+            .desktop_only(),
+        row("updates.require_signature", "about", "", tr_mark("Require signed updates")).desktop_only(),
+        row("updates.require_checksum", "about", "", tr_mark("Require checksums for updates")).desktop_only(),
         // Advanced
         row("hardware.gpu", "advanced", "", tr_mark("Graphics card"))
             .choices(vec![
@@ -590,7 +680,7 @@ fn build() -> Vec<KeyLabel> {
         ),
         config_only("hardware.gpu_rasterization", tr_mark("GPU rasterization")).desktop_only(),
         config_only("hardware.page_frames", tr_mark("Page frames")).desktop_only(),
-        config_only("updates.repository", tr_mark("Update repository")),
+        config_only("updates.repository", tr_mark("Update repository")).desktop_only(),
         config_only("translation.translate_changes", tr_mark("Translate text that appears later")),
         config_only("reader.button", tr_mark("Reader in the page menu")),
         config_only("reader.remember_per_site", tr_mark("Remember the Reader look per site")),
@@ -670,6 +760,38 @@ mod tests {
                 (a, b) => a == b,
             });
             assert!(default_listed, "{}: the default {} is not a choice", label.key, entry.default);
+        }
+    }
+
+    #[test]
+    fn the_search_engine_picker_lists_the_builtin_engines_and_the_users_own() {
+        let label = key_label("general.search_url").expect("row");
+        assert_eq!(label.choices.len(), crate::BUILTIN_SEARCH_ENGINES.len());
+        assert_eq!(label.choices[1].label, "Google");
+        let from = label.choices_from.expect("the user's engines");
+        assert_eq!(from.key, "preferences.search_engines.custom");
+        // The fields it reads are the ones an engine has.
+        let engine = serde_json::to_value(crate::SearchEngine::default()).expect("engine");
+        assert!(engine.get(from.label).is_some() && engine.get(from.value).is_some());
+        let editor = key_label(from.key).expect("the list's row");
+        assert_eq!(editor.editor, Some(Editor::SearchEngines));
+        assert_eq!(editor.category, "search");
+        let entry = schema_entries().into_iter().find(|e| e.key == "preferences.search_engines.custom");
+        assert!(matches!(entry.map(|e| e.kind), Some(ValueKind::List)));
+    }
+
+    #[test]
+    fn text_line_lists_take_a_list_of_text() {
+        let entries = schema_entries();
+        for key in STRING_LISTS {
+            let entry = entries.iter().find(|e| e.key == *key).unwrap_or_else(|| panic!("{key} is no key"));
+            assert_eq!(entry.kind, ValueKind::List, "{key}");
+            assert_eq!(entry.editor, Some(Editor::Strings), "{key}");
+            let config = crate::Config::default();
+            let set = crate::with_value(&config, key, serde_json::json!(["a.example", "b"]));
+            assert!(set.is_ok(), "{key} takes no list of text");
+            let refused = crate::with_value(&config, key, serde_json::json!([1, 2]));
+            assert!(refused.is_err(), "{key} takes numbers");
         }
     }
 
