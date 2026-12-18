@@ -47,6 +47,7 @@ struct BrowserWindow: View {
                             .padding(12)
                     }
                 }
+                .popupNotice(model)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { width in
@@ -59,6 +60,12 @@ struct BrowserWindow: View {
         .navigationTitle(model.selectedTab?.displayTitle(t) ?? "Axion")
         .toolbar(removing: .title)
         .toolbar { toolbar }
+        .sheet(
+            isPresented: Binding(
+                get: { model.showsWebsiteSettings }, set: { model.showsWebsiteSettings = $0 })
+        ) {
+            WebsiteSettingsView(model: model) { model.showsWebsiteSettings = false }
+        }
         .task {
             guard openSettingsAtLaunch else { return }
             try? await Task.sleep(nanoseconds: 600_000_000)

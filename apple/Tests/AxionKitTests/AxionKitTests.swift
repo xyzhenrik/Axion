@@ -243,7 +243,9 @@ final class SettingsSchemaTests: XCTestCase {
         XCTAssertEqual(schema.sections.first?.id, "general", "panes come in the core's order")
         let tabs = try XCTUnwrap(schema.sections.first { $0.id == "tabs" })
         XCTAssertEqual(tabs.title, "Tabs")
-        XCTAssertTrue(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.freeze_after_minutes" })
+        XCTAssertTrue(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.open_links_in_background" })
+        // WebKit frees background pages itself: the desktop's pause and unload keys are hidden.
+        XCTAssertFalse(tabs.groups.flatMap(\.entries).contains { $0.key == "tabs.freeze_after_minutes" })
         XCTAssertFalse(
             schema.sections.flatMap { $0.groups + $0.rawGroups }.flatMap(\.entries).contains { $0.section == "theme" },
             "rendering tokens are not shown")

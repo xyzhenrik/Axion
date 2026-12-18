@@ -206,6 +206,12 @@ public final class BrowserModel {
     /// The profile's downloads (the same for every window of it): the list with progress, and
     /// what pause, resume, cancel and retry do.
     @ObservationIgnored public let downloadsController: DownloadsController
+    /// The settings the web views follow and every site's own choices (Website Settings).
+    @ObservationIgnored public let appleSettings: AppleSettingsController
+    /// A window a page asked for that was blocked (the notice offers to open it).
+    public var blockedPopup: BlockedPopup? = nil
+    /// The Website Settings sheet is open (the Mac's View menu, the iPhone's More sheet).
+    public var showsWebsiteSettings = false
     /// The search URL (`general.search_url`; `{}` is the query).
     public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
@@ -247,7 +253,11 @@ public final class BrowserModel {
         self.shields = shields
         let downloads = DownloadsController.controller(for: profile)
         downloadsController = downloads
-        self.makeHost = makeHost ?? { WebKitPageHost(shields: shields, downloads: downloads) }
+        let appearance = AppleSettingsController.controller(for: profile)
+        appleSettings = appearance
+        self.makeHost = makeHost ?? {
+            WebKitPageHost(shields: shields, downloads: downloads, appearance: appearance)
+        }
         downloads.onShowDownloads = { [weak self] in self?.requestedPanel = .downloads }
         downloads.onError = { [weak self] message in self?.errorMessage = message }
         thumbnailFiles?.prune()
@@ -501,6 +511,14 @@ public final class BrowserModel {
             self.scheduleThumbnail(of: id)
         }
         created.setObscuredBottom(bottomObscuredInset)
+        if let opening = created as? any WindowOpeningHost {
+            opening.onOpenWindow = { [weak self] url, opener in
+                self?.pageOpenedWindow(url, from: id, opener: opener)
+            }
+            opening.onBlockedPopup = { [weak self] url, opener in
+                self?.pageBlockedPopup(url, opener: opener)
+            }
+        }
         hosts[id] = created
         return created
     }
@@ -862,13 +880,95 @@ public final class BrowserModel {
         scheduleBackgroundThumbnails()
     }
 
-    /// Opens what the address field holds (an address or a search).
+    /// Opens what the address field holds (an address or a search). A keyword of a search
+    /// engine (`preferences.search_engines.keywords`) before the query searches that engine.
     public func submitAddress() {
+        if appleSettings.settings.searchKeywords,
+            let address = SearchKeyword.address(for: addressText, engines: appleSettings.searchEngines),
+            let url = URL(string: address)
+        {
+            let query = addressText.trimmingCharacters(in: .whitespaces)
+            if let space = query.firstIndex(of: " ") {
+                rememberSearch(query[query.index(after: space)...].trimmingCharacters(in: .whitespaces))
+            }
+            open(url)
+            return
+        }
         guard let input = AddressInput.parse(addressText),
             let url = input.destination(searchTemplate: searchTemplate)
         else { return }
         if case .search(let query) = input { rememberSearch(query) }
         open(url)
+    }
+
+    // MARK: Windows pages open
+
+    /// A page opened a window (a link with `target=_blank`, `window.open` after a click): a new tab
+    /// next to the page's own. `tabs.open_links_in_background` leaves the shown tab selected.
+    private func pageOpenedWindow(_ url: URL, from id: UUID, opener: URL?) {
+        guard let openerTab = tabs.first(where: { $0.id == id }) else { return }
+        blockedPopup = nil
+        let tab = BrowserTab(tabSet: openerTab.tabSet)
+        tabs.append(tab)
+        let background = appleSettings.settings.opensLinksInBackground && id == selectedTabID
+        if background {
+            guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            tabs[index].page.url = url
+            host(for: tab.id).load(url)
+            sessionChanged()
+        } else {
+            setSelection(tab.id)
+            open(url, fromStartPage: false)
+        }
+    }
+
+    /// A page asked for a window that the site's choice or Shields refused: the notice offers it.
+    private func pageBlockedPopup(_ url: URL, opener: URL?) {
+        guard let site = opener.flatMap({ SiteHost.key(of: $0.absoluteString) }) ?? url.host else { return }
+        blockedPopup = BlockedPopup(site: site, url: url)
+    }
+
+    /// The notice's "Open": opens the window this once.
+    public func openBlockedPopup() {
+        guard let popup = blockedPopup else { return }
+        blockedPopup = nil
+        newTab(url: popup.url)
+    }
+
+    /// The notice's "Always Allow": the site's pop-ups are allowed from now on, and this one opens.
+    public func allowBlockedPopupsForSite() {
+        guard let popup = blockedPopup else { return }
+        appleSettings.setChoice(SiteSettingKey.popups, .allow, site: popup.site)
+        openBlockedPopup()
+    }
+
+    public func dismissBlockedPopup() {
+        blockedPopup = nil
+    }
+
+    // MARK: Website Settings
+
+    /// The selected page's site key (`example.com`); nil on the start page and pages without a host.
+    public var websiteSettingsSite: String? {
+        guard let tab = selectedTab, !tab.isStartPage, let url = tab.page.url else { return nil }
+        return SiteHost.key(of: url.absoluteString)
+    }
+
+    /// The selected page's origin (`https://example.com`), where permissions are remembered.
+    public var websiteSettingsOrigin: String? {
+        guard let tab = selectedTab, !tab.isStartPage, let url = tab.page.url else { return nil }
+        return SiteHost.origin(of: url.absoluteString)
+    }
+
+    /// A choice of the Website Settings sheet changed: the page loads again when it needs to
+    /// for the choice to show (JavaScript, images, cookies, the desktop site).
+    public func websiteSettingNeedsReload() {
+        selectedHost?.reload()
+    }
+
+    /// Settings were saved: the web views follow them. (Called next to `shields.settingsChanged()`.)
+    public func appleSettingsChanged() {
+        appleSettings.reload()
     }
 
     public func open(_ result: SearchResult) {

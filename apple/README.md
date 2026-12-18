@@ -48,6 +48,13 @@ Rules carried over from the Rust side:
   valid?) are in the core and reach Swift through `axion-ffi` (`checkSearchEngine`), never
   duplicated in Swift. A Swift-only control kind is a bug in the schema path: add it to
   `labels.rs` and `export.rs` first.
+- A key the Settings show must take effect. Keys that WebKit or the Apple apps cannot apply are
+  hidden (`NOT_ON_APPLE` in `crates/axion-config/src/labels.rs`, with the reason; keys that only
+  the iPhone and iPad use are `mobile_only`). Keys that web views follow are read once in
+  `AppleSettings` (AxionKit) and mapped to WebKit values in `AppleSettings.policy(for:)`, with a
+  site's own choices (the profile's per-site table, same as the desktop) on top;
+  `AppleSettingsController` (AxionUI) applies them to every page host. The table of every key is
+  in `docs-parity.md`. Adding a settings row means adding it to that table, or hiding it.
 - Keyboard shortcuts come from the core's keymap (`AxionSettings.shortcuts()`, the Mac form of
   `[keymap]`: Ctrl is Command, Alt is Option, Super is Control, with Safari's own defaults where
   they differ, see `crates/axion-config/src/shortcuts.rs`). Never write a chord in Swift; only

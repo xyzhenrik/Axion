@@ -2744,3 +2744,11 @@
 "Download folder" = "Download-Ordner"
 "Open safe files after downloading" = "Sichere Dateien nach dem Download öffnen"
 "Notify when a download finishes" = "Benachrichtigen, wenn ein Download fertig ist"
+
+# apple/Sources/AxionUI/WebsiteSettingsView.swift
+"Website Settings" = "Website-Einstellungen"
+"Website Version" = "Version der Website"
+"Desktop" = "Desktop"
+"Mobile" = "Mobil"
+"Open a website to change its settings." = "Öffne eine Website, um ihre Einstellungen zu ändern."
+"Pop-up blocked on {site}" = "Pop-up auf {site} blockiert"

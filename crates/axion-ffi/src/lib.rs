@@ -24,6 +24,7 @@ mod passwords;
 mod session;
 mod settings;
 mod shields;
+mod sites;
 
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
@@ -31,6 +32,7 @@ pub use passwords::{
     delete_passwords_vault, generate_password, passwords_vault_exists,
 };
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
+pub use sites::{SitePermissionRecord, SiteValueRecord};
 
 pub use shields::{
     BYTES_PER_BLOCKED_REQUEST, BlockedRequest, ListDownloadRecord, ReportedRequest, RuleFamily,
@@ -294,7 +296,7 @@ fn history_records(entries: Vec<axion_store::HistoryEntry>) -> Vec<HistoryRecord
 /// `int`, `float`, `string`, `list`, `map` or `optional`), `default`, `label` (English, a catalog
 /// key when `labeled`), `labeled`, `category` (a pane of [`config_categories_json`]; empty: not
 /// a form setting), `group` (English box title), `choices` (`[{value, label}]` for pickers),
-/// `range` (`{min, max, step}` or null) and `desktop_only`. Every frontend renders the same keys
+/// `range` (`{min, max, step}` or null), `desktop_only` and `mobile_only` (the iPhone and iPad apps only). Every frontend renders the same keys
 /// from this.
 #[uniffi::export]
 pub fn config_schema_json() -> String {

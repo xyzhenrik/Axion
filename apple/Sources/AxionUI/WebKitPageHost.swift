@@ -19,8 +19,17 @@ import WebKit
 /// page) and, while the tab is muted, sets `muted` on every media element (new ones too, through
 /// a MutationObserver that only runs while muted; the page unmuting one is undone). Not covered:
 /// Web Audio and media elements that are never put into the document.
+///
+/// Settings (`AppleSettingsController`): the page's values come from `config.toml` and the site's
+/// own choices (`PagePolicy`): zoom and text size (`pageZoom`), the minimum font size,
+/// JavaScript and the desktop or mobile version (per navigation, in the navigation policy), the
+/// image and cookie blockers (content rule lists), Global Privacy Control and a blocked
+/// geolocation (user scripts), pop-ups (`createWebViewWith`), the camera and microphone
+/// (`requestMediaCapturePermissionFor`), autoplay (the web view's configuration, so only for
+/// tabs made after the change), swipe and pinch gestures, dark pages, the Develop menu and the
+/// fraud warning.
 @MainActor
-public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
+public final class WebKitPageHost: NSObject, PageHost, WindowOpeningHost, WKNavigationDelegate, WKUIDelegate {
     private let webView: WKWebView
     private let contentController: WKUserContentController
     /// The isolated world of the media script and its message handler.
@@ -37,6 +46,18 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     private var shieldsSession: ShieldsPageSession?
     /// The profile's downloads (nil: the page cannot download, e.g. in tests).
     private let downloads: DownloadsController?
+    /// The settings and the sites' own choices (nil: WebKit's defaults, e.g. in tests).
+    private let appearance: AppleSettingsController?
+    /// The preferences object the web view was made with (changed later, it applies at once).
+    private let webPreferences = WKPreferences()
+    /// What the page being loaded gets (set in the navigation policy).
+    private var pagePolicy = PagePolicy()
+    /// Which user scripts the page scripts were installed for (`PagePolicy.scriptKey`).
+    private var installedScriptKey = ""
+    /// The content rule lists of the sites' choices the web view has now.
+    private var attachedPolicyLists: [ObjectIdentifier] = []
+    public var onOpenWindow: ((URL, URL?) -> Void)?
+    public var onBlockedPopup: ((URL, URL?) -> Void)?
     /// The level whose lists the tab has now (nil: none attached yet).
     private var attachedLevel: ShieldLevel?
     /// The generation of the lists the tab was last given (they may have been compiled since).
@@ -56,12 +77,23 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     /// `persistent: false` (the default) keeps no website data: the stand-in must not leave
     /// cookies or caches behind.
     public init(
-        persistent: Bool = false, shields: ShieldsController? = nil, downloads: DownloadsController? = nil
+        persistent: Bool = false, shields: ShieldsController? = nil, downloads: DownloadsController? = nil,
+        appearance: AppleSettingsController? = nil
     ) {
         self.shields = shields
         self.downloads = downloads
+        self.appearance = appearance
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = persistent ? .default() : .nonPersistent()
+        configuration.preferences = webPreferences
+        if let settings = appearance?.settings {
+            // The web view's configuration is read when it is made: autoplay applies to new tabs.
+            configuration.mediaTypesRequiringUserActionForPlayback = settings.requiresUserActionForPlayback ? .all : []
+            webPreferences.isFraudulentWebsiteWarningEnabled = settings.warnsAboutDangerousSites
+        }
+        #if os(iOS)
+            configuration.allowsInlineMediaPlayback = true
+        #endif
         contentController = WKUserContentController()
         configuration.userContentController = contentController
         webView = WKWebView(frame: .zero, configuration: configuration)
@@ -75,13 +107,12 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         }
         installMediaScript()
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         shields?.register(self)
+        appearance?.register(self)
         downloads?.attach(webView: webView)
         applyShields()
-        #if os(macOS)
-            webView.allowsMagnification = true
-        #endif
-        webView.allowsBackForwardNavigationGestures = true
+        applyPolicy()
         #if os(iOS)
             scrollObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) {
                 [weak self] scrollView, _ in
@@ -100,7 +131,10 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            webView.load(URLRequest(url: url))
+            var request = URLRequest(url: url)
+            // `network.navigation_timeout_seconds` (0: WebKit's own limit).
+            if let timeout = appearance?.settings.navigationTimeout, timeout > 0 { request.timeoutInterval = timeout }
+            webView.load(request)
         }
         publish(finished: false)
     }
@@ -262,6 +296,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         mediaFrames = [:]
         audibleFrames = []
         shieldsSession?.didCommit()
+        applyPageValues()
         publish(finished: false)
     }
 
@@ -296,10 +331,20 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         guard level != attachedLevel || attachedGeneration != shields.generation else { return }
         attachedLevel = level
         attachedGeneration = shields.generation
+        attachRuleLists(shieldsLists: shields.ruleLists(for: level))
+    }
+
+    /// Gives the tab the lists of Shields and those of the sites' choices (images, cookies).
+    private func attachRuleLists(shieldsLists: [WKContentRuleList]) {
         contentController.removeAllContentRuleLists()
-        for list in shields.ruleLists(for: level) {
+        for list in shieldsLists {
             contentController.add(list)
         }
+        let policyLists = appearance?.ruleLists ?? []
+        for list in policyLists {
+            contentController.add(list)
+        }
+        attachedPolicyLists = policyLists.map { ObjectIdentifier($0) }
     }
 
     /// The Shields level changed for this tab's site: lists swapped, page reloaded to use them.
@@ -311,9 +356,35 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         webView.reload()
     }
 
+    /// The navigation policy with the page's own preferences: JavaScript and the desktop or
+    /// mobile version of the site it is going to, then Shields' decision.
     public func webView(
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
+        if navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url,
+            let appearance
+        {
+            let next = appearance.policy(for: url)
+            preferences.allowsContentJavaScript = next.javaScriptEnabled
+            switch next.contentMode {
+            case .recommended: preferences.preferredContentMode = .recommended
+            case .desktop: preferences.preferredContentMode = .desktop
+            case .mobile: preferences.preferredContentMode = .mobile
+            }
+            pagePolicy = next
+            // Script popups open only where the site (or the default) allows them; otherwise
+            // WebKit lets only a window the user asked for (a click) through.
+            webPreferences.javaScriptCanOpenWindowsAutomatically = next.popups == .allow
+            if next.scriptKey != installedScriptKey { installMediaScript() }
+        }
+        decideNavigation(navigationAction) { decisionHandler($0, preferences) }
+    }
+
+    /// Shields' part of the navigation policy.
+    private func decideNavigation(
+        _ navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         // `<a download>`, "Download Linked File" and blob: / data: links the page made: saved,
         // not shown. They bypass Shields' navigation rules (nothing is loaded into the tab).
@@ -352,6 +423,91 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         // The page this load will become: its token, level and scriptlets.
         if session.prepare(for: url) { installMediaScript() }
         decisionHandler(.allow)
+    }
+
+    // MARK: Settings
+
+    /// The settings or a site's choices changed: the values of the web view that apply at once
+    /// (the others are read at the next navigation).
+    func applyPolicy() {
+        guard let appearance else { return }
+        let settings = appearance.settings
+        webView.allowsBackForwardNavigationGestures = settings.swipeNavigation
+        webView.isInspectable = settings.developerTools
+        webPreferences.isFraudulentWebsiteWarningEnabled = settings.warnsAboutDangerousSites
+        #if os(macOS)
+            webView.allowsMagnification = settings.pinchZoom
+            webView.appearance = settings.darkPages ? NSAppearance(named: .darkAqua) : nil
+        #else
+            webView.scrollView.pinchGestureRecognizer?.isEnabled = settings.pinchZoom
+            webView.overrideUserInterfaceStyle = settings.darkPages ? .dark : .unspecified
+        #endif
+        pagePolicy = appearance.policy(for: webView.url)
+        applyPageValues()
+        // Another set of image and cookie lists: attach them (Shields' lists stay).
+        if appearance.ruleLists.map({ ObjectIdentifier($0) }) != attachedPolicyLists {
+            if let shields, shields.isAvailable {
+                attachedLevel = nil
+                applyShields()
+            } else {
+                attachRuleLists(shieldsLists: [])
+            }
+        }
+        if pagePolicy.scriptKey != installedScriptKey { installMediaScript() }
+    }
+
+    /// The values of the page being shown: zoom with the text size, and the smallest text.
+    private func applyPageValues() {
+        guard appearance != nil else { return }
+        let policy = appearance?.policy(for: webView.url) ?? pagePolicy
+        if abs(webView.pageZoom - policy.pageZoom) > 0.001 { webView.pageZoom = policy.pageZoom }
+        webPreferences.minimumFontSize = policy.minimumFontSize
+    }
+
+    // MARK: WKUIDelegate
+
+    /// A link with `target=_blank` or a window the page opened after a click: opened as a tab
+    /// (the page cannot script it, as it could a real window), unless the site's choice or
+    /// Shields says no.
+    public func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https" else {
+            return nil
+        }
+        let opener = webView.url
+        let policy = appearance?.policy(for: opener) ?? pagePolicy
+        switch policy.popups {
+        case .allow:
+            onOpenWindow?(url, opener)
+        case .block:
+            onBlockedPopup?(url, opener)
+        case .shieldsDecide:
+            // WebKit lets only windows the user asked for (a click) reach this point, unless
+            // the site allows script popups, so this is a gesture.
+            let allowed = shields?.engine?.allowPopup(opener: opener, frame: nil, url: url, userGesture: true) ?? true
+            if allowed { onOpenWindow?(url, opener) } else { onBlockedPopup?(url, opener) }
+        }
+        return nil
+    }
+
+    /// The camera and the microphone: the site's remembered answer, else the default of
+    /// Settings; "ask" is the system's own prompt.
+    public func webView(
+        _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        let address = "\(origin.protocol)://\(origin.host)" + (origin.port > 0 ? ":\(origin.port)" : "")
+        let policy = appearance?.policy(forSite: SiteHost.key(of: address)) ?? PagePolicy()
+        let wantsCamera = type == .camera || type == .cameraAndMicrophone
+        let wantsMicrophone = type == .microphone || type == .cameraAndMicrophone
+        switch MediaCaptureDecision.decide(camera: wantsCamera, microphone: wantsMicrophone, policy: policy) {
+        case .allow: decisionHandler(.grant)
+        case .deny: decisionHandler(.deny)
+        case .ask: decisionHandler(.prompt)
+        }
     }
 
     // MARK: Downloads
@@ -403,6 +559,21 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         // Shields' scripts exist only while Shields is on for the site the tab is going to.
         for script in shieldsSession?.userScripts() ?? [] {
             contentController.addUserScript(script)
+        }
+        // The settings' scripts: Global Privacy Control, and a blocked geolocation.
+        installedScriptKey = pagePolicy.scriptKey
+        // (Hosts without settings, in tests, add none.)
+        if appearance != nil, pagePolicy.sendsGPC {
+            contentController.addUserScript(
+                WKUserScript(
+                    source: PagePolicyScripts.globalPrivacyControl, injectionTime: .atDocumentStart,
+                    forMainFrameOnly: false))
+        }
+        if appearance != nil, pagePolicy.location == .deny {
+            contentController.addUserScript(
+                WKUserScript(
+                    source: PagePolicyScripts.denyGeolocation, injectionTime: .atDocumentStart,
+                    forMainFrameOnly: false))
         }
     }
 

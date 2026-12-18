@@ -27,6 +27,20 @@ public struct Localizer: Sendable, Equatable {
         return Localizer(language: "en")
     }
 
+    /// The interface language of Settings > Language (`general.language`): a language of the
+    /// core's catalogs by its code, and "system" (or a code the core does not have) is the
+    /// system's preferred one.
+    public static func chosen(setting: String?, preferred: [String] = Locale.preferredLanguages) -> Localizer {
+        if let setting, !setting.isEmpty, setting.lowercased() != "system",
+            let match = AxionCore.languages().map(\.code).first(where: {
+                $0.caseInsensitiveCompare(setting) == .orderedSame
+            })
+        {
+            return Localizer(language: match)
+        }
+        return Localizer.preferred(preferred)
+    }
+
     public func callAsFunction(_ english: String) -> String {
         if language.isEmpty || language.lowercased().hasPrefix("en") {
             return english

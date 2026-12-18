@@ -80,6 +80,8 @@
                     if let message = browser.errorMessage {
                         ErrorBanner(message: message) { browser.errorMessage = nil }
                             .padding(12)
+                    } else {
+                        PopupNotice(model: browser)
                     }
                 }
                 .toolbarVisibility(.hidden, for: .navigationBar)

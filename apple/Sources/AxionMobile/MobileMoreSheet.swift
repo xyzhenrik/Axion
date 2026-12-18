@@ -46,6 +46,12 @@
                             browser.showStartPage()
                             sheet = nil
                         }
+                        row(
+                            t("Website Settings"), "slider.horizontal.3",
+                            enabled: browser.websiteSettingsSite != nil
+                        ) {
+                            sheet = .websiteSettings
+                        }
                     }
                     Section(t("Quick Access")) {
                         panel(t("Bookmarks"), "book", .bookmarks)

@@ -59,6 +59,8 @@ pub struct SchemaEntry {
     pub editor: Option<Editor>,
     /// The key only matters to the desktop (wgpu) interface or the Chromium engine.
     pub desktop_only: bool,
+    /// The key only matters to the iPhone and iPad apps.
+    pub mobile_only: bool,
 }
 
 /// `freeze_after_minutes` becomes `Freeze after minutes`.
@@ -101,6 +103,7 @@ fn entry(path: &str, leaf: &Value) -> SchemaEntry {
             choices_from: row.choices_from,
             editor: row.editor.or_else(|| labels::default_editor(path)),
             desktop_only: row.desktop_only,
+            mobile_only: row.mobile_only,
         },
         None => SchemaEntry {
             key: path.to_owned(),
@@ -115,7 +118,10 @@ fn entry(path: &str, leaf: &Value) -> SchemaEntry {
             range: None,
             choices_from: None,
             editor: labels::default_editor(path),
-            desktop_only: false,
+            // The Apple apps apply a few of the keys that have no row; the others only matter
+            // to the desktop.
+            desktop_only: !labels::apple_raw_key(path),
+            mobile_only: false,
         },
     }
 }
