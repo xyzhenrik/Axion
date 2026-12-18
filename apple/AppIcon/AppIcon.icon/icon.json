@@ -1,0 +1,41 @@
+{
+  "fill": {
+    "automatic-gradient": "srgb:0.96863,0.96863,0.98039,1.00000"
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "automatic-gradient": "srgb:0.16863,0.16863,0.18039,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "Axion mark",
+          "image-name": "glyph.svg",
+          "image-name-specializations": [
+            {
+              "appearance": "dark",
+              "value": "glyph-dark.svg"
+            }
+          ],
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

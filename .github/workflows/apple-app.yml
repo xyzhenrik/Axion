@@ -73,6 +73,21 @@ jobs:
           set -o pipefail
           apple/scripts/bundle-app.sh debug 2>&1 | tee build-logs/swift-build.log
 
+      - name: Check the app icon is in the bundle
+        run: |
+          res=apple/build/Axion.app/Contents/Resources
+          ls -l "$res"
+          if [ ! -s "$res/AppIcon.icns" ]; then
+            echo "::error::Axion.app has no AppIcon.icns"
+            exit 1
+          fi
+          if [ -f "$res/Assets.car" ]; then
+            xcrun assetutil --info "$res/Assets.car" | grep -c AppIcon || true
+          else
+            echo "::warning::no Assets.car (the icon came from the iconutil fallback)"
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' apple/build/Axion.app/Contents/Info.plist
+
       - name: Test AxionKit
         working-directory: apple
         run: |

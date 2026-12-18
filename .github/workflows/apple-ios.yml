@@ -122,6 +122,13 @@ jobs:
             echo "::error::NSFaceIDUsageDescription is missing in the built Info.plist"
             exit 1
           fi
+          # The app icon: compiled into Assets.car and named in the Info.plist.
+          if [ ! -f "$APP/Assets.car" ]; then
+            echo "::error::Assets.car (app icon) is missing in the built app"
+            exit 1
+          fi
+          xcrun assetutil --info "$APP/Assets.car" | grep -c AppIcon || true
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" | tee build-logs/app-icons.log
           ls "$APP"/*.lproj/InfoPlist.strings || echo "::warning::no localized InfoPlist.strings in the app"
           ls "$APP/Settings.bundle" "$APP/Settings.bundle/de.lproj"
           cp -R "$APP/Settings.bundle" build-logs/
