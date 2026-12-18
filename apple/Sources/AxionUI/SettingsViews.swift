@@ -101,6 +101,9 @@ public struct SettingsPane: View {
             if section.id == "privacy" {
                 BrowsingDataSection(model: model)
             }
+            if section.id == "general", let grant = model.downloadFolder {
+                DownloadLocationSection(grant: grant)
+            }
             if section.id == "keyboard" {
                 ShortcutList(model: model)
             }
@@ -128,6 +131,35 @@ public struct SettingsPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle(t(section.title))
+    }
+}
+
+/// iOS and iPadOS: the Files folder downloads are saved to (granted once at the first download),
+/// with a button to choose another.
+private struct DownloadLocationSection: View {
+    let grant: DownloadFolderGrant
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        Section {
+            LabeledContent(t("Download Location")) {
+                Text(currentName)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Button(t("Change…")) {
+                grant.chooseFolder { _ in }
+            }
+        } footer: {
+            Text(t("Downloads are saved to this folder in the Files app. Until you choose one, they stay in Axion's own folder."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var currentName: String {
+        grant.folderName ?? t("Axion's own folder")
     }
 }
 

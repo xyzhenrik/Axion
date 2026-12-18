@@ -133,6 +133,15 @@
                     mobileLog("vault test mode: \(store.state), \(store.entries.count) entries shown")
                 }
             }
+            // Downloads go to the Files folder the user grants at the first download.
+            if let opened {
+                let grant = DownloadFolderGrant.standard(profileDirectory: opened.profileDirectory)
+                grant.presentPicker = { [weak grant] completion in
+                    DownloadFolderPicker.present(startingAt: grant?.folderURL, completion: completion)
+                }
+                DownloadsController.controller(for: opened).folderGrant = grant
+                settingsModel.downloadFolder = grant
+            }
             // `downloads.live_activity`: the controller is the one every window's pages share.
             let activity = DownloadLiveActivity(
                 controller: DownloadsController.controller(for: opened), localizer: { [weak self] in

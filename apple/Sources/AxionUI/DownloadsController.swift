@@ -37,7 +37,8 @@ public struct DownloadLive: Equatable, Sendable {
 /// WebKit side: a page host turns a navigation into a `WKDownload` and hands it to `adopt`; this
 /// controller is its delegate (through `DownloadDelegate`), picks the destination (the Mac's
 /// Downloads folder or `downloads.directory`, a save panel with `downloads.ask_where_to_save`;
-/// iOS and iPadOS: `Documents/Downloads`, which the Files app shows) and polls the transfer's
+/// iOS and iPadOS: the folder the user granted once (`DownloadFolderGrant`), else
+/// `Documents/Downloads`, which the Files app shows) and polls the transfer's
 /// progress. Pause cancels the transfer and keeps WebKit's resume data in
 /// `<profile>/downloads/resume/<id>.resume`; Resume feeds it to `WKWebView.resumeDownload`.
 ///
@@ -73,6 +74,9 @@ public final class DownloadsController {
     /// Shows the Downloads screen (a tapped notification, a failed open).
     @ObservationIgnored public var onShowDownloads: (() -> Void)?
     @ObservationIgnored public var onError: ((String) -> Void)?
+    /// iOS and iPadOS: the Files folder the user granted for downloads (nil on the Mac). Downloads
+    /// are staged in `stagingDirectory()` and moved into it when complete.
+    @ObservationIgnored public var folderGrant: DownloadFolderGrant?
     /// The folder of new downloads instead of the platform's (tests).
     @ObservationIgnored public var directoryOverride: URL?
     @ObservationIgnored public var clock: () -> Date = { Date() }
@@ -193,9 +197,15 @@ public final class DownloadsController {
         #endif
     }
 
-    /// A destination in the download folder for a suggested name: sanitized, unique.
-    func newDestination(for suggested: String) -> URL {
-        let directory = destinationDirectory()
+    /// Where downloads wait while they run when a granted folder will take them (iOS).
+    func stagingDirectory() -> URL {
+        files.temporaryDirectory.appendingPathComponent("AxionDownloads", isDirectory: true)
+    }
+
+    /// A destination for a suggested name: sanitized, unique. `in`: a folder other than the
+    /// download folder.
+    func newDestination(for suggested: String, in folder: URL? = nil) -> URL {
+        let directory = folder ?? destinationDirectory()
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = DownloadNames.unique(DownloadNames.sanitized(suggested)) {
             files.fileExists(atPath: directory.appendingPathComponent($0).path)
@@ -299,14 +309,23 @@ public final class DownloadsController {
         active[id] = nil
         live[id] = nil
         let size = fileSize(atPath: old.path) ?? max(old.received, old.size)
+        let placed = deliverIfStaged(old)
         let done = replace(
-            old, state: .complete, size: size, received: size, note: "", resumePath: "", finished: clock())
+            placed, state: .complete, size: size, received: size, note: "", resumePath: "", finished: clock())
         removeResumeFile(of: id)
         persist(done)
         endedCount += 1
         if settings.notifyWhenFinished { notifier.notify(done, localizer) }
         openIfSafe(done)
         releaseSpareWebView()
+    }
+
+    /// A finished download that waited in the staging folder moves into the granted folder; with
+    /// no usable grant it moves to the app's own downloads folder. Other downloads stay.
+    private func deliverIfStaged(_ item: DownloadItem) -> DownloadItem {
+        guard let grant = folderGrant, item.path.hasPrefix(stagingDirectory().path + "/") else { return item }
+        let delivery = grant.deliver(URL(fileURLWithPath: item.path), fallbackDirectory: destinationDirectory())
+        return replace(item, path: delivery.url.path, fileName: delivery.url.lastPathComponent)
     }
 
     /// The transfer failed. Resume data, when WebKit gave some, makes Retry go on from there.
@@ -461,10 +480,15 @@ public final class DownloadsController {
 
     /// The saved file of a finished download when it is still there.
     public func existingFile(of item: DownloadItem) -> URL? {
-        guard item.state == .complete, let file = item.fileURL, files.fileExists(atPath: file.path) else {
-            return nil
+        guard item.state == .complete, let file = item.fileURL else { return nil }
+        // A file in the granted folder is only visible while its scope is open.
+        var exists = false
+        if let grant = folderGrant {
+            exists = grant.withAccess { files.fileExists(atPath: file.path) }
+        } else {
+            exists = files.fileExists(atPath: file.path)
         }
-        return file
+        return exists ? file : nil
     }
 
     private func openIfSafe(_ item: DownloadItem) {
@@ -580,6 +604,19 @@ public final class DownloadsController {
                 return
             }
         #endif
+        if let grant = folderGrant {
+            // iOS: the first download asks for the folder once; later ones go on silently. The
+            // file waits in the staging folder until it is complete (no folder: it stays in the
+            // app's own downloads folder, and the next download asks again).
+            grant.ensureFolder { [weak self] granted in
+                guard let self else {
+                    begin(nil)
+                    return
+                }
+                begin(self.newDestination(for: suggestedFilename, in: granted ? self.stagingDirectory() : nil))
+            }
+            return
+        }
         begin(newDestination(for: suggestedFilename))
     }
 

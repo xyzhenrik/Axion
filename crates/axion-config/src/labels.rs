@@ -927,8 +927,10 @@ pub const MOBILE_ONLY: &[&str] = &[
 
 /// Keys the iPhone and iPad apps do not use (the Mac app does).
 pub const NOT_ON_MOBILE: &[&str] = &[
-    // iOS saves into the Downloads folder the user granted once; only the Mac asks per file.
+    // iOS saves into the Downloads folder the user granted once (Settings > Download Location);
+    // only the Mac asks per file or picks a folder by path.
     "downloads.ask_where_to_save",
+    "downloads.directory",
 ];
 
 /// Keys without a row of their own that the Apple apps apply (the "All keys" list of their

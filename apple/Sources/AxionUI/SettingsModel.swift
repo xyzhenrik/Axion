@@ -38,6 +38,8 @@ public final class SettingsModel {
     @ObservationIgnored public var browsingData: BrowsingDataCleaner? = nil
     /// The websites' stored data (Settings › Privacy › Manage Website Data); nil hides the list.
     @ObservationIgnored public var websiteData: WebsiteDataManager? = nil
+    /// iOS and iPadOS: the download folder (Settings > General > Download Location); nil hides the row.
+    @ObservationIgnored public var downloadFolder: DownloadFolderGrant? = nil
 
     /// `configDirectory`: the account's settings directory (nil: defaults only, read-only).
     public init(configDirectory: URL?) {
