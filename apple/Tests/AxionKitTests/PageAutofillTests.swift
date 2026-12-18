@@ -307,7 +307,8 @@ final class PageAutofillTests: XCTestCase {
         let marker = "\"pass\":\""
         let start = try XCTUnwrap(script.range(of: marker)).upperBound
         let rest = script[start...]
-        let password = String(rest[..<try XCTUnwrap(rest.firstIndex(of: "\""))])
+        let end = try XCTUnwrap(rest.firstIndex(of: "\""))
+        let password = String(rest[..<end])
         XCTAssertEqual(password.count, 31)
         XCTAssertFalse(password.contains { !$0.isLetter && !$0.isNumber }, "no symbols")
     }
