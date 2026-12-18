@@ -164,19 +164,19 @@
             }
         }
 
-        /// Wide windows: sidebar toggle (the system's), Home, Back/Forward | the field, centred |
+        /// Wide windows: sidebar toggle (the system's), Back/Forward, Home | the field, centred |
         /// one bubble with Share, New Tab and the tab overview. Narrow windows: Back/Forward, the
         /// field, the tab overview and More.
         @ToolbarContentBuilder
         private var padToolbar: some ToolbarContent {
             if tier == .full {
-                ToolbarItem(placement: .topBarLeading) {
-                    homeButton
-                }
-                ToolbarSpacer(.fixed, placement: .topBarLeading)
                 ToolbarItemGroup(placement: .topBarLeading) {
                     backButton
                     forwardButton
+                }
+                ToolbarSpacer(.fixed, placement: .topBarLeading)
+                ToolbarItem(placement: .topBarLeading) {
+                    homeButton
                 }
             } else {
                 ToolbarItemGroup(placement: .topBarLeading) {
@@ -189,8 +189,8 @@
             // middle of the bar.
             ToolbarItem(placement: .principal) {
                 AddressField(
-                    model: browser, height: PadToolbarLayout.capsuleHeight, width: addressWidth, style: .glass,
-                    showsReload: true, collapsesToHost: true, openSettings: { sheet = .settings })
+                    model: browser, height: PadToolbarLayout.capsuleHeight, style: .glass,
+                    showsReload: true, fillsWidth: true, collapsesToHost: true, openSettings: { sheet = .settings })
             }
             .sharedBackgroundVisibility(.hidden)
             if tier == .full {

@@ -38,7 +38,9 @@
             }
             .environment(\.localizer, session.localizer)
             .preferredColorScheme(session.colorScheme)
-            .tint(session.accentColor)
+            // The chrome is not coloured by the accent (only toggles, links and selections are).
+            .tint(.primary)
+            .environment(\.accentTint, session.accentColor ?? Color.accentColor)
         }
 
         @ViewBuilder
@@ -59,7 +61,8 @@
                 sheetContent(which, browser: browser)
                     .environment(\.localizer, session.localizer)
                     .preferredColorScheme(session.colorScheme)
-                    .tint(session.accentColor)
+                    .tint(sheetTint(which))
+                    .environment(\.accentTint, session.accentColor ?? Color.accentColor)
             }
             // The overview zooms out of the page into its card and back (`OverviewPresenter`).
             .overlay {
@@ -177,6 +180,14 @@
         }
 
         @ViewBuilder
+        /// Settings (toggles, selections, links) carry the accent; the other sheets stay neutral.
+        private func sheetTint(_ which: MobileSheet) -> Color {
+            switch which {
+            case .settings, .websiteSettings: session.accentColor ?? Color.accentColor
+            case .quickAccess, .more: Color.primary
+            }
+        }
+
         private func sheetContent(_ which: MobileSheet, browser: BrowserModel) -> some View {
             switch which {
             case .quickAccess(let panel):

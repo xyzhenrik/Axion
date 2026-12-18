@@ -22,6 +22,7 @@ public struct AddressField: View {
     @Bindable var model: BrowserModel
     @Environment(\.localizer) private var t
     @FocusState private var focused: Bool
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Voice search behind the microphone button.
     @State private var voice = VoiceInputController(recognizer: AppleSpeechRecognizer())
     /// The capsule's height (30 in the Mac toolbar; taller on touch screens).
@@ -78,6 +79,16 @@ public struct AddressField: View {
                 // does not hit-test a view with no opacity).
                 editor
                     .foregroundStyle(showsElidedAddress ? Color.clear : Color.primary)
+                // Our own placeholder instead of the text field's: it is gone as soon as the
+                // field is focused, so the caret never sits on top of it.
+                if showsPlaceholder {
+                    Text(t("Search or enter website name"))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: collapsesToHost ? .center : .leading)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 if showsElidedAddress {
                     elidedAddress
                 }
@@ -108,7 +119,7 @@ public struct AddressField: View {
                     model.reloadOrStop()
                 } label: {
                     Image(systemName: model.isLoading ? "xmark" : "arrow.clockwise")
-                        .font(.system(size: Self.iconSize))
+                        .font(.system(size: iconSize, weight: iconWeight))
                         .frame(width: 22, height: 22)
                         .contentShape(.rect)
                 }
@@ -138,7 +149,11 @@ public struct AddressField: View {
     /// The capsule's glass: none inside a bar that is glass already; black for a private tab.
     private var fieldGlass: Glass {
         guard style == .glass else { return Glass.identity }
-        return PrivateGlass.glass(isPrivate: model.showsPrivateChrome)
+        #if os(iOS)
+            return PrivateGlass.glass(isPrivate: model.showsPrivateChrome, interactive: true)
+        #else
+            return PrivateGlass.glass(isPrivate: model.showsPrivateChrome)
+        #endif
     }
 
     private var minFieldWidth: CGFloat? { fillsWidth ? nil : (width ?? 240) }
@@ -206,6 +221,11 @@ public struct AddressField: View {
         (showsReload || collapsesToHost) && !focused && !model.addressText.isEmpty
     }
 
+    /// The placeholder is drawn only while the field is empty and not focused.
+    private var showsPlaceholder: Bool {
+        model.addressText.isEmpty && !focused
+    }
+
     /// The microphone: while the field is edited, or while listening.
     private var showsMicrophone: Bool {
         model.addressBar.voiceInput && (focused || voice.state != .idle)
@@ -250,6 +270,22 @@ public struct AddressField: View {
     @ViewBuilder
     private var contextMenuItems: some View {
         let plan = AddressMenuPlan.make(pasteboardText: pasteboardString(), pageURL: model.selectedTab?.page.url)
+        if let tab = model.selectedTab {
+            Button {
+                model.close(tab.id)
+            } label: {
+                Label(t("Close Tab"), systemImage: "xmark")
+            }
+            if !tab.isPrivate, let link = plan.link {
+                Button {
+                    model.newPrivateTab(url: link)
+                    model.close(tab.id)
+                } label: {
+                    Label(t("Open in Private Tab"), systemImage: "hand.raised")
+                }
+            }
+            Divider()
+        }
         Button {
             if let text = pasteboardString() { model.search(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
         } label: {
@@ -297,11 +333,21 @@ public struct AddressField: View {
     }
 
     /// The size of the field's buttons: the field's text size (17 pt on touch screens).
-    private static var iconSize: CGFloat {
+    private var iconSize: CGFloat {
         #if os(macOS)
             return 14
         #else
-            return 17
+            // iPad (regular width): smaller than the iPhone's 17 pt.
+            return sizeClass == .regular ? 15 : 17
+        #endif
+    }
+
+    /// The buttons' weight: lighter on the iPad.
+    private var iconWeight: Font.Weight {
+        #if os(macOS)
+            return .regular
+        #else
+            return sizeClass == .regular ? .light : .regular
         #endif
     }
 
@@ -321,7 +367,7 @@ public struct AddressField: View {
             if let id = model.selectedTabID { model.toggleMute(id) }
         } label: {
             Image(systemName: speaker.symbol)
-                .font(.system(size: Self.iconSize))
+                .font(.system(size: iconSize, weight: iconWeight))
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.variableColor.iterative.dimInactiveLayers, isActive: speaker == .playing)
                 .frame(width: 24, height: 24)
@@ -340,7 +386,7 @@ public struct AddressField: View {
             model.addSelectedToPlaylist()
         } label: {
             Image(systemName: icons.playlistSymbol)
-                .font(.system(size: Self.iconSize))
+                .font(.system(size: iconSize, weight: iconWeight))
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: model.playlistAddCount)
                 .frame(width: 24, height: 24)
@@ -356,11 +402,15 @@ public struct AddressField: View {
     /// On focus the whole address is shown and selected (Safari): typing replaces it, copying
     /// takes it. Done on the next turn, after the field placed its caret for the tap.
     private func selectWholeAddress() {
+        // Twice: the tap's own caret placement can land after the first selection (iPad).
         Task { @MainActor in
-            guard focused, !model.addressTyped else { return }
-            let text = model.addressText
-            guard !text.isEmpty else { return }
-            selection = TextSelection(range: text.startIndex..<text.endIndex)
+            for delay: UInt64 in [0, 80_000_000] {
+                if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+                guard focused, !model.addressTyped else { return }
+                let text = model.addressText
+                guard !text.isEmpty else { return }
+                selection = TextSelection(range: text.startIndex..<text.endIndex)
+            }
         }
     }
 
@@ -380,10 +430,9 @@ public struct AddressField: View {
     }
 
     private var editor: some View {
-        TextField(t("Search or enter website name"), text: $model.addressText, selection: $selection)
+        TextField("", text: $model.addressText, selection: $selection)
             .textFieldStyle(.plain)
-            // Collapsed (not edited): the placeholder is centred like the host; edited: leading.
-            .multilineTextAlignment(collapsesToHost && !focused ? .center : .leading)
+                    .multilineTextAlignment(.leading)
             .focused($focused)
             #if os(iOS)
                 .keyboardType(.webSearch)
@@ -414,7 +463,7 @@ public struct AddressField: View {
     private var leadingIcon: some View {
         let icon = Image(systemName: leadingSymbol)
             .foregroundStyle(.primary)
-            .font(.system(size: Self.iconSize))
+            .font(.system(size: iconSize, weight: iconWeight))
             .frame(width: 22)
         if opensShields {
             Button {

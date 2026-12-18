@@ -438,7 +438,7 @@ private struct SiteTileButton: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
             } else {
-                FaviconView(address: site.url, size: side * 0.36)
+                FaviconView(address: site.url, size: side * 0.3)
             }
         }
         .frame(width: side, height: side)

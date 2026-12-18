@@ -10,6 +10,7 @@ public struct ShieldsPanel: View {
     /// Opens Axion's Settings (nil: no link).
     let openSettings: (() -> Void)?
     @Environment(\.localizer) private var t
+    @Environment(\.accentTint) private var accent
     @Environment(\.dismiss) private var dismiss
 
     public init(model: BrowserModel, openSettings: (() -> Void)? = nil) {
@@ -30,6 +31,7 @@ public struct ShieldsPanel: View {
             if shields.isAvailable, ShieldsPanelLogic.canConfigure(url) {
                 Toggle(t("Shields on This Website"), isOn: enabled(level))
                     .toggleStyle(.switch)
+                    .tint(accent)
                     .font(.callout)
                 if level != .off {
                     Text(ShieldsPanelLogic.countLine(blocked, t: t))
@@ -56,6 +58,8 @@ public struct ShieldsPanel: View {
                 #else
                     .buttonStyle(.borderless)
                 #endif
+                // Link-style text: coloured by the accent.
+                .tint(accent)
                 .font(.callout)
             }
         }
