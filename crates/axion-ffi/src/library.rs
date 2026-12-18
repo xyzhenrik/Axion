@@ -2,7 +2,7 @@
 //! panels of the Apple apps. The same tables the desktop browser's sheets and panels read
 //! (`axion-store`); the schema is not changed here.
 
-use axion_store::{NewPlaylistItem, ReadingFilter, StoredDownload, dl};
+use axion_store::{DownloadProgress, NewPlaylistItem, ReadingFilter, StoredDownload, dl};
 
 use crate::{FfiError, Profile, lock, now};
 
@@ -37,12 +37,18 @@ pub struct DownloadRecord {
     pub mime_type: String,
     /// Bytes.
     pub size: i64,
-    /// `complete`, `cancelled` or `failed`.
+    /// `complete`, `cancelled`, `failed`, or while it is not over `running` or `paused`.
     pub state: String,
-    /// Unix seconds.
+    /// Unix seconds (while it is not over: when it started).
     pub finished: i64,
     /// Why it failed, or a remark on the result; empty for none.
     pub note: String,
+    /// Bytes received so far (0 for entries that never had progress).
+    pub received: i64,
+    /// Unix seconds when it started (0: unknown).
+    pub started: i64,
+    /// The file with the resume data of a paused download (empty: none).
+    pub resume_path: String,
 }
 
 /// A video saved in the Playlist.
@@ -94,23 +100,31 @@ pub struct ReadingListRecord {
 
 #[uniffi::export]
 impl Profile {
-    /// The download list, newest first, at most `limit` entries.
+    /// The download list, newest first, at most `limit` entries: the ended downloads and the
+    /// ones that are running or paused.
     pub fn downloads(&self, limit: u32) -> Result<Vec<DownloadRecord>, FfiError> {
         let store = lock(&self.store);
         let mut notes = store.download_notes()?;
+        let mut progress = store.download_progress()?;
         Ok(store
-            .downloads(limit as usize)?
+            .all_downloads(limit as usize)?
             .into_iter()
-            .map(|d| DownloadRecord {
-                note: notes.remove(&d.id).unwrap_or_default(),
-                id: d.id,
-                url: d.url,
-                path: d.path,
-                file_name: d.file_name,
-                mime_type: d.mime_type,
-                size: d.size,
-                state: d.state,
-                finished: d.finished,
+            .map(|d| {
+                let p = progress.remove(&d.id).unwrap_or_default();
+                DownloadRecord {
+                    note: notes.remove(&d.id).unwrap_or_default(),
+                    id: d.id,
+                    url: d.url,
+                    path: d.path,
+                    file_name: d.file_name,
+                    mime_type: d.mime_type,
+                    size: d.size,
+                    state: d.state,
+                    finished: d.finished,
+                    received: p.received,
+                    started: p.started,
+                    resume_path: p.resume_path,
+                }
             })
             .collect())
     }
@@ -145,14 +159,75 @@ impl Profile {
         Ok(lock(&self.store).add_download(&entry)?)
     }
 
+    /// Lists a download that has started (state `running`) and returns its id. `size` is the
+    /// expected size in bytes (0: unknown).
+    pub fn begin_download(
+        &self,
+        url: String,
+        path: String,
+        file_name: String,
+        mime_type: String,
+        size: i64,
+    ) -> Result<i64, FfiError> {
+        if url.trim().is_empty() {
+            return Err(FfiError::InvalidInput { message: "the address is empty".into() });
+        }
+        let entry = StoredDownload {
+            id: 0,
+            url: url.trim().to_owned(),
+            path,
+            file_name,
+            mime_type,
+            size: size.max(0),
+            state: "running".into(),
+            finished: 0,
+        };
+        Ok(lock(&self.store).begin_download(&entry, now())?)
+    }
+
+    /// Changes a listed download: where it is saved, its size, its state (`running`, `paused`,
+    /// `complete`, `cancelled` or `failed`), the bytes received, the file with the resume data
+    /// of a paused one and the note. Ending it (any state but `running` and `paused`) stamps
+    /// the finish time. An unknown id is not an error.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_download(
+        &self,
+        id: i64,
+        path: String,
+        file_name: String,
+        mime_type: String,
+        size: i64,
+        received: i64,
+        state: String,
+        resume_path: String,
+        note: String,
+    ) -> Result<(), FfiError> {
+        if !matches!(state.as_str(), "running" | "paused" | "complete" | "cancelled" | "failed") {
+            return Err(FfiError::InvalidInput { message: format!("unknown download state: {state}") });
+        }
+        let entry = StoredDownload {
+            id,
+            url: String::new(),
+            path,
+            file_name,
+            mime_type,
+            size: size.max(0),
+            state,
+            finished: 0,
+        };
+        let progress = DownloadProgress { received: received.max(0), started: 0, resume_path };
+        Ok(lock(&self.store).update_download(id, &entry, &progress, &note, now())?)
+    }
+
     /// Removes a download from the list (not its file; an unknown id is not an error).
     pub fn remove_download(&self, id: i64) -> Result<(), FfiError> {
         Ok(lock(&self.store).remove_download(id)?)
     }
 
-    /// Empties the download list (the files stay).
+    /// Empties the download list of its ended entries (the files stay; running and paused
+    /// downloads stay listed).
     pub fn clear_downloads(&self) -> Result<(), FfiError> {
-        Ok(lock(&self.store).clear_downloads_before(i64::MAX)?)
+        Ok(lock(&self.store).clear_ended_downloads()?)
     }
 
     /// The Playlist: the videos of every list, each list in its order (newest first by

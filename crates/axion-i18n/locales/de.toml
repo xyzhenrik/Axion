@@ -2725,3 +2725,21 @@
 "iPhone toolbar shrinks after scrolling down" = "iPhone-Symbolleiste schrumpft nach Herunterscrollen um"
 "iPhone toolbar expands after scrolling up" = "iPhone-Symbolleiste erscheint nach Hochscrollen um"
 "iPhone toolbar stays expanded near the top" = "iPhone-Symbolleiste bleibt voll nahe dem Seitenanfang bis"
+
+# apple/Sources/AxionUI/DownloadsLogic.swift, DownloadsController.swift, DownloadNotifier.swift, DownloadsView.swift
+"{n} sec left" = "noch {n} Sek."
+"{h} hr {m} min left" = "noch {h} Std. {m} Min."
+"Paused" = "Pausiert"
+"Interrupted when Axion quit" = "Beim Beenden von Axion unterbrochen"
+"The page that made this file is gone" = "Die Seite, die diese Datei erzeugt hat, ist nicht mehr da"
+"Download Complete" = "Download abgeschlossen"
+"Download Failed" = "Download fehlgeschlagen"
+"File not found" = "Datei nicht gefunden"
+"Show in Finder" = "Im Finder zeigen"
+"Quick Look" = "Übersicht"
+"{n} active" = "{n} aktiv"
+
+# crates/axion-config/src/labels.rs
+"Download folder" = "Download-Ordner"
+"Open safe files after downloading" = "Sichere Dateien nach dem Download öffnen"
+"Notify when a download finishes" = "Benachrichtigen, wenn ein Download fertig ist"

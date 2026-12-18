@@ -64,6 +64,13 @@
                 .environment(\.localizer, session.localizer)
                 .preferredColorScheme(session.colorScheme)
             }
+            // A tapped download notification asks for the Downloads screen.
+            .onChange(of: browser.requestedPanel) {
+                if let requested = browser.requestedPanel {
+                    browser.requestedPanel = nil
+                    sheet = .quickAccess(requested)
+                }
+            }
             .onChange(of: scenePhase) {
                 switch scenePhase {
                 case .active:

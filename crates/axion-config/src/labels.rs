@@ -306,7 +306,15 @@ fn build() -> Vec<KeyLabel> {
         row("preferences.languages.spellcheck", "general", "", tr_mark("Check spelling")),
         row("network.navigation_timeout_seconds", "general", "", tr_mark("Stop waiting for a page after"))
             .range(0.0, 120.0, 5.0),
+        row("downloads.directory", "general", downloads, tr_mark("Download folder")),
         row("downloads.ask_where_to_save", "general", downloads, tr_mark("Ask where to save each file")),
+        row("downloads.open_safe_files", "general", downloads, tr_mark("Open safe files after downloading")),
+        row(
+            "downloads.notify_when_finished",
+            "general",
+            downloads,
+            tr_mark("Notify when a download finishes"),
+        ),
         row(
             "downloads.save_without_dialog",
             "general",

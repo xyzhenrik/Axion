@@ -69,3 +69,32 @@ helper makes pages that inspect `fetch.toString()` see a wrapped function.
 
 Totals are the desktop's counter (`shields.blocked_total` in the profile database); bandwidth and time
 saved are the desktop's estimates (50 KiB and 50 ms per blocked request).
+
+## Downloads
+
+Core: `crates/axion-store` (`downloads` table, migration 24) and `crates/axion-ffi` (`library.rs`:
+`downloads`, `beginDownload`, `updateDownload`, `clearDownloads`). Swift: `AxionUI/DownloadsController.swift`,
+`DownloadsLogic.swift`, `DownloadNotifier.swift`, `DownloadsView.swift`, `WebKitPageHost.swift`.
+
+| Key | Apple |
+|---|---|
+| `downloads.directory` | Mac: the folder (empty: Downloads). iOS and iPadOS: ignored, files go to `Documents/Downloads` (visible in the Files app) |
+| `downloads.ask_where_to_save` | Mac: a save panel for each file. iOS and iPadOS: ignored. Note: the shared default is on, so the Mac asks every time until it is switched off |
+| `downloads.save_without_dialog` | desktop only (hidden) |
+| `downloads.open_safe_files` | Mac: images, PDFs, text, audio and video open when done. Not on iOS |
+| `downloads.remove_list_items`, `downloads.list_limit` | applied when the list is read at launch ("on quit" = at the next start) |
+| `downloads.notify_when_finished` | new key (default on): local notification when a download finishes or fails |
+| `downloads.show_site_icons`, `downloads.drag_out`, `downloads.finish_watchdog_seconds` | not used |
+| `pdf.viewer = download` | PDFs are saved instead of shown |
+
+Differences that come from the platform:
+
+- **Pause** only keeps the bytes when the server and WebKit give resume data (`Accept-Ranges`, a
+  validator). Without them Resume starts over. `blob:` and `data:` downloads cannot be retried.
+- WebKit gives no per-download speed: the speed and the time left come from the bytes seen twice a
+  second and are smoothed.
+- A download stops when the app is quit; the list shows it as failed ("Interrupted when Axion quit")
+  and Retry starts it again (a paused one resumes). iOS may also suspend a backgrounded app: downloads
+  continue only while the system keeps the app running (no background `URLSession` yet).
+- The page's `window.open(blobUrl)` and downloads started by `createWebViewWith` pages are not caught
+  (the stand-in host opens no windows).

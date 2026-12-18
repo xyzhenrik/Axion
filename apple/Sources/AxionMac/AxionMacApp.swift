@@ -96,6 +96,7 @@ struct AxionMacApp: App {
             model.loadRecentSearches()
             // The Shields keys (level, lists, options) take effect at once.
             model.shields.settingsChanged()
+            model.downloadsController.reloadSettings()
         }
         _browser = State(initialValue: model)
         _settings = State(initialValue: settingsModel)

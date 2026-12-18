@@ -33,6 +33,8 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     private var audibleFrames: Set<String> = []
     /// Shields (nil: none, e.g. in tests).
     private let shields: ShieldsController?
+    /// The profile's downloads (nil: the page cannot download, e.g. in tests).
+    private let downloads: DownloadsController?
     /// Names the event the page-world helper reports failures with (new for every host).
     private let shieldsToken = "axion-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
     /// The isolated world of the Shields reporter.
@@ -57,8 +59,11 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
 
     /// `persistent: false` (the default) keeps no website data: the stand-in must not leave
     /// cookies or caches behind.
-    public init(persistent: Bool = false, shields: ShieldsController? = nil) {
+    public init(
+        persistent: Bool = false, shields: ShieldsController? = nil, downloads: DownloadsController? = nil
+    ) {
         self.shields = shields
+        self.downloads = downloads
         pageCounter = ShieldsPageCounter(maxHosts: shields?.settings.pageListMax ?? 64)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = persistent ? .default() : .nonPersistent()
@@ -73,6 +78,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         installMediaScript()
         webView.navigationDelegate = self
         shields?.register(self)
+        downloads?.attach(webView: webView)
         applyShields()
         #if os(macOS)
             webView.allowsMagnification = true
@@ -320,6 +326,12 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        // `<a download>`, "Download Linked File" and blob: / data: links the page made: saved,
+        // not shown. They bypass Shields' navigation rules (nothing is loaded into the tab).
+        if downloads != nil, navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
         guard let shields, let engine = shields.engine, navigationAction.targetFrame?.isMainFrame == true,
             let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https"
         else {
@@ -350,6 +362,39 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
             return
         }
         decisionHandler(.allow)
+    }
+
+    // MARK: Downloads
+
+    /// A response that is a file rather than a page (an attachment, a type WebKit cannot show,
+    /// a PDF while `pdf.viewer` says Download) becomes a download.
+    public func webView(
+        _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        guard let downloads else {
+            decisionHandler(.allow)
+            return
+        }
+        let response = navigationResponse.response
+        let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let save = DownloadDecision.shouldDownload(
+            mimeType: response.mimeType, contentDisposition: header,
+            canShowMIMEType: navigationResponse.canShowMIMEType, isMainFrame: navigationResponse.isForMainFrame,
+            pdfAsDownload: downloads.settings.pdfAsDownload)
+        decisionHandler(save ? .download : .allow)
+    }
+
+    public func webView(
+        _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+    ) {
+        downloads?.adopt(download, pageURL: webView.url)
+    }
+
+    public func webView(
+        _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+    ) {
+        downloads?.adopt(download, pageURL: webView.url)
     }
 
     // MARK: Media (the tab's speaker and Mute Tab)

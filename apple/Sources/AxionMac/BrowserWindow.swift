@@ -128,6 +128,13 @@ struct BrowserWindow: View {
             }
             .help(t("New Tab"))
         }
+        // Safari's downloads button: with a progress ring while files come in, from the first
+        // download on.
+        if !model.downloads.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                DownloadsToolbarButton(model: model)
+            }
+        }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             Button {

@@ -131,8 +131,8 @@ public final class BrowserModel {
     public var addressBar = AddressBarOptions()
     public private(set) var bookmarks: [Bookmark] = []
     public private(set) var history: [HistoryItem] = []
-    /// The download list (ended downloads), newest first.
-    public private(set) var downloads: [DownloadItem] = []
+    /// The download list (running, paused and ended downloads), newest first.
+    public var downloads: [DownloadItem] { downloadsController.items }
     /// The Playlist's videos.
     public private(set) var playlist: [PlaylistItem] = []
     /// The Reading List, newest first.
@@ -203,6 +203,9 @@ public final class BrowserModel {
     /// Shields of the profile (the same for every window of it): content blocker lists per site
     /// level, the page counters, the lifetime numbers.
     @ObservationIgnored public let shields: ShieldsController
+    /// The profile's downloads (the same for every window of it): the list with progress, and
+    /// what pause, resume, cancel and retry do.
+    @ObservationIgnored public let downloadsController: DownloadsController
     /// The search URL (`general.search_url`; `{}` is the query).
     public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
@@ -242,7 +245,11 @@ public final class BrowserModel {
         self.searchTemplate = searchTemplate
         let shields = ShieldsController.controller(for: profile)
         self.shields = shields
-        self.makeHost = makeHost ?? { WebKitPageHost(shields: shields) }
+        let downloads = DownloadsController.controller(for: profile)
+        downloadsController = downloads
+        self.makeHost = makeHost ?? { WebKitPageHost(shields: shields, downloads: downloads) }
+        downloads.onShowDownloads = { [weak self] in self?.requestedPanel = .downloads }
+        downloads.onError = { [weak self] message in self?.errorMessage = message }
         thumbnailFiles?.prune()
         // Only the real page hosts use Shields (tests bring their own hosts and stay offline).
         if makeHost == nil { shields.start() }
@@ -1011,7 +1018,7 @@ public final class BrowserModel {
         do {
             bookmarks = try profile.bookmarks()
             history = try profile.recentHistory(limit: 50)
-            downloads = try profile.downloads()
+            downloadsController.reload()
             playlist = try profile.playlist()
             readingList = try profile.readingList()
             loadRecentSearches()
@@ -1020,25 +1027,15 @@ public final class BrowserModel {
         }
     }
 
+    /// Removes an entry from the download list (a running one is cancelled first; a finished
+    /// download's file stays).
     public func removeDownload(_ download: DownloadItem) {
-        guard let profile else { return }
-        do {
-            try profile.removeDownload(id: download.id)
-            downloads = try profile.downloads()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        downloadsController.remove(download.id)
     }
 
-    /// Empties the download list (the files stay).
+    /// Empties the download list of its ended entries (the files stay).
     public func clearDownloads() {
-        guard let profile else { return }
-        do {
-            try profile.clearDownloads()
-            downloads = try profile.downloads()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        downloadsController.clearEnded()
     }
 
     public func removePlaylistItem(_ item: PlaylistItem) {
