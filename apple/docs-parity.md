@@ -340,3 +340,39 @@ there is no master password to set, change or confirm on Apple.
   another site).
 - A locked vault shows a key button, not a Face ID prompt: nothing asks for the user until they
   tap it.
+
+## Toolbar and its edit mode (macOS)
+
+The Mac toolbar follows the desktop's `[toolbar]` layout (`crates/axion-config/src/toolbar.rs`):
+`left` and `right` zones around the fixed Smart Search field, an entry being an item id or a list of
+ids (one capsule), `flexible_space` / `fixed_space`, and `always_show_downloads`. The same
+`config.toml` means the same toolbar on every platform. Swift side: `AxionKit/ToolbarLayout.swift`
+(a port of the Rust model: reorder, remove, add, capsules, drop targets), `ToolbarItemInfo.swift`
+(symbol, label, group, Mac support), `ToolbarRendering.swift` (what the toolbar draws, the drag
+payload), `AxionSettings.toolbarLayout()` (the core's `toolbar_json` / `set_toolbar_json`),
+`AxionUI/ToolbarModel.swift`, `ToolbarItemView.swift`, `ToolbarEditTray.swift`,
+`AxionMac/BrowserWindow.swift`. The look stays native: glass groups per capsule, `ToolbarSpacer`
+for spaces.
+
+Edit mode: "Customize Toolbar…" in the View menu and in every toolbar button's context menu (the
+desktop has no keymap action for it either). The real buttons wiggle (subtle rotation, still with
+Reduce Motion) and show red minus badges; a glass tray under the toolbar shows the whole layout as a
+row (left zone, the field, right zone) whose items drag to reorder (also across the field, into and
+out of capsules), with a context menu (Move Left/Right, Group with Neighbor, Hide Button), and the
+palette of every item not on the toolbar, grouped as on the desktop (click: added at the end of the
+right zone; drag: dropped where wanted; dropping a toolbar item on the palette removes it).
+"Reset to Default" and "Done" (or Esc). Every change is saved at once.
+
+| Item | Mac |
+|---|---|
+| sidebar, back, forward, home, reload, new_tab, share, copy_link, add_bookmark, bookmarks, history, reading_list, playlist, passwords, settings, fullscreen, mute, page_menu, flexible_space, fixed_space | yes |
+| shields | yes (the Shields panel as a popover) |
+| downloads | yes (progress ring; only while there are downloads, or `always_show_downloads`) |
+| tab_groups | partly: a menu with "New Tab Group" (no capsule with the shown group yet) |
+| private_window | opens a private tab (the Mac app has one window) |
+| extensions, tab_overview, reader, translate, zoom_in, zoom_out, print, find, screenshot, devtools, responsive_mode, new_window | gaps: WebKit hosts have no API for them yet (or the single-window scene); they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
+
+Not done: dragging inside the real toolbar (the tray's row is the drag surface; NSToolbar items
+do not take drops), the desktop's breathing outlines, the start page and sidebar share of "edit
+mode" (the start page already has its own editor sheet; sidebar sections are not reorderable
+on the Mac yet), and the iOS/iPadOS toolbars (they use their own layouts).

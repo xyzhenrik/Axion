@@ -30,6 +30,9 @@ struct AxionCommands: Commands {
             // No shortcut: the keymap has no action for it.
             Button(t("Website Settings")) { browser.showsWebsiteSettings = true }
                 .disabled(browser.websiteSettingsSite == nil)
+            // The desktop's "Customize Toolbar…" (it has no keymap action there either).
+            Button(t("Customize Toolbar…")) { browser.toolbar.beginEditing() }
+                .disabled(browser.toolbar.isEditing)
             Divider()
         }
         CommandMenu(t("History")) {

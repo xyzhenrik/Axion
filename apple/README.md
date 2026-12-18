@@ -146,12 +146,18 @@ never to content:
   private tabs are local to the app (no tab FFI yet); private tabs record no history. An empty
   `safeAreaBar` at the bottom gives the list its inset and the soft edge effect under the panel's
   rounded corners. `--hide-sidebar` starts with the sidebar hidden (`columnVisibility`).
-- **Toolbar**: real toolbar items in system glass groups: Back/Forward (`.navigation`), the Smart
-  Search field (`.principal`, its own glass capsule with `.sharedBackgroundVisibility(.hidden)` so
-  it is not glass on glass, Reload/Stop at its end as in Safari; while not editing the address is
-  elided in the middle, the field is at least 200 pt wide), Bookmark + New Tab, then a
-  `ToolbarSpacer(.fixed)` and Settings. The field's width follows the detail column (so the
-  toolbar never folds items into its overflow menu). Hover and press come from the system.
+- **Toolbar**: real toolbar items in system glass groups, driven by the core's `[toolbar]` layout (the
+  desktop's keys: zones, capsules, spaces, `always_show_downloads`; `AxionKit/ToolbarLayout.swift`,
+  `ToolbarModel`, `ToolbarItemView`). The default is the desktop's: Sidebar + Tab Groups, Back/Forward,
+  Home, a flexible space, Shields | the Smart Search field (`.principal`, its own glass capsule with
+  `.sharedBackgroundVisibility(.hidden)`, Reload/Stop at its end unless the layout has a Reload item;
+  while not editing the address is elided in the middle, at least 200 pt wide) | Share, New Tab (and
+  Downloads while there are some). The field's width follows the detail column (so the toolbar never
+  folds items into its overflow menu). Hover and press come from the system. **Customize Toolbar…**
+  (View menu, button context menus) is the desktop's edit mode: wiggling buttons with red minus
+  badges, a glass tray with the layout row (drag to reorder, across the field, into capsules) and
+  the palette of missing items, Reset to Default, Done; saved at once. Items WebKit cannot run yet
+  are listed in `docs-parity.md` (Toolbar).
 - **Tab bar**: `TabStrip` is a `safeAreaBar` at the top of the detail column (the start page
   scrolls under it with the soft edge effect) with the shown set's tabs. One
   `GlassEffectContainer` whose blend spacing (2) is below the capsules' gap (6), so they never

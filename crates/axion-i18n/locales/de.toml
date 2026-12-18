@@ -2918,3 +2918,8 @@
 "Set a device passcode to unlock private tabs." = "Lege einen Gerätecode fest, um private Tabs zu entsperren."
 "Unlock your private tabs." = "Private Tabs entsperren."
 "Show Normal Tabs" = "Normale Tabs zeigen"
+"Not available on the Mac yet" = "Auf dem Mac noch nicht verfügbar"
+"Move Left" = "Nach links"
+"Move Right" = "Nach rechts"
+"Group with Neighbor" = "Mit Nachbar gruppieren"
+"Remove {name}" = "{name} entfernen"

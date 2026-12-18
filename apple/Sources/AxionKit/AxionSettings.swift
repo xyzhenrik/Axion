@@ -37,6 +37,21 @@ public final class AxionSettings: @unchecked Sendable {
         try core { try settings.set(key: key, value: Self.settingValue(value)) }
     }
 
+    /// The `[toolbar]` layout (not a flat key, so it has its own accessors).
+    public func toolbarLayout() throws -> ToolbarLayout {
+        try ToolbarLayout(json: core { try settings.toolbarJson() })
+    }
+
+    /// The desktop's default toolbar, as the core has it (what "Reset to Default" restores).
+    public func defaultToolbarLayout() throws -> ToolbarLayout {
+        try ToolbarLayout(json: core { try settings.defaultToolbarJson() })
+    }
+
+    /// Sets the `[toolbar]` layout in memory (`save` writes it).
+    public func setToolbarLayout(_ layout: ToolbarLayout) throws {
+        try core { try settings.setToolbarJson(json: layout.json) }
+    }
+
     /// Puts `key` back to its default (in memory).
     public func reset(_ key: String) throws {
         try core { try settings.reset(key: key) }

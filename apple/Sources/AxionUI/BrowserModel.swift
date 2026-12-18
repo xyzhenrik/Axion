@@ -263,6 +263,9 @@ public final class BrowserModel {
     /// The start page's settings, wallpaper and top sites, shared by every start page tab of the
     /// window (`StartPage`).
     @ObservationIgnored public private(set) lazy var startPage = StartPageStore(profile: profile, shields: shields)
+    /// The Mac toolbar's layout (`[toolbar]` of `config.toml`, the desktop's keys) and its edit
+    /// mode.
+    @ObservationIgnored public private(set) lazy var toolbar = ToolbarModel(profile: profile)
     /// Shields of the profile (the same for every window of it): content blocker lists per site
     /// level, the page counters, the lifetime numbers.
     @ObservationIgnored public let shields: ShieldsController

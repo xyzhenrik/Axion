@@ -350,6 +350,31 @@ impl Settings {
         lock(&self.state).issues.clone()
     }
 
+    /// The `[toolbar]` layout as JSON (`left`, `right`, `always_show_downloads`; an entry is an
+    /// item id or a list of ids, a capsule). It is not a flat settings key, so it has its own
+    /// accessors; see `axion-config/src/toolbar.rs` for the model.
+    pub fn toolbar_json(&self) -> Result<String, FfiError> {
+        let state = lock(&self.state);
+        serde_json::to_string(&state.current.toolbar)
+            .map_err(|e| FfiError::InvalidInput { message: e.to_string() })
+    }
+
+    /// Sets the `[toolbar]` layout (in memory; [`Settings::save`] writes it) from the JSON
+    /// [`Settings::toolbar_json`] gives. Unknown ids and repeated items are dropped, as when
+    /// the file is read.
+    pub fn set_toolbar_json(&self, json: String) -> Result<(), FfiError> {
+        let toolbar: axion_config::Toolbar = serde_json::from_str(&json)
+            .map_err(|e| FfiError::InvalidInput { message: format!("toolbar layout: {e}") })?;
+        lock(&self.state).current.toolbar = toolbar;
+        Ok(())
+    }
+
+    /// The default `[toolbar]` layout as JSON (what "Reset to Default" restores).
+    pub fn default_toolbar_json(&self) -> Result<String, FfiError> {
+        serde_json::to_string(&axion_config::Toolbar::default())
+            .map_err(|e| FfiError::InvalidInput { message: e.to_string() })
+    }
+
     /// The app's shortcuts with this file's `[keymap]`.
     pub fn shortcuts(&self) -> Vec<ShortcutRecord> {
         shortcuts_for(&lock(&self.state).current.keymap)
@@ -375,6 +400,41 @@ mod tests {
 
     fn open(dir: &std::path::Path) -> Arc<Settings> {
         Settings::open(dir.to_string_lossy().into_owned()).expect("open")
+    }
+
+    #[test]
+    fn the_toolbar_layout_round_trips_through_json_and_the_file() {
+        let dir = temp("toolbar");
+        let settings = open(&dir);
+        let default = settings.toolbar_json().unwrap();
+        assert_eq!(default, settings.default_toolbar_json().unwrap());
+        assert!(default.contains("\"left\":[[\"sidebar\",\"tab_groups\"]"), "{default}");
+
+        let custom = r#"{"left":[["back","forward"],"nope","flexible_space"],"right":["share","share","new_tab"],"always_show_downloads":true}"#;
+        settings.set_toolbar_json(custom.into()).unwrap();
+        assert!(settings.has_changes());
+        settings.save().unwrap();
+        let text = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+        assert!(text.contains("[toolbar]"), "{text}");
+
+        let again = open(&dir);
+        let json: Value = serde_json::from_str(&again.toolbar_json().unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "left": [["back", "forward"], "flexible_space"],
+                "right": ["share", "new_tab"],
+                "always_show_downloads": true
+            })
+        );
+        assert!(again.set_toolbar_json("[1]".into()).is_err());
+
+        // Back to the default: the file has no toolbar any more.
+        again.set_toolbar_json(default).unwrap();
+        again.save().unwrap();
+        let text = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+        assert!(!text.contains("[toolbar]"), "{text}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

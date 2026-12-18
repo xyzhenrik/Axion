@@ -1,12 +1,14 @@
+import AppKit
 import AxionKit
 import AxionUI
 import SwiftUI
 
 /// The browser window, after Safari on macOS 26 ("Separate" tab layout): the system's floating
 /// glass sidebar with tabs and the library; a unified toolbar without a title whose items sit in
-/// glass groups (Back/Forward, the Smart Search field in its own glass capsule with Reload at
-/// its end, Bookmark and New Tab, Settings); the glass tab bar under it as a safe-area bar, so
-/// the start page scrolls under it with the soft scroll edge effect.
+/// glass groups and follow the core's `[toolbar]` layout (the desktop's keys, with its edit mode:
+/// "Customize Toolbar…"), the Smart Search field in its own glass capsule in the middle; the
+/// glass tab bar under it as a safe-area bar, so the start page scrolls under it with the soft
+/// scroll edge effect.
 struct BrowserWindow: View {
     let model: BrowserModel
     let openSettingsAtLaunch: Bool
@@ -30,7 +32,12 @@ struct BrowserWindow: View {
         } detail: {
             page
                 .safeAreaBar(edge: .top, spacing: 0) {
-                    TabStrip(model: model)
+                    VStack(spacing: 0) {
+                        if model.toolbar.isEditing {
+                            ToolbarEditTray(toolbar: model.toolbar)
+                        }
+                        TabStrip(model: model)
+                    }
                 }
                 .overlay(alignment: .top) {
                     if model.showsSuggestions {
@@ -61,7 +68,14 @@ struct BrowserWindow: View {
         // shows the Smart Search field instead, as Safari does.
         .navigationTitle(model.selectedTab?.displayTitle(t) ?? "Axion")
         .toolbar(removing: .title)
+        // The Sidebar item of `[toolbar]` replaces the system's toggle (the layout has it, or
+        // the user took it out).
+        .toolbar(removing: .sidebarToggle)
         .toolbar { toolbar }
+        .onAppear { model.toolbar.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.toolbar.refresh()
+        }
         .addBookmarkSheet(model)
         .sheet(
             isPresented: Binding(
@@ -98,69 +112,57 @@ struct BrowserWindow: View {
         min(max(detailWidth - 300, 200), 640)
     }
 
+    /// What the toolbar's buttons need from this window.
+    private var toolbarActions: ToolbarActions {
+        ToolbarActions(
+            openSettings: { openSettings() },
+            toggleSidebar: {
+                columns = columns == .detailOnly ? .all : .detailOnly
+            },
+            toggleFullScreen: { NSApp.keyWindow?.toggleFullScreen(nil) },
+            copyLink: { url in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            })
+    }
+
+    /// The toolbar is the core's `[toolbar]` layout (the desktop's keys): the left zone, the Smart
+    /// Search field in the middle, the right zone. Items the Mac cannot run stay in the file and
+    /// are skipped here.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button {
-                model.goBack()
-            } label: {
-                Label(t("Back"), systemImage: "chevron.backward")
-            }
-            .disabled(!model.canGoBack)
-            .help(t("Back"))
-            Button {
-                model.goForward()
-            } label: {
-                Label(t("Forward"), systemImage: "chevron.forward")
-            }
-            .disabled(!model.canGoForward)
-            .help(t("Forward"))
-        }
+        zone(.left, placement: .navigation)
         // The field is its own glass capsule; the item's shared glass background would put
         // glass on glass.
         ToolbarItem(placement: .principal) {
             AddressField(
-                model: model, width: addressWidth, style: .glass, showsReload: true,
+                model: model, width: addressWidth, style: .glass,
+                showsReload: !model.toolbar.layout.contains(.reload),
                 openSettings: { openSettings() })
         }
         .sharedBackgroundVisibility(.hidden)
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                model.beginAddBookmark()
-            } label: {
-                Label(t("Add Bookmark"), systemImage: model.isSelectedPageBookmarked ? "book.fill" : "book")
+        zone(.right, placement: .primaryAction)
+    }
+
+    /// One zone: a glass group per entry (a capsule of several items, or one button), the
+    /// spaces as toolbar spacers (in edit mode as dashed placeholders, so they can be removed).
+    @ToolbarContentBuilder
+    private func zone(_ zone: ToolbarZone, placement: ToolbarItemPlacement) -> some ToolbarContent {
+        let editing = model.toolbar.isEditing
+        ForEach(
+            model.toolbar.layout.rendered(zone, showsDownloads: !model.downloads.isEmpty, editing: editing)
+        ) { entry in
+            if entry.isSpace && !editing {
+                ToolbarSpacer(entry.isFlexibleSpace ? .flexible : .fixed, placement: placement)
             }
-            .disabled(!model.canAddBookmark)
-            .help(t("Add Bookmark"))
-            Button {
-                model.addSelectedToReadingList()
-            } label: {
-                Label(t("Add to Reading List"), systemImage: "eyeglasses")
+            if !entry.isSpace || editing {
+                ToolbarItemGroup(placement: placement) {
+                    ForEach(entry.cells) { cell in
+                        ToolbarItemView(
+                            item: cell.item, slot: cell.slot, model: model, actions: toolbarActions)
+                    }
+                }
             }
-            .disabled(!model.canAddSelectedToReadingList)
-            .help(t("Add to Reading List"))
-            Button {
-                model.newTab()
-            } label: {
-                Label(t("New Tab"), systemImage: "plus")
-            }
-            .help(t("New Tab"))
-        }
-        // Safari's downloads button: with a progress ring while files come in, from the first
-        // download on.
-        if !model.downloads.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
-                DownloadsToolbarButton(model: model)
-            }
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                openSettings()
-            } label: {
-                Label(t("Settings"), systemImage: "gearshape")
-            }
-            .help(t("Settings"))
         }
     }
 }
