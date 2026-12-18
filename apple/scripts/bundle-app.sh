@@ -17,6 +17,11 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/AxionMac"
 cp "$apple/Support/Info.plist" "$app/Contents/Info.plist"
+# SwiftPM resource bundles (the start page's wallpapers are in Axion_AxionUI.bundle); the app
+# looks for them in Contents/Resources (StartWallpaperFiles).
+for resources in "$(dirname "$bin")"/*.bundle; do
+    [ -e "$resources" ] && cp -R "$resources" "$app/Contents/Resources/"
+done
 
 # Ad-hoc signature: enough to launch on the CI runner and on the developer's own Mac.
 codesign --force --sign - --timestamp=none "$app"

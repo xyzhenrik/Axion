@@ -168,6 +168,9 @@ public final class BrowserModel {
     }
 
     public let profile: AxionProfile?
+    /// The start page's settings, wallpaper and top sites, shared by every start page tab of the
+    /// window (`StartPage`).
+    @ObservationIgnored public private(set) lazy var startPage = StartPageStore(profile: profile)
     /// The search URL (`general.search_url`; `{}` is the query).
     public var searchTemplate: String
     @ObservationIgnored private var hosts: [UUID: any PageHost] = [:]
