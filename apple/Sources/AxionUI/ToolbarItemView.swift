@@ -7,11 +7,15 @@ public struct ToolbarActions {
     public var toggleSidebar: () -> Void
     public var toggleFullScreen: () -> Void
     public var copyLink: (URL) -> Void
+    /// Opens another browser window (its own tabs).
+    public var newWindow: () -> Void
 
     public init(
         openSettings: @escaping () -> Void, toggleSidebar: @escaping () -> Void,
-        toggleFullScreen: @escaping () -> Void, copyLink: @escaping (URL) -> Void
+        toggleFullScreen: @escaping () -> Void, copyLink: @escaping (URL) -> Void,
+        newWindow: @escaping () -> Void = {}
     ) {
+        self.newWindow = newWindow
         self.openSettings = openSettings
         self.toggleSidebar = toggleSidebar
         self.toggleFullScreen = toggleFullScreen
@@ -106,6 +110,13 @@ public struct ToolbarItemView: View {
                     if let url = pageURL { actions.copyLink(url) }
                 }, disabled: pageURL == nil)
         case .settings: return Plain(run: actions.openSettings)
+        case .zoomIn: return Plain(run: { model.tools.zoomIn() }, disabled: !model.tools.canZoomIn)
+        case .zoomOut: return Plain(run: { model.tools.zoomOut() }, disabled: !model.tools.canZoomOut)
+        case .print: return Plain(run: { model.tools.printPage() }, disabled: !model.tools.hasPage)
+        case .find: return Plain(run: { model.tools.beginFind() }, disabled: !model.tools.hasPage)
+        case .screenshot: return Plain(run: { model.tools.screenshot() }, disabled: !model.tools.hasPage)
+        case .devtools: return Plain(run: { model.tools.toggleInspector() })
+        case .newWindow: return Plain(run: actions.newWindow)
         case .fullscreen: return Plain(run: actions.toggleFullScreen)
         case .mute:
             let muted = model.selectedTab?.page.isMuted == true
@@ -140,6 +151,7 @@ public struct ToolbarItemView: View {
         case .share: shareButton
         case .pageMenu: pageMenu
         case .tabGroups: tabGroupsMenu
+        case .reader: readerButton
         default: EmptyView()
         }
     }
@@ -189,20 +201,79 @@ public struct ToolbarItemView: View {
                 .disabled(!model.canAddSelectedToPlaylist)
             Button(t("Website Settings")) { model.showsWebsiteSettings = true }
                 .disabled(model.websiteSettingsSite == nil)
+            Divider()
+            PageToolsMenuItems(tools: model.tools)
         } label: {
             Label(t(info.label), systemImage: info.symbol)
         }
         .help(t(info.label))
     }
 
+    /// Reader: a click shows or hides the article; the menu has the Aa choices.
+    private var readerButton: some View {
+        let info = item.info
+        let tools = model.tools
+        let active = tools.readerState.active
+        return Menu {
+            Button(active ? t("Hide Reader") : t("Show Reader")) { tools.toggleReader() }
+                .disabled(!tools.canToggleReader)
+            Divider()
+            ReaderLookMenu(tools: tools)
+        } label: {
+            Label(t(info.label), systemImage: active ? "doc.text.fill" : info.symbol)
+        } primaryAction: {
+            tools.toggleReader()
+        }
+        .disabled(!tools.canToggleReader)
+        .help(t(info.label))
+    }
+
+    /// The capsule of the shown tab group (its glyph in the group's colour and its name), or the
+    /// plain glyph while no group is shown; the menu switches between the groups and makes one.
     private var tabGroupsMenu: some View {
         let info = item.info
+        let capsule = TabGroupsCapsule.make(
+            shownSet: model.shownSet, groups: model.groups, untitled: t("Untitled Group"))
         return Menu {
             Button(t("New Tab Group")) { model.newGroup(name: "") }
+            Button(t("Show All Tabs")) { model.show(.normal) }
+                .disabled(model.shownSet == .normal)
+            if !model.groups.isEmpty {
+                Divider()
+                ForEach(model.groups) { group in
+                    Button {
+                        model.show(.group(group.id))
+                    } label: {
+                        Label(
+                            group.name.isEmpty ? t("Untitled Group") : group.name,
+                            systemImage: group.id == capsule.groupID ? "checkmark" : "square.grid.2x2")
+                    }
+                }
+            }
+            if let id = capsule.groupID {
+                Divider()
+                Button(t("Ungroup Tabs")) { model.ungroup(id) }
+                Button(t("Close Group")) { model.closeGroup(id) }
+            }
         } label: {
-            Label(t(info.label), systemImage: info.symbol)
+            tabGroupsLabel(capsule, info: info)
         }
         .help(t(info.label))
+    }
+
+    @ViewBuilder
+    private func tabGroupsLabel(_ capsule: TabGroupsCapsule, info: ToolbarItemInfo) -> some View {
+        if let title = capsule.title {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: "square.grid.2x2")
+                    .foregroundStyle(capsule.color?.swatch ?? Color.accentColor)
+            }
+            .labelStyle(.titleAndIcon)
+        } else {
+            Label(t(info.label), systemImage: info.symbol)
+        }
     }
 }
 

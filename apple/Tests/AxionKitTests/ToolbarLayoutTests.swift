@@ -43,10 +43,13 @@ final class ToolbarLayoutTests: XCTestCase {
     }
 
     func testTheMacRunsTheCoreItemsAndSkipsWhatNeedsAnEngineFeature() {
-        for item in [ToolbarItemID.back, .forward, .home, .reload, .shields, .downloads, .share, .newTab, .sidebar, .settings] {
+        for item in [
+            ToolbarItemID.back, .forward, .home, .reload, .shields, .downloads, .share, .newTab, .sidebar, .settings,
+            .reader, .zoomIn, .zoomOut, .print, .find, .screenshot, .devtools, .newWindow,
+        ] {
             XCTAssertTrue(item.isAvailableOnMac, "\(item)")
         }
-        for item in [ToolbarItemID.extensions, .reader, .translate, .print, .find, .zoomIn, .devtools] {
+        for item in [ToolbarItemID.extensions, .translate, .tabOverview, .responsiveMode] {
             XCTAssertFalse(item.isAvailableOnMac, "\(item)")
         }
     }
@@ -282,8 +285,9 @@ final class ToolbarLayoutTests: XCTestCase {
         let labels = standard.map { $0.label }
         XCTAssertTrue(labels.contains("Copy Link") && labels.contains("Flexible Space"))
         XCTAssertFalse(labels.contains("Back/Forward") || labels.contains("Home"))
-        // Not on the Mac: not offered.
-        XCTAssertFalse(labels.contains("Print") || labels.contains("Reader"))
+        // The page tools are on the Mac; what is still a gap is not offered.
+        XCTAssertTrue(labels.contains("Print") && labels.contains("Reader") && labels.contains("Find on Page"))
+        XCTAssertFalse(labels.contains("Translate") || labels.contains("Responsive Design Mode"))
         let order = ToolbarPaletteGroup.allCases
         let ranks = standard.map { order.firstIndex(of: $0.group) ?? 0 }
         XCTAssertEqual(ranks, ranks.sorted(), "grouped in the palette's order")

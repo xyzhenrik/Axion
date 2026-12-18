@@ -228,6 +228,85 @@ public final class SettingsModel {
         removedKeys = store.removedKeys
     }
 
+    // MARK: Recording a shortcut
+
+    /// The action whose new shortcut is being recorded (its row waits for a key).
+    public private(set) var recordingAction: String? = nil
+    /// Why the last key was refused, or whose shortcut it took over.
+    public private(set) var shortcutNotice: ShortcutNotice? = nil
+
+    /// What the Keyboard settings tell after a key.
+    public enum ShortcutNotice: Equatable, Sendable {
+        /// The core's own words (already translated) for a chord that cannot be bound.
+        case refused(String)
+        /// The chord was another action's; that action has none now (its English name).
+        case tookOver(String)
+    }
+
+    public func beginRecording(_ action: String) {
+        recordingAction = action
+        shortcutNotice = nil
+    }
+
+    public func endRecording() {
+        recordingAction = nil
+    }
+
+    /// A key went down while a shortcut is recorded. True: the key was used (the row listens
+    /// until a chord is bound, Escape or Delete ends it).
+    @discardableResult
+    public func recordKey(key: String, command: Bool, option: Bool, control: Bool, shift: Bool) -> Bool {
+        guard let action = recordingAction, let store else { return false }
+        do {
+            switch try store.captureShortcut(
+                action: action, key: key, command: command, option: option, control: control, shift: shift)
+            {
+            case .cancel:
+                endRecording()
+            case .clear:
+                try store.clearShortcut(action: action)
+                finishRecording(store)
+            case .refused(let message):
+                shortcutNotice = .refused(message)
+            case .bind(let chord):
+                var notice: ShortcutNotice? = nil
+                if let other = store.shortcutConflict(action: action, chord: chord) {
+                    // The chord moves: the other action loses it (two actions never share one).
+                    try store.clearShortcut(action: other)
+                    notice = .tookOver(shortcuts.first { $0.action == other }.map { $0.name } ?? other)
+                }
+                try store.setShortcut(action: action, chord: chord)
+                finishRecording(store)
+                shortcutNotice = notice
+            }
+        } catch {
+            lastError = error.localizedDescription
+            try? store.reload()
+            endRecording()
+        }
+        return true
+    }
+
+    private func finishRecording(_ store: AxionSettings) {
+        do {
+            try store.save()
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+        shortcutNotice = nil
+        recordingAction = nil
+        refresh()
+        onChange?()
+    }
+
+    /// Puts the Mac default of `action` back.
+    public func resetShortcut(_ action: String) {
+        guard let store else { return }
+        store.resetShortcut(action: action)
+        finishRecording(store)
+    }
+
     // MARK: Shortcuts
 
     /// The shortcut of `action` (`new_tab`).

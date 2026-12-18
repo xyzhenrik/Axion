@@ -14,6 +14,7 @@ struct BrowserWindow: View {
     let openSettingsAtLaunch: Bool
     @Environment(\.localizer) private var t
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var columns: NavigationSplitViewVisibility
     /// The detail column's width; the address field is sized from it so the toolbar never has
     /// to move items into its overflow menu.
@@ -37,6 +38,10 @@ struct BrowserWindow: View {
                             ToolbarEditTray(toolbar: model.toolbar)
                         }
                         TabStrip(model: model)
+                        if model.tools.showsFindBar {
+                            FindBar(tools: model.tools)
+                                .axionPopoverTransition()
+                        }
                     }
                 }
                 .overlay(alignment: .top) {
@@ -54,6 +59,11 @@ struct BrowserWindow: View {
                             .padding(12)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    PageToolsNotice(tools: model.tools)
+                        .padding(.bottom, model.errorMessage == nil ? 0 : 64)
+                }
+                .axionAnimation(.popover, value: model.tools.showsFindBar)
                 .popupNotice(model)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
@@ -62,6 +72,10 @@ struct BrowserWindow: View {
                 }
         }
         .frame(minWidth: 520, minHeight: 360)
+        // The menu bar's commands act on this window's browser while it has the focus.
+        .focusedSceneValue(\.browserModel, model)
+        // The Find bar belongs to the page it was opened on.
+        .onChange(of: model.selectedTabID) { model.tools.closeFind() }
         // Covers the private tabs while they are locked (Touch ID or password) or the app is inactive.
         .privateTabLock(model)
         // The window keeps its title (Window menu, Mission Control, VoiceOver); the toolbar
@@ -123,7 +137,8 @@ struct BrowserWindow: View {
             copyLink: { url in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(url.absoluteString, forType: .string)
-            })
+            },
+            newWindow: { openWindow(id: MacWindowID.extra, value: UUID()) })
     }
 
     /// The toolbar is the core's `[toolbar]` layout (the desktop's keys): the left zone, the Smart

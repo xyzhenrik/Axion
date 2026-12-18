@@ -182,25 +182,40 @@ private struct SettingsBox: View {
     }
 }
 
-/// The app's keyboard shortcuts from the core's keymap (Settings › Keyboard lists them; they are
-/// changed in `config.toml`'s `[keymap]` for now).
+/// The app's keyboard shortcuts from the core's keymap (Settings › Keyboard). On the Mac a click
+/// on a shortcut records a new one (saved to `config.toml`'s `[keymap]`, as the desktop's
+/// recorder does); the other platforms list them.
 private struct ShortcutList: View {
     let model: SettingsModel
     @Environment(\.localizer) private var t
 
     var body: some View {
+        #if os(macOS)
+            if let notice = model.shortcutNotice {
+                Section { ShortcutNoticeRow(notice: notice) }
+            }
+        #endif
         ForEach(Array(model.shortcutGroups.enumerated()), id: \.offset) { _, group in
             Section(t(group.title)) {
                 ForEach(group.shortcuts) { shortcut in
-                    LabeledContent(shortcut.title(t)) {
-                        Text(shortcut.chord?.symbols ?? "-")
-                            .monospaced()
-                            .foregroundStyle(.secondary)
-                    }
-                    .help(shortcut.action)
+                    row(shortcut)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func row(_ shortcut: Shortcut) -> some View {
+        #if os(macOS)
+            ShortcutRow(model: model, shortcut: shortcut)
+        #else
+            LabeledContent(shortcut.title(t)) {
+                Text(shortcut.chord?.symbols ?? "-")
+                    .monospaced()
+                    .foregroundStyle(.secondary)
+            }
+            .help(shortcut.action)
+        #endif
     }
 }
 

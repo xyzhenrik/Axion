@@ -153,12 +153,17 @@ public struct AppleSettings: Equatable, Sendable {
     /// configuration, so it is read when a tab's web view is made: open tabs keep theirs).
     public var requiresUserActionForPlayback: Bool { autoplay == .block }
 
+    /// `WKWebView.pageZoom` for a zoom in percent: the text size scales the page on top of the
+    /// zoom (16 is the normal size).
+    public func pageScale(zoomPercent: Double) -> Double {
+        min(max(zoomPercent / 100 * (textSize / 16), 0.25), 5)
+    }
+
     /// The values a page gets: the settings, with the site's own choices on top.
     public func policy(for site: SiteOverrides?) -> PagePolicy {
         let overrides = site ?? SiteOverrides()
         let zoom = remembersZoomPerSite ? (overrides.zoomPercent ?? zoomDefaultPercent) : zoomDefaultPercent
-        // The text size scales the page on top of the zoom (16 is the normal size).
-        let scale = min(max(zoom / 100 * (textSize / 16), 0.25), 5)
+        let scale = pageScale(zoomPercent: zoom)
         func decision(_ kind: SitePermissionKind, _ fallback: PermissionDefault) -> PermissionDecision {
             switch overrides.permissions[kind] {
             case true?: return .allow

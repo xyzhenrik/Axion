@@ -14,6 +14,7 @@ struct AxionMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var browser: BrowserModel
     @State private var settings: SettingsModel
+    @State private var windows: MacWindows
     /// The interface language: `--lang`, else Settings > Language (read again after a change).
     private var localizer: Localizer {
         Self.resolveLocalizer(options, settings)
@@ -112,8 +113,14 @@ struct AxionMacApp: App {
             // The web views follow the settings that are not Shields': text size, JavaScript,
             // images, cookies, pop-ups, permissions, gestures, keyword search...
             model.appleSettingsChanged()
+            AppContext.windows?.settingsChanged()
             AppContext.localizer = Self.resolveLocalizer(options, settingsModel)
         }
+        let extraWindows = MacWindows(
+            profile: profile, openError: openError, settings: settingsModel, vault: vault, autofill: autofill,
+            keeper: keeper)
+        AppContext.windows = extraWindows
+        _windows = State(initialValue: extraWindows)
         _browser = State(initialValue: model)
         _settings = State(initialValue: settingsModel)
         AppContext.browser = model
@@ -130,7 +137,7 @@ struct AxionMacApp: App {
     }
 
     var body: some Scene {
-        Window("Axion", id: "browser") {
+        Window("Axion", id: MacWindowID.first) {
             BrowserWindow(
                 model: browser, openSettingsAtLaunch: options.openSettings, showsSidebar: !options.hideSidebar
             )
@@ -142,8 +149,20 @@ struct AxionMacApp: App {
         // takes its place).
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
-            AxionCommands(browser: browser, settings: settings, t: localizer)
+            AxionCommands(fallback: browser, settings: settings, t: localizer)
         }
+
+        // File > New Window: more windows, each with its own tabs over the same profile. They
+        // are not brought back by the system's window restoration (the first window restores the
+        // saved session, which holds every window's tabs).
+        WindowGroup("Axion", id: MacWindowID.extra, for: UUID.self) { _ in
+            ExtraBrowserWindow(
+                windows: windows, localizer: localizer,
+                accent: AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue))
+        }
+        .defaultSize(width: 1280, height: 820)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .restorationBehavior(.disabled)
 
         Settings {
             SettingsRootView(model: settings)

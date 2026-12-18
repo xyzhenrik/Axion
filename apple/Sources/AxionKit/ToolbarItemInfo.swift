@@ -36,8 +36,9 @@ extension ToolbarItemID {
     /// file is shared with the desktop) and are drawn dimmed in the editor.
     public var isAvailableOnMac: Bool {
         switch self {
-        case .extensions, .tabOverview, .reader, .translate, .zoomOut, .zoomIn, .print, .screenshot,
-            .find, .newWindow, .devtools, .responsiveMode:
+        // Left: extensions (WebKit has no extension host for these), the tab grid, translation and
+        // responsive design mode (docs-parity.md has a work package for each).
+        case .extensions, .tabOverview, .translate, .responsiveMode:
             return false
         default:
             return true

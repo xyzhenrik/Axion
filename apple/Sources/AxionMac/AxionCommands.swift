@@ -8,13 +8,32 @@ import SwiftUI
 /// Minimize, Full Screen) keep their macOS defaults.
 @MainActor
 struct AxionCommands: Commands {
-    let browser: BrowserModel
+    /// The first window's browser: the commands' target while no window has the focus.
+    let fallback: BrowserModel
     let settings: SettingsModel
     let t: Localizer
+    @FocusedValue(\.browserModel) private var focused
+    @Environment(\.openWindow) private var openWindow
+
+    /// The focused window's browser (the commands act on it).
+    private var browser: BrowserModel { focused ?? fallback }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             item(t("New Tab"), "new_tab") { browser.newTab() }
+            item(t("New Private Tab"), "new_private_tab") { browser.newPrivateTab() }
+            item(t("New Window"), "new_window") { openWindow(id: MacWindowID.extra, value: UUID()) }
+        }
+        CommandGroup(replacing: .printItem) {
+            item(t("Print…"), "print", enabled: browser.tools.hasPage) { browser.tools.printPage() }
+        }
+        CommandGroup(after: .textEditing) {
+            Divider()
+            item(t("Find on Page"), "find", enabled: browser.tools.hasPage) { browser.tools.beginFind() }
+            item(t("Find Next"), "find_next", enabled: browser.tools.hasPage) { browser.tools.findNext() }
+            item(t("Find Previous"), "find_previous", enabled: browser.tools.hasPage) {
+                browser.tools.findNext(backwards: true)
+            }
         }
         // Replaces the window's Close (Command-W): as in Safari, Command-W closes the tab.
         CommandGroup(replacing: .saveItem) {
@@ -33,6 +52,17 @@ struct AxionCommands: Commands {
             // The desktop's "Customize Toolbar…" (it has no keymap action there either).
             Button(t("Customize Toolbar…")) { browser.toolbar.beginEditing() }
                 .disabled(browser.toolbar.isEditing)
+            Divider()
+            item(t("Zoom In"), "zoom_in", enabled: browser.tools.canZoomIn) { browser.tools.zoomIn() }
+            item(t("Zoom Out"), "zoom_out", enabled: browser.tools.canZoomOut) { browser.tools.zoomOut() }
+            item(t("Actual Size"), "zoom_reset", enabled: browser.tools.hasPage) { browser.tools.resetZoom() }
+            Divider()
+            item(
+                browser.tools.readerState.active ? t("Hide Reader") : t("Show Reader"), "toggle_reader",
+                enabled: browser.tools.canToggleReader
+            ) { browser.tools.toggleReader() }
+            item(t("Screenshot"), "screenshot", enabled: browser.tools.hasPage) { browser.tools.screenshot() }
+            item(t("Toggle Web Inspector"), "devtools") { browser.tools.toggleInspector() }
             Divider()
         }
         CommandMenu(t("History")) {

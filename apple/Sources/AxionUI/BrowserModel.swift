@@ -266,6 +266,9 @@ public final class BrowserModel {
     /// The Mac toolbar's layout (`[toolbar]` of `config.toml`, the desktop's keys) and its edit
     /// mode.
     @ObservationIgnored public private(set) lazy var toolbar = ToolbarModel(profile: profile)
+    /// The page tools of this window (zoom, Find on Page, print, screenshot, Reader view, the
+    /// web inspector).
+    @ObservationIgnored public private(set) lazy var tools = PageToolsModel(browser: self, profile: profile)
     /// Shields of the profile (the same for every window of it): content blocker lists per site
     /// level, the page counters, the lifetime numbers.
     @ObservationIgnored public let shields: ShieldsController
@@ -491,6 +494,7 @@ public final class BrowserModel {
         host.stopLoading()
         (host as? any PageUIHost)?.tearDown()
         hosts[id] = nil
+        if host is any PageToolsHost { tools.forget(tab: id) }
     }
 
     public func close(_ id: UUID) {
@@ -803,6 +807,7 @@ public final class BrowserModel {
             web.autofill = autofill
         }
         if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
+        if let toolsHost = created as? any PageToolsHost { tools.attach(toolsHost, tab: id) }
         if let ui = created as? any PageUIHost {
             ui.onCloseRequest = { [weak self] in self?.close(id) }
             ui.onOpenInNewTab = { [weak self] url, background in

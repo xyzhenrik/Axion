@@ -85,6 +85,82 @@ public final class AxionSettings: @unchecked Sendable {
         settings.shortcuts().map(Shortcut.init(record:))
     }
 
+    // MARK: Reader view
+
+    /// The script to inject into top-level documents (the core's `reader.js` with the
+    /// `reader.*` limits filled in).
+    public func readerPageScript() -> String {
+        settings.readerPageScript()
+    }
+
+    /// The look `reader.*` describes.
+    public func readerLook() -> ReaderLook {
+        let record = settings.readerLook()
+        return ReaderLook(
+            font: record.font, size: record.size, lineHeight: record.lineHeight, width: record.width,
+            theme: record.theme)
+    }
+
+    /// Swaps the page for its article (`dark`: the app is dark, for the Automatic theme;
+    /// `readLabel`: the reading time's text with `{n}` for the minutes).
+    public func readerEnterScript(look: ReaderLook, dark: Bool, readLabel: String) throws -> String {
+        try core { try settings.readerEnterScript(look: Self.record(look), dark: dark, readLabel: readLabel) }
+    }
+
+    /// Changes the look of the open Reader view.
+    public func readerApplyScript(look: ReaderLook, dark: Bool, readLabel: String) throws -> String {
+        try core { try settings.readerApplyScript(look: Self.record(look), dark: dark, readLabel: readLabel) }
+    }
+
+    private static func record(_ look: ReaderLook) -> ReaderLookRecord {
+        ReaderLookRecord(
+            font: look.font, size: look.size, lineHeight: look.lineHeight, width: look.width, theme: look.theme)
+    }
+
+    // MARK: Shortcut recording
+
+    /// What a key event does to a shortcut being recorded (the core's rules).
+    public func captureShortcut(
+        action: String, key: String, command: Bool, option: Bool, control: Bool, shift: Bool
+    ) throws -> ShortcutCaptureResult {
+        let result = try core {
+            try AxionFFI.captureShortcut(
+                action: action, key: key, command: command, option: option, control: control, shift: shift)
+        }
+        switch result {
+        case .cancel: return .cancel
+        case .clear: return .clear
+        case .bind(let chord): return .bind(KeyChord(record: chord))
+        case .refused(let message): return .refused(message)
+        }
+    }
+
+    /// The action that already has this chord (nil: free, or it is `action`'s own).
+    public func shortcutConflict(action: String, chord: KeyChord) -> String? {
+        settings.shortcutConflict(
+            action: action, key: chord.key, command: chord.command, option: chord.option,
+            control: chord.control, shift: chord.shift)
+    }
+
+    /// Gives `action` the chord (in memory; `save` writes it).
+    public func setShortcut(action: String, chord: KeyChord) throws {
+        try core {
+            try settings.setShortcut(
+                action: action, key: chord.key, command: chord.command, option: chord.option,
+                control: chord.control, shift: chord.shift)
+        }
+    }
+
+    /// Takes the shortcut of `action` away.
+    public func clearShortcut(action: String) throws {
+        try core { try settings.clearShortcut(action: action) }
+    }
+
+    /// Puts the Mac default of `action` back.
+    public func resetShortcut(action: String) {
+        settings.resetShortcut(action: action)
+    }
+
     static func schemaValue(_ value: SettingValue) throws -> SchemaValue {
         switch value {
         case .bool(let value): return .bool(value)
@@ -104,6 +180,47 @@ public final class AxionSettings: @unchecked Sendable {
         case .list, .map, .null: return .json(json: value.jsonText)
         }
     }
+}
+
+/// What the Reader script told (`reader.js`, through the core's protocol parser).
+public struct ReaderMessage: Equatable, Sendable {
+    /// `true`: a check of the page (`readable` says whether it has an article); `false`: Reader
+    /// view opened or closed.
+    public let isProbe: Bool
+    public let readable: Bool
+    public let active: Bool
+
+    public init(isProbe: Bool, readable: Bool, active: Bool) {
+        self.isProbe = isProbe
+        self.readable = readable
+        self.active = active
+    }
+
+    /// Parses a message of the page (nil for any other text).
+    public static func parse(_ text: String) -> ReaderMessage? {
+        guard let record = readerParseMessage(text: text) else { return nil }
+        return ReaderMessage(isProbe: record.kind == "probe", readable: record.readable, active: record.active)
+    }
+}
+
+/// The scripts that need no settings.
+public enum ReaderScripts {
+    /// Brings the original page back.
+    public static var exit: String { readerExitScript() }
+    /// Asks the page to check for an article again.
+    public static var probe: String { readerProbeScript() }
+}
+
+/// What a key event did to a shortcut being recorded.
+public enum ShortcutCaptureResult: Equatable, Sendable {
+    /// Esc: the binding stays as it was.
+    case cancel
+    /// Backspace or Delete alone: the action gets no shortcut.
+    case clear
+    /// The chord can be the new binding.
+    case bind(KeyChord)
+    /// The chord cannot be bound (the message says why); recording goes on.
+    case refused(String)
 }
 
 /// A key and its modifiers in the Mac form (Command, Option, Control, Shift).

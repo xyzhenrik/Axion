@@ -10,6 +10,8 @@ enum AppContext {
     static var settings: SettingsModel?
     /// Saves the browser window's tabs for session restore.
     static var session: SessionKeeper?
+    /// The windows made after the first one (File > New Window).
+    static var windows: MacWindows?
     /// The interface language; the page host's own strings (menus, questions) follow it.
     static var localizer = Localizer(language: "en") {
         didSet { WebKitPageHost.localizer = localizer }

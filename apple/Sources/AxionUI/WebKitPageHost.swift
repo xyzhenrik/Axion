@@ -53,7 +53,7 @@ import WebKit
 public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, AutofillHost,
     WKNavigationDelegate, WKUIDelegate
 {
-    private let webView: AxionWKWebView
+    let webView: AxionWKWebView
     /// The page's JavaScript dialogs.
     public let dialogs = PageDialogCenter()
     public var onCloseRequest: (() -> Void)?
@@ -77,6 +77,16 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     public var autofill: AutofillController? {
         didSet { installMediaScript() }
     }
+    /// The isolated world of the Reader script and its message handler.
+    let readerWorld = WKContentWorld.world(name: "axion-reader")
+    /// Reader view's scripts (nil: the tab has no Reader view). Set before the first page.
+    public var reader: ReaderController? {
+        didSet { installMediaScript() }
+    }
+    /// The Reader script reported (`PageToolsHost`).
+    public var onReaderMessage: ((ReaderMessage) -> Void)?
+    /// A zoom for this tab alone (`PageToolsHost.setZoomPercent`).
+    var zoomOverride: Double?
     /// The id the autofill knows this tab by.
     public var autofillTab = ""
     /// The tab is muted (the media script's flag in every frame and in new documents).
@@ -166,6 +176,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         }
         contentController.add(
             AutofillMessageProxy(host: self), contentWorld: autofillWorld, name: AutofillController.handlerName)
+        contentController.add(
+            ReaderMessageProxy(host: self), contentWorld: readerWorld, name: ReaderController.handlerName)
         installMediaScript()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -397,6 +409,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         dialogs.cancelAll()
         shieldsSession?.didCommit()
         applyPageValues()
+        // The new document is not known to have an article until its script says so.
+        onReaderMessage?(ReaderMessage(isProbe: true, readable: false, active: false))
         publish(finished: false)
     }
 
@@ -560,7 +574,9 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     private func applyPageValues() {
         guard appearance != nil else { return }
         let policy = appearance?.policy(for: webView.url) ?? pagePolicy
-        if abs(webView.pageZoom - policy.pageZoom) > 0.001 { webView.pageZoom = policy.pageZoom }
+        var scale = policy.pageZoom
+        if let zoomOverride, let settings = appearance?.settings { scale = settings.pageScale(zoomPercent: zoomOverride) }
+        if abs(webView.pageZoom - scale) > 0.001 { webView.pageZoom = scale }
         webPreferences.minimumFontSize = policy.minimumFontSize
     }
 
@@ -678,6 +694,12 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
                 WKUserScript(
                     source: PagePolicyScripts.denyGeolocation, injectionTime: .atDocumentStart,
                     forMainFrameOnly: false))
+        }
+        if let source = reader?.pageScript {
+            // Top-level documents only; its own world, so the page cannot call the handler.
+            contentController.addUserScript(
+                WKUserScript(
+                    source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: readerWorld))
         }
         if let autofill {
             contentController.addUserScript(
