@@ -104,7 +104,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     /// The profile's downloads (nil: the page cannot download, e.g. in tests).
     private let downloads: DownloadsController?
     /// The settings and the sites' own choices (nil: WebKit's defaults, e.g. in tests).
-    private let appearance: AppleSettingsController?
+    // Not private: the page tools extension (WebKitPageHost+Tools.swift) reads it.
+    let appearance: AppleSettingsController?
     /// The preferences object the web view was made with (changed later, it applies at once).
     private let webPreferences = WKPreferences()
     /// What the page being loaded gets (set in the navigation policy).
