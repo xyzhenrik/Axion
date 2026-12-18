@@ -83,6 +83,10 @@ public enum VaultProblem: Equatable, Sendable {
     case wrongExportPassword
     case notAnExport
     case emptySite
+    /// A card, address or note with nothing in it.
+    case emptyItem
+    /// The password of an export file is empty.
+    case exportPasswordEmpty
     /// Anything else (the core's or the Keychain's message, never secret data).
     case other(String)
 }
@@ -124,11 +128,30 @@ public final class VaultStore {
     /// `passwords.generator_length` and `passwords.generator_symbols`.
     public var generatorLength = 20
     public var generatorSymbols = true
+    /// `passwords.weak_length` and `passwords.strong_length` (the password check).
+    public var weakLength = 8
+    public var strongLength = 12
+    /// `autofill.card_requires_unlock_each_time`: showing a card's number and security code asks
+    /// the user (Face ID, Touch ID or the passcode) again, every time.
+    public var cardsAskEveryTime = true
+    /// `passwords.related_domains`: groups of sites that share one sign-in.
+    public var relatedDomains: [[String]] = defaultRelatedDomains() {
+        didSet { vault?.setRelatedDomains(groups: relatedDomains) }
+    }
+    /// What the Passwords sheet lists: logins in `entries`, any other kind in `items`.
+    public var selectedKind: VaultKind = .login {
+        didSet { if selectedKind != oldValue { reload() } }
+    }
+    /// The cards, addresses or secure notes matching `query` (when `selectedKind` is one of
+    /// those; empty for logins).
+    public private(set) var items: [VaultItem] = []
+    /// Called after the vault locked (the page autofill takes its offers back).
+    @ObservationIgnored public var onLock: (() -> Void)?
 
-    @ObservationIgnored private let secrets: VaultSecretStore
+    @ObservationIgnored let secrets: VaultSecretStore
     /// nil: an in-memory vault (tests and the CI's demo vault).
     @ObservationIgnored private let profileDirectory: URL?
-    @ObservationIgnored private var vault: PasswordVault?
+    @ObservationIgnored var vault: PasswordVault?
     @ObservationIgnored private var lastUse = Date()
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     /// Progress lines without secrets (the iOS app writes them to stderr for CI).
@@ -190,6 +213,7 @@ public final class VaultStore {
             } else {
                 vault = try PasswordVault.inMemory(secret: secret, lockAfterSeconds: lockAfterSeconds)
             }
+            vault?.setRelatedDomains(groups: relatedDomains)
             state = .unlocked
             lastUse = Date()
             reload()
@@ -217,10 +241,12 @@ public final class VaultStore {
         idleTask = nil
         vault?.lock()
         entries = []
+        items = []
         if state == .unlocked {
             state = .locked
             log?("vault: locked")
         }
+        onLock?()
     }
 
     /// Whether the profile already has a vault file that is set up.
@@ -275,7 +301,7 @@ public final class VaultStore {
         }
     }
 
-    private func used() {
+    func used() {
         lastUse = Date()
     }
 
@@ -289,6 +315,11 @@ public final class VaultStore {
         }
         do {
             entries = try vault.search(query: query).map(Self.entry)
+            if let kind = selectedKind.coreKind {
+                items = try vault.items(kind: kind, query: query).map(Self.item)
+            } else {
+                items = []
+            }
             used()
         } catch {
             handle(error)
@@ -382,7 +413,7 @@ public final class VaultStore {
         AxionFFI.generatePassword(length: UInt32(clamping: max(8, generatorLength)), symbols: generatorSymbols)
     }
 
-    private func handle(_ error: Error) {
+    func handle(_ error: Error) {
         if let failure = error as? PasswordsError, failure == .Locked {
             // The core's idle lock came first.
             lock()
@@ -391,7 +422,7 @@ public final class VaultStore {
         problem = Self.problem(error)
     }
 
-    private static func problem(_ error: Error) -> VaultProblem {
+    static func problem(_ error: Error) -> VaultProblem {
         guard let error = error as? PasswordsError else { return .other(String(describing: error)) }
         switch error {
         case .Locked: return .other("locked")
@@ -401,6 +432,7 @@ public final class VaultStore {
         case .NotAnExport: return .notAnExport
         case .NoSuchEntry: return .other("no such entry")
         case .InvalidInput: return .emptySite
+        case .EmptyItem: return .emptyItem
         case .Storage(let message): return .other(message)
         }
     }
@@ -409,7 +441,7 @@ public final class VaultStore {
         PasswordInput(site: draft.site, username: draft.username, password: draft.password, notes: draft.notes)
     }
 
-    private static func entry(_ record: PasswordEntryRecord) -> PasswordEntry {
+    static func entry(_ record: PasswordEntryRecord) -> PasswordEntry {
         PasswordEntry(
             id: record.id, site: record.site, host: record.host, username: record.username,
             created: Date(timeIntervalSince1970: TimeInterval(record.created)),

@@ -4,7 +4,8 @@
 //! plus the search index over it, and the saved session: [`Profile::load_session`]), [`Settings`] (reading and writing `config.toml`), the settings schema with its panes and
 //! labels as JSON, the keyboard shortcuts, the interface translations, and the password vault
 //! ([`PasswordVault`], unlocked by a Keychain secret behind Touch ID, Face ID or the passcode).
-//! More of the core (shields, sync, tabs planner) follows the same pattern: a thin wrapper type with
+//! [`ShieldsEngine`] is Shields (WebKit content blocker lists, matcher, levels, counters).
+//! More of the core (sync, tabs planner) follows the same pattern: a thin wrapper type with
 //! plain records, errors through [`FfiError`], no UI or windowing types in the signatures.
 //!
 //! The crate depends on core crates only (`tools/check-core-deps.sh` enforces it).
@@ -18,17 +19,33 @@ use axion_i18n::Language;
 use axion_store::Store;
 use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
+mod autofill;
+mod bookmarks;
 mod library;
 mod passwords;
 mod session;
 mod settings;
+mod shields;
+mod sites;
 
+pub use autofill::{
+    AutofillAction, AutofillSettings, AutofillStep, LoginAutofill, SaveOutcome, default_autofill_settings,
+};
+pub use bookmarks::BookmarkImportCounts;
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
-    PasswordEntryRecord, PasswordInput, PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE,
-    delete_passwords_vault, generate_password, passwords_vault_exists,
+    AddressFields, CardFields, NoteFields, PasswordEntryRecord, PasswordInput, PasswordIssueRecord,
+    PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE, VaultItemKind, VaultItemRecord,
+    default_related_domains, delete_passwords_vault, generate_password, passwords_vault_exists,
 };
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
+pub use sites::{SitePermissionRecord, SiteValueRecord};
+
+pub use shields::{
+    BYTES_PER_BLOCKED_REQUEST, BlockedRequest, ListDownloadRecord, ReportedRequest, RuleFamily,
+    RuleListRecord, SECONDS_PER_BLOCKED_REQUEST, ShieldsConfigRecord, ShieldsEngine, ShieldsLevel,
+    ShieldsTotals, SiteLevelRecord,
+};
 
 pub use settings::{
     LoadIssues, MacChordRecord, SearchEngineCheck, SearchEngineRecord, SettingPair, SettingValue, Settings,
@@ -286,7 +303,7 @@ fn history_records(entries: Vec<axion_store::HistoryEntry>) -> Vec<HistoryRecord
 /// `int`, `float`, `string`, `list`, `map` or `optional`), `default`, `label` (English, a catalog
 /// key when `labeled`), `labeled`, `category` (a pane of [`config_categories_json`]; empty: not
 /// a form setting), `group` (English box title), `choices` (`[{value, label}]` for pickers),
-/// `range` (`{min, max, step}` or null) and `desktop_only`. Every frontend renders the same keys
+/// `range` (`{min, max, step}` or null), `desktop_only` and `mobile_only` (the iPhone and iPad apps only). Every frontend renders the same keys
 /// from this.
 #[uniffi::export]
 pub fn config_schema_json() -> String {
@@ -408,6 +425,106 @@ mod tests {
         p.remove_download(a).unwrap();
         p.remove_download(9_999).unwrap();
         assert_eq!(p.downloads(10).unwrap().len(), 1);
+        p.clear_downloads().unwrap();
+        assert!(p.downloads(10).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn clear_downloads_since_a_time() {
+        let dir = temp();
+        let p = profile(&dir);
+        p.add_download(
+            "https://e.org/f.zip".into(),
+            "/tmp/f.zip".into(),
+            "f.zip".into(),
+            String::new(),
+            1,
+            "complete".into(),
+        )
+        .unwrap();
+        // Everything so far happened before "the future": nothing goes.
+        let future = now() + 3600;
+        p.clear_downloads_since(future).unwrap();
+        assert_eq!(p.downloads(10).unwrap().len(), 1);
+        // 0 clears all ended ones.
+        p.clear_downloads_since(0).unwrap();
+        assert!(p.downloads(10).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn downloads_run_pause_finish_and_survive_clear() {
+        let dir = temp();
+        let p = profile(&dir);
+        let done = p
+            .add_download(
+                "https://e.org/old.zip".into(),
+                "/tmp/old.zip".into(),
+                "old.zip".into(),
+                String::new(),
+                5,
+                "complete".into(),
+            )
+            .unwrap();
+        let id = p
+            .begin_download(
+                "https://e.org/big.iso".into(),
+                "/tmp/big.iso".into(),
+                "big.iso".into(),
+                "application/x-iso9660-image".into(),
+                1000,
+            )
+            .unwrap();
+        let update = |state: &str, received: i64, resume: &str, note: &str| {
+            p.update_download(
+                id,
+                "/tmp/big.iso".into(),
+                "big.iso".into(),
+                String::new(),
+                1000,
+                received,
+                state.into(),
+                resume.into(),
+                note.into(),
+            )
+        };
+        update("running", 250, "", "").unwrap();
+        let list = p.downloads(10).unwrap();
+        let row = list.iter().find(|d| d.id == id).unwrap();
+        assert_eq!((row.state.as_str(), row.received, row.size), ("running", 250, 1000));
+        assert!(row.started > 0 && row.finished == row.started);
+        // Paused keeps the resume file; unknown states are refused.
+        update("paused", 500, "/tmp/r/1.resume", "").unwrap();
+        let row = p.downloads(10).unwrap().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!(
+            (row.state.as_str(), row.received, row.resume_path.as_str()),
+            ("paused", 500, "/tmp/r/1.resume")
+        );
+        assert!(matches!(update("bogus", 0, "", ""), Err(FfiError::InvalidInput { .. })));
+        // Clearing the list keeps the unfinished download and drops the ended one.
+        p.clear_downloads().unwrap();
+        let left = p.downloads(10).unwrap();
+        assert_eq!(left.iter().map(|d| d.id).collect::<Vec<_>>(), vec![id]);
+        assert!(left.iter().all(|d| d.id != done));
+        // The desktop's list of ended downloads does not show it.
+        assert!(lock(&p.store).downloads(10).unwrap().is_empty());
+        update("failed", 600, "", "Network connection lost").unwrap();
+        let row = p.downloads(10).unwrap().into_iter().find(|d| d.id == id).unwrap();
+        assert_eq!((row.state.as_str(), row.note.as_str()), ("failed", "Network connection lost"));
+        assert!(row.finished >= row.started);
+        p.update_download(
+            9_999,
+            String::new(),
+            String::new(),
+            String::new(),
+            0,
+            0,
+            "failed".into(),
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
         p.clear_downloads().unwrap();
         assert!(p.downloads(10).unwrap().is_empty());
         std::fs::remove_dir_all(dir).ok();

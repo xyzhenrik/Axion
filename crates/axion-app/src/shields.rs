@@ -45,6 +45,7 @@ fn settings(config: &Config) -> axion_shields::Settings {
         block_popups: s.block_popups,
         block_redirects: s.block_redirects,
         strip_tracking_parameters: s.strip_tracking_parameters,
+        debounce_redirects: s.debounce_redirects,
         block_third_party_cookies: s.block_third_party_cookies,
         sign_in_hosts: s.sign_in_hosts.clone(),
         lists: s.lists.clone(),

@@ -186,12 +186,15 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
     public let editor: SettingEditor?
     /// Only matters to the Linux and Windows app or the Chromium engine.
     public let desktopOnly: Bool
+    /// Only matters to the iPhone and iPad apps (the Mac app leaves it out).
+    public let mobileOnly: Bool
 
     enum CodingKeys: String, CodingKey {
         case key, section, kind, label, labeled, category, group, choices, range, editor
         case defaultValue = "default"
         case choicesFrom = "choices_from"
         case desktopOnly = "desktop_only"
+        case mobileOnly = "mobile_only"
     }
 
     public init(from decoder: Decoder) throws {
@@ -210,6 +213,7 @@ public struct SettingEntry: Identifiable, Hashable, Sendable, Decodable {
         // An editor this app does not know falls back to the kind's control, not to a schema error.
         editor = (try? c.decodeIfPresent(SettingEditor.self, forKey: .editor)) ?? nil
         desktopOnly = try c.decodeIfPresent(Bool.self, forKey: .desktopOnly) ?? false
+        mobileOnly = try c.decodeIfPresent(Bool.self, forKey: .mobileOnly) ?? false
     }
 
     public var id: String { key }
@@ -258,12 +262,27 @@ public struct SettingsSchema: Sendable {
     public let categories: [SettingCategory]
     public let sections: [SettingSection]
 
-    /// `includeDesktopOnly`: also list keys that only the Linux and Windows app uses (the Mac app
-    /// leaves them out).
-    public init(entries: [SettingEntry], categories: [SettingCategory], includeDesktopOnly: Bool = false) {
+    /// Whether this build is the iPhone and iPad app (it also lists the `mobileOnly` keys).
+    public static var runsOnMobile: Bool {
+        #if os(iOS)
+            true
+        #else
+            false
+        #endif
+    }
+
+    /// `includeDesktopOnly`: also list keys that only the Linux and Windows app uses (the Apple
+    /// apps leave them out). `mobile`: the iPhone and iPad app, which lists `mobileOnly` keys
+    /// that the Mac app leaves out.
+    public init(
+        entries: [SettingEntry], categories: [SettingCategory], includeDesktopOnly: Bool = false,
+        mobile: Bool = SettingsSchema.runsOnMobile
+    ) {
         self.entries = entries
         self.categories = categories
-        let shown = entries.filter { !$0.category.isEmpty && (includeDesktopOnly || !$0.desktopOnly) }
+        let shown = entries.filter {
+            !$0.category.isEmpty && (includeDesktopOnly || !$0.desktopOnly) && (mobile || !$0.mobileOnly)
+        }
         sections = categories.compactMap { category in
             let rows = shown.filter { $0.category == category.id }
             let groups = Self.group(rows.filter(\.labeled), raw: false)
@@ -289,10 +308,13 @@ public struct SettingsSchema: Sendable {
     }
 
     /// Decodes the JSON of `configSchemaJson()` and `configCategoriesJson()`.
-    public init(json: String, categoriesJSON: String, includeDesktopOnly: Bool = false) throws {
+    public init(
+        json: String, categoriesJSON: String, includeDesktopOnly: Bool = false,
+        mobile: Bool = SettingsSchema.runsOnMobile
+    ) throws {
         let entries = try JSONDecoder().decode([SettingEntry].self, from: Data(json.utf8))
         let categories = try JSONDecoder().decode([SettingCategory].self, from: Data(categoriesJSON.utf8))
-        self.init(entries: entries, categories: categories, includeDesktopOnly: includeDesktopOnly)
+        self.init(entries: entries, categories: categories, includeDesktopOnly: includeDesktopOnly, mobile: mobile)
     }
 
     /// The core's schema.

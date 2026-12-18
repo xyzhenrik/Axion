@@ -23,8 +23,12 @@ private final class FakePageHost: PageHost {
         onChange?(state, false)
     }
 
-    func goBack() {}
-    func goForward() {}
+    /// How often the model asked the engine to go back or forward.
+    private(set) var backCalls = 0
+    private(set) var forwardCalls = 0
+
+    func goBack() { backCalls += 1 }
+    func goForward() { forwardCalls += 1 }
     func reload() {}
     func stopLoading() {}
     func scrollDown() {}
@@ -43,6 +47,13 @@ private final class FakePageHost: PageHost {
 
     func iconLinks(completion: @escaping @MainActor ([FaviconLink]) -> Void) {
         completion([])
+    }
+
+    /// The engine's own back/forward list changes (its first item has nothing before it).
+    func setNavigation(back: Bool, forward: Bool) {
+        state.canGoBack = back
+        state.canGoForward = forward
+        onChange?(state, false)
     }
 
     /// The page starts or stops playing audio.
@@ -71,11 +82,11 @@ final class BrowserModelTabTests: XCTestCase {
     private func makeModel() -> BrowserModel {
         let log = HostLog()
         self.log = log
-        return BrowserModel(profile: nil) {
+        return BrowserModel(profile: nil, makeHost: {
             let host = FakePageHost()
             log.hosts.append(host)
             return host
-        }
+        })
     }
 
     /// A model with the start page tab and three pages (four tabs in the normal set).
@@ -238,6 +249,18 @@ final class BrowserModelTabTests: XCTestCase {
 /// real profile in a directory of its own.
 @MainActor
 final class BrowserModelReadingListTests: XCTestCase {
+    private var log = HostLog()
+
+    private func makeModel() -> BrowserModel {
+        let log = HostLog()
+        self.log = log
+        return BrowserModel(profile: nil, makeHost: {
+            let host = FakePageHost()
+            log.hosts.append(host)
+            return host
+        })
+    }
+
     private var directory: URL!
 
     override func setUpWithError() throws {
@@ -253,7 +276,7 @@ final class BrowserModelReadingListTests: XCTestCase {
         let profile = try AxionProfile(
             profileDirectory: directory.appendingPathComponent("profile"),
             configDirectory: directory.appendingPathComponent("config"))
-        let model = BrowserModel(profile: profile) { FakePageHost() }
+        let model = BrowserModel(profile: profile, makeHost: { FakePageHost() })
         // The start page cannot be saved.
         XCTAssertFalse(model.canAddSelectedToReadingList)
 
@@ -283,7 +306,7 @@ final class BrowserModelReadingListTests: XCTestCase {
 
     /// A model with the start page tab and three pages (four tabs in the normal set).
     private func modelWithFourTabs() -> BrowserModel {
-        let model = BrowserModel(profile: nil) { FakePageHost() }
+        let model = BrowserModel(profile: nil, makeHost: { FakePageHost() })
         for address in ["https://a.example/", "https://b.example/", "https://c.example/"] {
             model.newTab(url: URL(string: address))
         }
@@ -338,5 +361,156 @@ final class BrowserModelReadingListTests: XCTestCase {
         }
         XCTAssertEqual(AxionMotion.overview.spec.duration, 0.30)
         XCTAssertEqual(AxionMotion.overview.animation(reduceMotion: true), .easeInOut(duration: AxionMotion.reducedFade))
+    }
+
+    // MARK: Back to the start page
+
+    private func address(_ text: String) -> URL { URL(string: text)! }
+
+    func testBackFromTheFirstPageReturnsToTheStartPageAndForwardComesBack() throws {
+        let model = makeModel()
+        XCTAssertFalse(model.canGoBack)
+        model.open(address("https://a.example/"))
+        let host = try XCTUnwrap(log.hosts.first)
+        host.setNavigation(back: false, forward: false)
+        // The first page has nothing before it in WebKit, but the start page.
+        XCTAssertTrue(model.canGoBack)
+        XCTAssertFalse(model.canGoForward)
+        XCTAssertTrue(model.canSwipeBackToHome)
+
+        model.goBack()
+        XCTAssertEqual(host.backCalls, 0)
+        XCTAssertEqual(model.selectedTab?.showsHome, true)
+        XCTAssertEqual(model.selectedTab?.isStartPage, true)
+        XCTAssertEqual(model.addressText, "")
+        XCTAssertFalse(model.canGoBack)
+        XCTAssertTrue(model.canGoForward)
+        XCTAssertFalse(model.canSwipeBackToHome)
+        XCTAssertEqual(model.selectedTab?.displayTitle(Localizer(language: "en")), "Start Page")
+        // The page stays loaded behind the start page.
+        XCTAssertEqual(log.hosts.count, 1)
+        XCTAssertEqual(model.selectedTab?.page.url, address("https://a.example/"))
+
+        model.goForward()
+        XCTAssertEqual(host.forwardCalls, 0)
+        XCTAssertEqual(model.selectedTab?.showsHome, false)
+        XCTAssertEqual(model.selectedTab?.isStartPage, false)
+        XCTAssertEqual(model.addressText, "https://a.example/")
+        XCTAssertTrue(model.canGoBack)
+        XCTAssertFalse(model.canGoForward)
+    }
+
+    func testBackWalksWebKitsListBeforeItReturnsToTheStartPage() throws {
+        let model = makeModel()
+        model.open(address("https://a.example/"))
+        let host = try XCTUnwrap(log.hosts.first)
+        host.setNavigation(back: true, forward: false)
+        XCTAssertFalse(model.canSwipeBackToHome)
+        model.goBack()
+        XCTAssertEqual(host.backCalls, 1)
+        XCTAssertEqual(model.selectedTab?.showsHome, false)
+        // Back at WebKit's first item: now the start page is next.
+        host.setNavigation(back: false, forward: true)
+        XCTAssertTrue(model.canGoBack)
+        XCTAssertTrue(model.canGoForward)
+        model.goBack()
+        XCTAssertEqual(host.backCalls, 1)
+        XCTAssertEqual(model.selectedTab?.showsHome, true)
+        // Forward from the start page shows the page; the engine's forward list stays for later.
+        model.goForward()
+        XCTAssertEqual(host.forwardCalls, 0)
+        XCTAssertTrue(model.canGoForward)
+        model.goForward()
+        XCTAssertEqual(host.forwardCalls, 1)
+    }
+
+    func testTabsMadeForAnAddressHaveNoStartPageBehindThem() throws {
+        let model = makeModel()
+        model.newTab(url: address("https://a.example/"))
+        XCTAssertEqual(model.selectedTab?.startsAtHome, false)
+        XCTAssertFalse(model.canGoBack)
+        model.goBack()
+        XCTAssertEqual(model.selectedTab?.showsHome, false)
+        // Navigating on in a tab that was not opened from the start page changes nothing.
+        model.open(address("https://b.example/"))
+        XCTAssertEqual(model.selectedTab?.startsAtHome, false)
+    }
+
+    func testOpeningASiteFromTheStartPageAgainStartsANewHistory() throws {
+        let model = makeModel()
+        model.open(address("https://a.example/"))
+        model.goBack()
+        XCTAssertEqual(model.selectedTab?.showsHome, true)
+        // A tile or the address field on the start page: the old page and its forward list go.
+        model.open(address("https://b.example/"))
+        XCTAssertEqual(model.selectedTab?.showsHome, false)
+        XCTAssertEqual(model.selectedTab?.startsAtHome, true)
+        XCTAssertEqual(model.selectedTab?.page.url, address("https://b.example/"))
+        XCTAssertEqual(log.hosts.count, 2)
+        XCTAssertFalse(model.canGoForward)
+        XCTAssertTrue(model.canGoBack)
+        model.goBack()
+        XCTAssertEqual(model.selectedTab?.showsHome, true)
+        model.goForward()
+        XCTAssertEqual(model.selectedTab?.page.url, address("https://b.example/"))
+    }
+
+    func testTheStartPageStateBelongsToItsTab() throws {
+        let model = makeModel()
+        model.open(address("https://a.example/"))
+        let first = try XCTUnwrap(model.selectedTabID)
+        model.goBack()
+        model.newTab()
+        XCTAssertFalse(model.canGoBack)
+        XCTAssertFalse(model.canGoForward)
+        model.select(first)
+        XCTAssertEqual(model.selectedTab?.showsHome, true)
+        XCTAssertTrue(model.canGoForward)
+        // Back does nothing on the start page itself.
+        model.goBack()
+        XCTAssertEqual(model.selectedTab?.showsHome, true)
+        // "Start Page" in the menu replaces the tab with a fresh one.
+        model.showStartPage()
+        XCTAssertEqual(model.selectedTab?.startsAtHome, false)
+        XCTAssertEqual(model.selectedTab?.showsHome, false)
+        XCTAssertNil(model.selectedTab?.page.url)
+        XCTAssertFalse(model.canGoForward)
+    }
+
+    func testAnimationRequestsFollowTheNavigationAndClearOnTabSwitch() throws {
+        let model = makeModel()
+        model.open(address("https://a.example/"))
+        let first = try XCTUnwrap(model.selectedTabID)
+        model.goBack()
+        XCTAssertTrue(model.homeSwitchAnimated)
+        model.newTab()
+        XCTAssertFalse(model.homeSwitchAnimated)
+        model.select(first)
+        model.homeSwipeOffset = 80
+        model.leaveHome(animated: false)
+        XCTAssertFalse(model.homeSwitchAnimated)
+        model.goHome()
+        XCTAssertFalse(model.homeSwitchAnimated)
+    }
+
+    func testHomeMarksListTheTabsThatBeganOnTheStartPage() throws {
+        let model = makeModel()
+        model.open(address("https://a.example/"))
+        let first = try XCTUnwrap(model.selectedTabID)
+        model.newTab(url: address("https://b.example/"))
+        model.goBack()
+        XCTAssertEqual(model.homeMarks(), [first: HomeMark(startsAtHome: true, showsHome: false)])
+        model.select(first)
+        model.goBack()
+        XCTAssertEqual(model.homeMarks(), [first: HomeMark(startsAtHome: true, showsHome: true)])
+    }
+
+    func testTheEdgeSwipeCommitsByDistanceOrSpeed() {
+        XCTAssertTrue(HomeSwipe.commits(translation: 140, velocityX: 0, width: 390))
+        XCTAssertFalse(HomeSwipe.commits(translation: 60, velocityX: 100, width: 390))
+        XCTAssertTrue(HomeSwipe.commits(translation: 60, velocityX: 900, width: 390))
+        // A flick that barely moved, or one to the left, does not count.
+        XCTAssertFalse(HomeSwipe.commits(translation: 5, velocityX: 900, width: 390))
+        XCTAssertFalse(HomeSwipe.commits(translation: -200, velocityX: -900, width: 390))
     }
 }

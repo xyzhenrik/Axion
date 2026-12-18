@@ -29,24 +29,123 @@ extension Image {
 /// (`BrowserModel.backgroundRenderTab`): a web view draws only while it is in a window.
 public struct BrowserPageView: View {
     let model: BrowserModel
+    /// The iPhone's floating bottom bar: the page extends under it to the screen's bottom (and
+    /// stays put when the keyboard rises) and keeps its own controls above `bottomBarHeight`
+    /// points. nil: the page ends where the bar or the toolbar starts (the iPad, the Mac).
+    let bottomBarHeight: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The page's width, for the slide between the start page and the page.
+    @State private var width: CGFloat = 0
+    /// How far the page is pushed to the right while it slides to or from the start page.
+    @State private var slide: CGFloat = 0
+    /// The page is still drawn because it slides (it is hidden behind the start page, or about
+    /// to be shown, otherwise).
+    @State private var sliding = false
 
-    public init(model: BrowserModel) {
+    public init(model: BrowserModel, bottomBarHeight: CGFloat? = nil) {
         self.model = model
+        self.bottomBarHeight = bottomBarHeight
     }
 
     public var body: some View {
-        ZStack {
+        if let bottomBarHeight {
+            pages(bottomBarHeight: bottomBarHeight)
+                .ignoresSafeArea(.keyboard)
+        } else {
+            pages(bottomBarHeight: nil)
+        }
+    }
+
+    private func pages(bottomBarHeight: CGFloat?) -> some View {
+        let tab = model.selectedTab
+        let hasPage = tab?.page.url != nil && tab?.showsHome == false
+        // The edge swipe pulls the page aside from the start page, which waits behind it.
+        let pageOffset = slide + model.homeSwipeOffset
+        let showsStart = tab?.isStartPage != false || sliding || model.homeSwipeOffset > 0
+        let fraction = width > 0 ? min(max(pageOffset / width, 0), 1) : 0
+        return ZStack {
             if let host = model.backgroundRenderHost {
                 PageHostView(host: host)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
-                PageHostView(host: host)
-            } else {
+            if showsStart {
+                // The start page scrolls under the bar; its Edit button stays above it. While the
+                // page slides over it, it moves a little the other way (as a navigation push).
                 StartPage(model: model)
+                    .safeAreaPadding(.bottom, bottomBarHeight ?? 0)
+                    .offset(x: pageOffset > 0 && !reduceMotion ? -(1 - fraction) * width * 0.25 : 0)
+            }
+            if hasPage || sliding, let host = model.selectedHost {
+                Group {
+                    if bottomBarHeight == nil {
+                        PageHostView(host: host)
+                    } else {
+                        // Under the bar: its scroll view keeps the last lines clear of it.
+                        PageHostView(host: host)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                    }
+                }
+                .offset(x: pageOffset)
+                .shadow(color: .black.opacity(pageOffset > 0 ? 0.25 : 0), radius: 12, x: -2)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .overlay { PageDialogsOverlay(model: model) }
+        .onChange(of: tab?.showsHome) { old, new in
+            guard let old, let new, old != new else { return }
+            slideBetweenStartPageAndPage(toStartPage: new)
+        }
+    }
+
+    /// Back to the start page: the page slides off to the right (from where the finger left it);
+    /// Forward: it slides in again. Without the animation request (a tab switch, a restore), or
+    /// with Reduce Motion, the views just swap.
+    private func slideBetweenStartPageAndPage(toStartPage: Bool) {
+        let animate = model.homeSwitchAnimated
+        model.homeSwitchAnimated = false
+        let dragged = model.homeSwipeOffset
+        model.homeSwipeOffset = 0
+        guard animate, !reduceMotion, width > 0 else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            slide = toStartPage ? dragged : width
+            sliding = true
+        }
+        let target = toStartPage ? width : 0
+        let motion = AxionMotion.selection.animation(reduceMotion: false)
+        Task { @MainActor in
+            withAnimation(motion, completionCriteria: .logicallyComplete) {
+                slide = target
+            } completion: {
+                sliding = false
+                slide = 0
+            }
+        }
+    }
+}
+
+/// The selected page's JavaScript dialogs (alert, confirm, prompt) as native alerts.
+private struct PageDialogsOverlay: View {
+    let model: BrowserModel
+
+    var body: some View {
+        if model.selectedTab?.isStartPage == false, let center = (model.selectedHost as? any PageUIHost)?.dialogs {
+            PageDialogsView(center: center)
+        }
+        // Saved logins and "Save Password?": above the keyboard on iOS, at the top on the Mac.
+        .overlay(alignment: Self.autofillAlignment) {
+            AutofillBar(model: model)
+        }
+    }
+
+    private static var autofillAlignment: Alignment {
+        #if os(macOS)
+            .top
+        #else
+            .bottom
+        #endif
     }
 }
 
@@ -62,11 +161,15 @@ public struct PageState: Hashable, Sendable {
     public var isPlayingAudio: Bool
     /// The tab is muted (`BrowserModel.toggleMute`): its media play without sound.
     public var isMuted: Bool
+    /// Requests Shields blocked on the page (the lower bound it can recognise).
+    public var shieldsBlocked: Int
 
     public init(
         url: URL? = nil, title: String = "", isLoading: Bool = false, canGoBack: Bool = false,
-        canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false
+        canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false,
+        shieldsBlocked: Int = 0
     ) {
+        self.shieldsBlocked = shieldsBlocked
         self.url = url
         self.title = title
         self.isLoading = isLoading
@@ -111,6 +214,13 @@ public protocol PageHost: AnyObject {
     func setMuted(_ muted: Bool)
     /// Scrolls the page down by most of a screen (the `--scroll-demo` launch option).
     func scrollDown()
+    /// The page extends under the iPhone's bottom bar: its content scrolls this far (points)
+    /// above the bottom edge. Hosts without a scroll view ignore it.
+    func setObscuredBottom(_ inset: CGFloat)
+    /// The hosts Shields blocked on the page, most requests first.
+    var shieldsBlockedHosts: [(host: String, count: Int)] { get }
+    /// Loads the page again with the lists of its site's (new) Shields level.
+    func reloadForShields()
     /// The colour the page draws behind its content (a tab card shows it until the page's
     /// picture is there); nil before the page has one.
     var pageBackgroundColor: PlatformColor? { get }
@@ -130,7 +240,30 @@ public protocol PageHost: AnyObject {
     func restoreArchivedState(_ data: Data) -> Bool
 }
 
+/// What a page host that shows the page's own UI adds: JavaScript dialogs, the page closing
+/// itself, and links opened in new tabs (context menu, `target=_blank`, `window.open`).
+@MainActor
+public protocol PageUIHost: PageHost {
+    /// The page's JavaScript dialogs, shown by `PageDialogsView` while the tab is shown.
+    var dialogs: PageDialogCenter { get }
+    /// The page asked to close its window (`window.close()`).
+    var onCloseRequest: (() -> Void)? { get set }
+    /// The page or its context menu asked for a link in a new tab (`background`: without
+    /// switching to it).
+    var onOpenInNewTab: ((URL, _ background: Bool) -> Void)? { get set }
+    /// The host is going away: answers every open dialog so the engine is not left waiting.
+    func tearDown()
+}
+
 extension PageHost {
+    /// The hosts Shields blocked on the page, most requests first (none without Shields).
+    public var shieldsBlockedHosts: [(host: String, count: Int)] { [] }
+
+    /// Loads the page again with the lists of its site's (new) Shields level.
+    public func reloadForShields() { reload() }
+
+    public func setObscuredBottom(_ inset: CGFloat) {}
+
     public func navigationHistory() -> PageHistory? {
         guard let url = state.url else { return nil }
         return PageHistory(entries: [SessionHistoryEntry(url: url.absoluteString, title: state.title)], index: 0)

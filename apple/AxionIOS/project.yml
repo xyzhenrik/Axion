@@ -29,6 +29,9 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      # The Live Activity's button intent: compiled into the app too, because the system runs a
+      # LiveActivityIntent in the app's process.
+      - path: Shared
       # The app icon (asset catalog set AppIcon, made by scripts/make-app-icon.sh).
       - path: ../AppIcon/Assets.xcassets
         buildPhase: resources
@@ -49,13 +52,24 @@ targets:
           UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations: {}
         UIApplicationSupportsIndirectInputEvents: true
+        # Download progress as a Live Activity (Lock Screen, Dynamic Island): downloads.live_activity.
+        NSSupportsLiveActivities: true
         # The passwords unlock with Face ID (else the passcode): the system shows this the first
         # time. English here; Resources/<lang>.lproj/InfoPlist.strings translates it.
         NSFaceIDUsageDescription: Axion uses Face ID to unlock your saved passwords.
         # Voice search in the address field: the microphone and the system's speech recognition
         # (on-device where the language supports it). Translated in Resources/<lang>.lproj.
-        NSMicrophoneUsageDescription: Axion uses the microphone to hear what you want to search for.
+        NSMicrophoneUsageDescription: Axion uses the microphone for voice search and for websites you allow.
+        # Websites that ask for the camera or the location (Settings > Websites decides who may).
+        NSCameraUsageDescription: Websites you allow can use the camera.
+        NSLocationWhenInUseUsageDescription: Websites you allow can use your location.
+        NSPhotoLibraryUsageDescription: Axion lets you pick photos and videos from your library to upload to a website.
+        NSPhotoLibraryAddUsageDescription: Axion saves images you choose to save from a web page to your photo library.
         NSSpeechRecognitionUsageDescription: Axion turns what you say into text for voice search.
+        # Downloads are saved in Documents/Downloads: the Files app shows them under
+        # "On My iPhone > Axion" with these two keys.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         CFBundleAllowMixedLocalizations: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -69,12 +83,44 @@ targets:
     dependencies:
       - package: Axion
         product: AxionMobile
+      # The intent in Shared/ and the activity's attributes are used by the app directly.
+      - package: Axion
+        product: AxionActivity
+      # The widget extension, embedded in Axion.app/PlugIns (its bundle id is the app's plus
+      # `.AxionWidgets`, as the system requires).
+      - target: AxionWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.axionbrowser.Axion
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+  # The download Live Activity (WidgetKit + ActivityKit). An .appex inside the app: sideloading
+  # tools re-sign it with the app and register one more App ID for it.
+  AxionWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AxionWidgets
+      - path: Shared
+    info:
+      path: WidgetsInfo.plist
+      properties:
+        CFBundleDisplayName: Axion
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    dependencies:
+      - package: Axion
+        product: AxionActivity
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.axionbrowser.Axion.AxionWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: "NO"
+        SKIP_INSTALL: "YES"
         CODE_SIGN_STYLE: Automatic
   # The AxionKit XCTests (the same files as the SwiftPM test target) on the iOS Simulator.
   AxionKitTestsIOS:

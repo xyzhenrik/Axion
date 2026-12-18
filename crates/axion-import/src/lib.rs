@@ -42,7 +42,7 @@ pub use detect::{Family, Home, Source, detect, scan};
 pub use error::{ImportError, Result};
 pub use exchange::{
     BOOKMARKS_FORMAT, BookmarkFormat, HISTORY_FORMAT, HistoryFormat, HistoryReport, export_bookmarks,
-    export_history, import_history_file, merge_bookmarks, reading_list_of,
+    export_history, import_history_file, merge_bookmarks, reading_list_of, write_bookmarks_html,
 };
 pub use icons::{IconReport, ImportIcon, host_key, icon_file_name, write as write_icons};
 pub use model::{ImportBookmark, ImportHistory, Imported, Limits, Wanted};

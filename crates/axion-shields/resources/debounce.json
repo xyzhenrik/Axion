@@ -1,0 +1,19 @@
+[
+  {"include": ["*://l.facebook.com/l.php?*", "*://lm.facebook.com/l.php?*", "*://l.messenger.com/l.php?*", "*://www.facebook.com/l.php?*", "*://www.facebook.com/flx/warn/?*"], "exclude": [], "action": "redirect", "param": "u"},
+  {"include": ["*://l.instagram.com/?*"], "exclude": [], "action": "redirect", "param": "u"},
+  {"include": ["*://www.google.*/url?*", "*://google.*/url?*"], "exclude": [], "action": "redirect", "param": "q"},
+  {"include": ["*://www.google.*/url?*", "*://google.*/url?*"], "exclude": [], "action": "redirect", "param": "url"},
+  {"include": ["*://www.youtube.com/redirect?*", "*://youtube.com/redirect?*"], "exclude": [], "action": "redirect", "param": "q"},
+  {"include": ["*://out.reddit.com/*"], "exclude": [], "action": "redirect", "param": "url"},
+  {"include": ["*://steamcommunity.com/linkfilter/?*"], "exclude": [], "action": "redirect", "param": "u"},
+  {"include": ["*://steamcommunity.com/linkfilter/?*"], "exclude": [], "action": "redirect", "param": "url"},
+  {"include": ["*://slack-redir.net/link?*"], "exclude": [], "action": "redirect", "param": "url"},
+  {"include": ["*://www.linkedin.com/redir/redirect?*", "*://www.linkedin.com/safety/go/?*", "*://www.linkedin.com/safety/go?*"], "exclude": [], "action": "redirect", "param": "url"},
+  {"include": ["*://vk.com/away.php?*", "*://away.vk.com/away.php?*"], "exclude": [], "action": "redirect", "param": "to"},
+  {"include": ["*://disq.us/url?*"], "exclude": [], "action": "redirect", "param": "url"},
+  {"include": ["*://redirect.viglink.com/*"], "exclude": [], "action": "redirect", "param": "u"},
+  {"include": ["*://click.linksynergy.com/deeplink?*"], "exclude": [], "action": "redirect", "param": "murl"},
+  {"include": ["*://www.awin1.com/cread.php?*"], "exclude": [], "action": "redirect", "param": "ued"},
+  {"include": ["*://www.googleadservices.com/pagead/aclk?*", "*://adclick.g.doubleclick.net/pcs/click?*"], "exclude": [], "action": "redirect", "param": "adurl"},
+  {"include": ["*://www.bing.com/ck/a?*"], "exclude": [], "action": "base64,redirect", "param": "u"}
+]

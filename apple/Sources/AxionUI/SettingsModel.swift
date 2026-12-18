@@ -28,6 +28,10 @@ public final class SettingsModel {
     /// Called after a change was saved or the file was read again, so the rest of the app picks
     /// up the new values (search limits, shortcuts, the search engine).
     @ObservationIgnored public var onChange: (() -> Void)? = nil
+    /// "Clear Browsing Data" (Settings › Privacy); nil hides the button.
+    @ObservationIgnored public var browsingData: BrowsingDataCleaner? = nil
+    /// The websites' stored data (Settings › Privacy › Manage Website Data); nil hides the list.
+    @ObservationIgnored public var websiteData: WebsiteDataManager? = nil
 
     /// `configDirectory`: the account's settings directory (nil: defaults only, read-only).
     public init(configDirectory: URL?) {
@@ -173,6 +177,12 @@ public final class SettingsModel {
         }
         refresh()
         onChange?()
+    }
+
+    /// Sets and saves a key by name (a key the schema does not know is ignored).
+    public func set(_ key: String, _ value: SchemaValue) {
+        guard let entry = schema?.entry(key) else { return }
+        set(entry, value)
     }
 
     /// Puts `entry` back to its default and saves.

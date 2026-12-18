@@ -21,7 +21,8 @@
     @MainActor
     @Observable
     public final class MobileSession {
-        public let localizer: Localizer
+        /// The interface language (`--lang`, else Settings > Language, read again after a change).
+        public private(set) var localizer: Localizer
         public let settings: SettingsModel
         let profile: AxionProfile?
         let openError: String?
@@ -31,11 +32,15 @@
         @ObservationIgnored private var terminateObserver: NSObjectProtocol?
         /// The password vault, shared by every window (Face ID, Touch ID or the passcode).
         let vault: VaultStore
+        /// Saved logins in web pages, shared by every window.
+        let autofill: AutofillController
         @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
         /// The launch URLs and the launch actions go to the first window only.
         @ObservationIgnored private var launchURLsConsumed = false
         @ObservationIgnored private var launchActionsConsumed = false
         @ObservationIgnored private var browsers: [WeakBrowser] = []
+        /// Download progress on the Lock Screen and in the Dynamic Island.
+        @ObservationIgnored private var downloadActivity: DownloadLiveActivity?
 
         /// Reads the launch arguments and opens the profile.
         public static func launch() -> MobileSession {
@@ -69,6 +74,7 @@
 
             let settingsModel = SettingsModel(configDirectory: options.configDirectory)
             settings = settingsModel
+            localizer = Self.resolveLocalizer(options, settingsModel)
 
             // The CI's test mode (debug builds only) keeps the vault in memory: the simulator
             // has no passcode, so the Keychain item could not be protected.
@@ -83,6 +89,17 @@
             store.apply(settingsModel)
             store.log = { mobileLog($0) }
             vault = store
+            autofill = AutofillController(store: store)
+            autofill.apply(settingsModel)
+            // Settings › Privacy: Clear Browsing Data and the website data list use the account's
+            // persistent store (the same one the pages use: it is found by its saved identifier).
+            WebKitPageHost.localizer = localizer
+            let websiteData = WebsiteDataManager(profileDirectory: opened?.profileDirectory)
+            settingsModel.websiteData = websiteData
+            settingsModel.browsingData = BrowsingDataCleaner(profile: opened, websiteData: websiteData) {
+                [weak self] in
+                self?.browsers.forEach { $0.model?.reloadLibrary() }
+            }
             // A saved change reaches every window at once.
             settingsModel.onChange = { [weak self] in
                 self?.settingsChanged()
@@ -96,6 +113,10 @@
                 MainActor.assumeIsolated {
                     self?.sessionKeeper.saveNow()
                     self?.vault.lock()
+                    // `data.clear_cookies_on_quit`
+                    if settingsModel.value("data.clear_cookies_on_quit")?.boolValue == true {
+                        websiteData.clearOnQuit()
+                    }
                 }
             }
             // The app leaves the foreground (every window): the passwords lock, as other apps'
@@ -112,6 +133,13 @@
                     mobileLog("vault test mode: \(store.state), \(store.entries.count) entries shown")
                 }
             }
+            // `downloads.live_activity`: the controller is the one every window's pages share.
+            let activity = DownloadLiveActivity(
+                controller: DownloadsController.controller(for: opened), localizer: { [weak self] in
+                    self?.localizer ?? Localizer.preferred()
+                })
+            downloadActivity = activity
+            activity.start()
         }
 
         /// `home.fetch_missing_site_icons` (the desktop's key): may icons of sites not visited
@@ -119,6 +147,11 @@
         private func applyIconSetting() {
             FaviconStore.shared.fetchesUnvisitedSites =
                 settings.value("home.fetch_missing_site_icons")?.boolValue ?? true
+        }
+
+        /// `appearance.accent`: the app-wide tint (nil: the system's).
+        var accentColor: Color? {
+            AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue)
         }
 
         /// The forced colour scheme (`--appearance`), nil to follow the system.
@@ -151,6 +184,7 @@
             let model = BrowserModel(profile: profile, searchTemplate: searchTemplate)
             model.errorMessage = openError
             model.vault = vault
+            model.autofill = autofill
             model.showsAudioIndicator = showsAudioIndicator
             model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
             model.applyAddressBarSettings { settings.value($0) }
@@ -202,7 +236,13 @@
                 loadAllTabsTimeout: options.loadAllTabsTimeout, delay: options.sheetAfter)
         }
 
+        private static func resolveLocalizer(_ options: MobileLaunchOptions, _ settings: SettingsModel) -> Localizer {
+            options.language.map(Localizer.init(language:))
+                ?? Localizer.chosen(setting: settings.value("general.language")?.stringValue)
+        }
+
         private func settingsChanged() {
+            localizer = Self.resolveLocalizer(options, settings)
             do {
                 try profile?.reloadConfig()
             } catch {
@@ -220,6 +260,13 @@
             }
             applyIconSetting()
             vault.apply(settings)
+            autofill.apply(settings)
+            // The Shields keys (level, lists, options) take effect at once.
+            browsers.first?.model?.shields.settingsChanged()
+            browsers.first?.model?.downloadsController.reloadSettings()
+            // The web views follow the settings that are not Shields': text size, JavaScript,
+            // images, cookies, pop-ups, permissions, gestures, keyword search...
+            browsers.first?.model?.appleSettingsChanged()
         }
     }
 
@@ -254,10 +301,14 @@
         case settings
         /// The iPhone's More sheet (Settings first, page actions, Quick Access).
         case more
+        /// The open page's site with its own choices (the More sheet's and the iPad toolbar's
+        /// Website Settings).
+        case websiteSettings
 
         var id: String {
             switch self {
             case .more: "more"
+            case .websiteSettings: "website-settings"
             case .quickAccess(let panel): "quick-access-" + panel.rawValue
             case .settings: "settings"
             }

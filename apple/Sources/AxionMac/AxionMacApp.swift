@@ -14,13 +14,15 @@ struct AxionMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var browser: BrowserModel
     @State private var settings: SettingsModel
-    private let localizer: Localizer
+    /// The interface language: `--lang`, else Settings > Language (read again after a change).
+    private var localizer: Localizer {
+        Self.resolveLocalizer(options, settings)
+    }
     private let options = LaunchOptions.current
 
     init() {
         let options = LaunchOptions.current
         CaptureRunner.prepare(options)
-        localizer = options.language.map(Localizer.init(language:)) ?? Localizer.preferred()
         var profile: AxionProfile?
         var openError: String?
         do {
@@ -41,6 +43,12 @@ struct AxionMacApp: App {
         let template = settingsModel.value("general.search_url")?.stringValue
         let model = BrowserModel(profile: profile, searchTemplate: template ?? AddressInput.defaultSearchTemplate)
         model.errorMessage = openError
+        // Settings › Privacy: Clear Browsing Data and the website data list use the same stores
+        // as the pages.
+        settingsModel.websiteData = model.websiteData
+        settingsModel.browsingData = BrowsingDataCleaner(
+            profile: profile, websiteData: model.websiteData
+        ) { [weak model] in model?.reloadLibrary() }
         // The password vault (Touch ID, else the account password; the CI's test mode keeps it
         // in memory with demo logins, debug builds only).
         let vault: VaultStore
@@ -53,6 +61,9 @@ struct AxionMacApp: App {
         }
         vault.apply(settingsModel)
         model.vault = vault
+        let autofill = AutofillController(store: vault)
+        autofill.apply(settingsModel)
+        model.autofill = autofill
         // Session restore, before the window shows: the saved tabs (`tabs.restore_session` and
         // the desktop's startup plan) replace the start page. The Mac app has one browser
         // window, so every saved window's tabs come back in it.
@@ -85,6 +96,7 @@ struct AxionMacApp: App {
                 settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
             model.applyAddressBarSettings { settingsModel.value($0) }
             model.vault?.apply(settingsModel)
+            model.autofill?.apply(settingsModel)
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {
                 model.searchTemplate = template
             }
@@ -94,15 +106,27 @@ struct AxionMacApp: App {
                 model.errorMessage = error.localizedDescription
             }
             model.loadRecentSearches()
+            // The Shields keys (level, lists, options) take effect at once.
+            model.shields.settingsChanged()
+            model.downloadsController.reloadSettings()
+            // The web views follow the settings that are not Shields': text size, JavaScript,
+            // images, cookies, pop-ups, permissions, gestures, keyword search...
+            model.appleSettingsChanged()
+            AppContext.localizer = Self.resolveLocalizer(options, settingsModel)
         }
         _browser = State(initialValue: model)
         _settings = State(initialValue: settingsModel)
         AppContext.browser = model
         AppContext.settings = settingsModel
-        AppContext.localizer = localizer
+        AppContext.localizer = Self.resolveLocalizer(options, settingsModel)
         if options.captureDirectory != nil {
             captureLog("app init done: \(model.bookmarks.count) bookmarks, \(model.history.count) history entries")
         }
+    }
+
+    static func resolveLocalizer(_ options: LaunchOptions, _ settings: SettingsModel) -> Localizer {
+        options.language.map(Localizer.init(language:))
+            ?? Localizer.chosen(setting: settings.value("general.language")?.stringValue)
     }
 
     var body: some Scene {
@@ -111,6 +135,7 @@ struct AxionMacApp: App {
                 model: browser, openSettingsAtLaunch: options.openSettings, showsSidebar: !options.hideSidebar
             )
             .environment(\.localizer, localizer)
+            .tint(AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue))
         }
         .defaultSize(width: 1280, height: 820)
         // Safari's window: one unified toolbar row, no title text (the Smart Search field
@@ -123,6 +148,7 @@ struct AxionMacApp: App {
         Settings {
             SettingsRootView(model: settings)
                 .environment(\.localizer, localizer)
+                .tint(AccentChoice.color(hex: settings.value("appearance.accent")?.stringValue))
         }
     }
 }
@@ -176,6 +202,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         AppContext.session?.saveNow()
         AppContext.browser?.vault?.lock()
+        // `data.clear_cookies_on_quit`: the normal tabs' store (the one the pages use) is emptied.
+        if AppContext.settings?.value("data.clear_cookies_on_quit")?.boolValue == true {
+            AppContext.browser?.websiteData.clearOnQuit()
+        }
     }
 
     /// Another app comes to the front: save now, so a crash or a forced quit loses nothing.

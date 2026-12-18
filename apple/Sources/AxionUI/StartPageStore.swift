@@ -26,9 +26,15 @@ public final class StartPageStore {
     /// File names of the added pictures, oldest first.
     public private(set) var customFiles: [String] = []
     public private(set) var topSites: [TopSite] = []
-    /// The privacy summary card's numbers. SLOT: stays nil until the blocker has a real counter
-    /// (another work package sets it); while nil, the card is not drawn.
-    public var privacySummary: PrivacySummary? = nil
+    /// The privacy summary card's numbers: Shields' lifetime counters (nil without Shields, then
+    /// the card is not drawn). Setting it overrides them (screenshots, tests).
+    public var privacySummary: PrivacySummary? {
+        get { summaryOverride ?? shields?.summary }
+        set { summaryOverride = newValue }
+    }
+    @ObservationIgnored private var summaryOverride: PrivacySummary? = nil
+    /// The profile's Shields, where the numbers come from.
+    @ObservationIgnored private let shields: ShieldsController?
     /// The last failure (a setting that could not be saved, a photo that could not be added).
     public var lastError: StartPageError? = nil
 
@@ -36,15 +42,18 @@ public final class StartPageStore {
     @ObservationIgnored private var settings: AxionSettings?
     /// The picture last decoded for the page, by choice and size, so a new start page tab does
     /// not decode it again.
-    @ObservationIgnored private var decoded: (key: String, image: CGImage)?
+    @ObservationIgnored private var decoded: [(key: String, image: CGImage)] = []
+    /// Pictures kept (the shown start page and the cards of the tab overview use different ones).
+    private static let decodedKept = 6
 
     /// The longest side of the added pictures (px).
     public static let maxPhotoEdge = 3072
     /// The most sites "Show More" reveals.
     public static let expandedTopSites = 24
 
-    public init(profile: AxionProfile?) {
+    public init(profile: AxionProfile?, shields: ShieldsController? = nil) {
         self.profile = profile
+        self.shields = shields
         settings = profile.flatMap { try? AxionSettings(configDirectory: $0.configDirectory) }
         refresh()
     }
@@ -57,6 +66,7 @@ public final class StartPageStore {
     /// Reads the settings again (Settings or the desktop may have changed them), lists the added
     /// pictures and ranks the top sites.
     public func refresh() {
+        shields?.refreshTotals()
         if let settings {
             _ = try? settings.reload()
             config = StartPageConfig(values: settings.values())
@@ -161,24 +171,38 @@ public final class StartPageStore {
         return kept.sorted { (date($0), $0) < (date($1), $1) }
     }
 
+    private func cacheKey(for choice: WallpaperChoice, maxPixel: Int) -> String {
+        switch choice {
+        case .builtIn(let wallpaper): return wallpaper.id + "@\(maxPixel)"
+        case .custom(let name): return name + "@\(maxPixel)"
+        }
+    }
+
+    /// The picture of `choice` if it was decoded before: a start page that appears again shows
+    /// it in its first frame (no dark frame while it loads again).
+    public func cachedImage(for choice: WallpaperChoice, maxPixel: Int) -> CGImage? {
+        let key = cacheKey(for: choice, maxPixel: maxPixel)
+        return decoded.first { $0.key == key }?.image
+    }
+
     /// The picture of `choice`, decoded down to `maxPixel` on its long side.
     public func image(for choice: WallpaperChoice, maxPixel: Int) async -> CGImage? {
+        let key = cacheKey(for: choice, maxPixel: maxPixel)
+        if let known = cachedImage(for: choice, maxPixel: maxPixel) { return known }
         let url: URL?
-        let key: String
         switch choice {
-        case .builtIn(let wallpaper):
-            url = StartWallpaperFiles.url(for: wallpaper)
-            key = wallpaper.id + "@\(maxPixel)"
-        case .custom(let name):
-            url = fileURL(custom: name)
-            key = name + "@\(maxPixel)"
+        case .builtIn(let wallpaper): url = StartWallpaperFiles.url(for: wallpaper)
+        case .custom(let name): url = fileURL(custom: name)
         }
-        if let decoded, decoded.key == key { return decoded.image }
         guard let url else { return nil }
         let image = await Task.detached(priority: .userInitiated) {
             WallpaperImages.image(url: url, maxPixel: maxPixel)
         }.value
-        if let image { decoded = (key, image) }
+        if let image {
+            decoded.removeAll { $0.key == key }
+            decoded.append((key, image))
+            if decoded.count > Self.decodedKept { decoded.removeFirst() }
+        }
         return image
     }
 }

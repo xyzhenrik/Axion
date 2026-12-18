@@ -39,7 +39,7 @@ axion-reader.workspace = true
 axion-translate.workspace = true
 axion-voice.workspace = true
 axion-safebrowsing.workspace = true
-axion-shields.workspace = true
+axion-shields = { workspace = true, features = ["download"] }
 axion-tabs.workspace = true
 axion-store.workspace = true
 axion-sync.workspace = true

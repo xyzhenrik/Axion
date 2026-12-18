@@ -16,3 +16,4 @@ todo.txt
 # The whole docs directory is local only.
 /docs/
 apple/AxionIOS/Info.plist
+apple/AxionIOS/WidgetsInfo.plist

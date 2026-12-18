@@ -6,8 +6,11 @@ import UniformTypeIdentifiers
 /// ID, Touch ID or the passcode, named after what the device has); unlocked, the saved logins
 /// with their sites' icons, search, add, edit, delete, reveal and copy (the clipboard clears
 /// itself after `passwords.clear_clipboard_seconds`), the password generator and importing a
-/// desktop Axion export or another browser's CSV. Lists never hold passwords: a password is
-/// read from the vault only when shown, copied or edited.
+/// desktop Axion export or another browser's CSV, an encrypted export of everything, the
+/// password check (weak, reused and commonly used passwords, computed on the device), and the
+/// other kinds of items the desktop's vault holds: payment cards, addresses and secure notes.
+/// Lists never hold secrets: a password is read from the vault only when shown, copied or
+/// edited, and a card's number and security code only after the system asked the user again.
 public struct PasswordsView: View {
     @Bindable var store: VaultStore
     @Environment(\.localizer) private var t
@@ -18,6 +21,13 @@ public struct PasswordsView: View {
     @State private var asksExportPassword = false
     @State private var importResult: String?
     @State private var confirmsDeletingLost = false
+    @State private var addingItem: VaultItemEditor.Start?
+    @State private var checking = false
+    @State private var warnsAboutExport = false
+    @State private var asksExportPassword2 = false
+    @State private var exportEncryptionPassword = ""
+    @State private var exportDocument: PasswordExportDocument?
+    @State private var savesExport = false
 
     public init(store: VaultStore) {
         _store = Bindable(store)
@@ -29,14 +39,18 @@ public struct PasswordsView: View {
                 if store.state == .unlocked {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            adding = true
+                            startAdding()
                         } label: {
-                            Label(t("Add Password"), systemImage: "plus")
+                            Label(addTitle, systemImage: "plus")
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
+                            Button(t("Password Check…")) { checking = true }
+                            Divider()
                             Button(t("Import Passwords…")) { importing = true }
+                            Button(t("Export Passwords…")) { warnsAboutExport = true }
+                            Divider()
                             Button(t("Lock Passwords")) { store.lock() }
                         } label: {
                             Label(t("More"), systemImage: "ellipsis.circle")
@@ -47,6 +61,32 @@ public struct PasswordsView: View {
             .sheet(isPresented: $adding) {
                 PasswordEditor(store: store, entry: nil, initial: PasswordDraft()) { adding = false }
                     .environment(\.localizer, t)
+            }
+            .sheet(item: $addingItem) { start in
+                VaultItemEditor(store: store, item: nil, start: start) { addingItem = nil }
+                    .environment(\.localizer, t)
+            }
+            .sheet(isPresented: $checking) {
+                PasswordCheckView(store: store) { checking = false }
+                    .environment(\.localizer, t)
+            }
+            .confirmationDialog(
+                t("Export your passwords?"), isPresented: $warnsAboutExport, titleVisibility: .visible
+            ) {
+                Button(t("Continue")) { asksExportPassword2 = true }
+                Button(t("Cancel"), role: .cancel) {}
+            } message: {
+                Text(
+                    t(
+                        "The file holds all your passwords, cards, addresses and notes, encrypted with a password you choose now. Anyone with the file and that password can read them. Keep both safe."
+                    ))
+            }
+            .alert(t("Password for the Export"), isPresented: $asksExportPassword2) {
+                SecureField(t("Password"), text: $exportEncryptionPassword)
+                Button(t("Export")) { makeExport() }
+                Button(t("Cancel"), role: .cancel) { exportEncryptionPassword = "" }
+            } message: {
+                Text(t("You need this password to restore the passwords from the file."))
             }
             .fileImporter(
                 isPresented: $importing, allowedContentTypes: [.json, .commaSeparatedText, .plainText, .data]
@@ -156,12 +196,82 @@ public struct PasswordsView: View {
 
     // MARK: Unlocked
 
+    private var addTitle: String {
+        switch store.selectedKind {
+        case .login: t("Add Password")
+        case .card: t("Add Card")
+        case .address: t("Add Address")
+        case .note: t("Add Secure Note")
+        }
+    }
+
+    private func startAdding() {
+        if let start = VaultItemEditor.Start.empty(store.selectedKind) {
+            addingItem = start
+        } else {
+            adding = true
+        }
+    }
+
+    /// The vault's own file format, encrypted with the password the user just chose. The user is
+    /// asked once more (Face ID, Touch ID or the passcode) before the file is made.
+    private func makeExport() {
+        let password = exportEncryptionPassword
+        exportEncryptionPassword = ""
+        Task {
+            guard await store.confirmUser(reason: t("Export your passwords")),
+                let data = store.exportEncrypted(password: password)
+            else { return }
+            exportDocument = PasswordExportDocument(data: data)
+            savesExport = true
+        }
+    }
+
+    private var kindPicker: some View {
+        Picker(t("Show"), selection: $store.selectedKind) {
+            ForEach(VaultKind.allCases) { kind in
+                Text(vaultKindTitle(kind, t)).tag(kind)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    private var itemRows: some View {
+        ForEach(store.items) { item in
+            NavigationLink {
+                VaultItemDetail(store: store, item: item)
+                    .environment(\.localizer, t)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: vaultSymbol(item.kind))
+                        .frame(width: 22)
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).lineLimit(1)
+                        if !item.subtitle.isEmpty {
+                            Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .swipeActions {
+                Button(t("Delete"), role: .destructive) { store.delete(item) }
+            }
+        }
+    }
+
     private var list: some View {
         List {
+            Section { kindPicker }
+                .listRowBackground(Color.clear)
             if let problem = store.problem {
                 Text(describe(problem)).foregroundStyle(.red)
             }
-            ForEach(store.entries) { entry in
+            if store.selectedKind != .login { itemRows }
+            ForEach(store.selectedKind == .login ? store.entries : []) { entry in
                 NavigationLink {
                     PasswordDetail(store: store, entry: entry)
                         .environment(\.localizer, t)
@@ -179,20 +289,45 @@ public struct PasswordsView: View {
             }
         }
         .searchable(text: $store.query, prompt: t("Search Passwords"))
+        // On the list, not next to the importer: SwiftUI keeps one file panel per view.
+        .fileExporter(
+            isPresented: $savesExport, document: exportDocument, contentType: .json,
+            defaultFilename: "Axion Passwords"
+        ) { _ in
+            exportDocument = nil
+        }
         .overlay {
-            if store.entries.isEmpty {
+            if (store.selectedKind == .login ? store.entries.isEmpty : store.items.isEmpty) {
                 if store.query.isEmpty {
                     ContentUnavailableView {
-                        Label(t("No Passwords Saved"), systemImage: "key")
+                        Label(emptyTitle, systemImage: vaultSymbol(store.selectedKind))
                     } description: {
-                        Text(t("Passwords you save when you sign in to websites appear here."))
+                        Text(emptyText)
                     } actions: {
-                        Button(t("Add Password")) { adding = true }
+                        Button(addTitle) { startAdding() }
                     }
                 } else {
                     ContentUnavailableView.search(text: store.query)
                 }
             }
+        }
+    }
+
+    private var emptyTitle: String {
+        switch store.selectedKind {
+        case .login: t("No Passwords Saved")
+        case .card: t("No Cards Saved")
+        case .address: t("No Addresses Saved")
+        case .note: t("No Secure Notes Saved")
+        }
+    }
+
+    private var emptyText: String {
+        switch store.selectedKind {
+        case .login: t("Passwords you save when you sign in to websites appear here.")
+        case .card: t("Payment cards you add appear here. Their numbers stay hidden until you unlock them.")
+        case .address: t("Addresses you add appear here.")
+        case .note: t("Notes you add appear here, encrypted like your passwords.")
         }
     }
 
@@ -269,6 +404,8 @@ func describeVaultProblem(_ problem: VaultProblem, _ t: Localizer) -> String {
     case .wrongExportPassword: return t("Wrong password")
     case .notAnExport: return t("This isn't an Axion passwords export.")
     case .emptySite: return t("Enter the website.")
+    case .emptyItem: return t("Enter something to save.")
+    case .exportPasswordEmpty: return t("Enter a password for the export.")
     case .other(let message): return message
     }
 }

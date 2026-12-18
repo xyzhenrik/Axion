@@ -17,12 +17,17 @@ path = "src/bin/uniffi-bindgen.rs"
 [dependencies]
 axion-config.workspace = true
 axion-i18n.workspace = true
+axion-import.workspace = true
 axion-store.workspace = true
+# Filter lists and the WebKit content blocker export. No `download` feature: the apps fetch the
+# lists with URLSession, so no TLS stack (rustls, ring) is built for the Apple targets.
+axion-shields.workspace = true
 # The password vault (Apple: unlocked by a Keychain secret, no TPM; the workspace entry already
 # has default features off).
 axion-vault.workspace = true
 serde_json = "1"
 thiserror.workspace = true
+url = "2"
 uniffi = { version = "0.33", features = ["cli"] }
 zeroize = "1"
 

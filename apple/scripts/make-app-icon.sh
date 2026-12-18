@@ -15,10 +15,10 @@ set_dir="$out/Assets.xcassets/AppIcon.appiconset"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# The mark, centred on the 1024 canvas (same polygon and optical offset as assets/icons/source).
+# The mark, centred on the 1024 canvas (same polygon as assets/icons/source).
 POLY="81,34 86,34 135,123 107,123 73,100 59,123 31,123 57,77 90,99 71,56"
 glyph_g() { # fill scale
-  printf '<g fill="%s" transform="translate(512 520) scale(%s) translate(-83 -78.5)"><polygon points="%s"/></g>' "$1" "$2" "$POLY"
+  printf '<g fill="%s" transform="translate(512 505) scale(%s) translate(-83 -78.5)"><polygon points="%s"/></g>' "$1" "$2" "$POLY"
 }
 svg() { # body
   printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">%s</svg>\n' "$1"

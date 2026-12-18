@@ -78,6 +78,9 @@ public struct SettingsPane: View {
             ForEach(section.groups) { group in
                 SettingsBox(model: model, group: group)
             }
+            if section.id == "privacy" {
+                BrowsingDataSection(model: model)
+            }
             if section.id == "keyboard" {
                 ShortcutList(model: model)
             }

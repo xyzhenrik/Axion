@@ -23,6 +23,10 @@ public struct AddressBarOptions: Equatable, Sendable {
     /// `address.suggest_per_section`: rows of a suggestion section (the matching recent
     /// searches while typing, the recently visited sites on an empty field).
     public var suggestPerSection = 3
+    /// `address.suggest_history` and `address.suggest_bookmarks`: whether the list draws from
+    /// the visited pages and the bookmarks.
+    public var suggestHistory = true
+    public var suggestBookmarks = true
     /// `address.voice_input`: the microphone button.
     public var voiceInput = true
     /// `address.voice_silence_seconds`: voice search ends after this much silence.
@@ -31,6 +35,8 @@ public struct AddressBarOptions: Equatable, Sendable {
     public var voiceStartTimeout: TimeInterval = 6
     /// `layout.phone_bar_style`.
     public var phoneBarStyle = PhoneBarStyle.compact
+    /// `layout.phone_bar_*`: when the iPhone's bottom bar shrinks and expands while scrolling.
+    public var barScroll = BarScrollOptions()
 
     public init() {}
 
@@ -41,6 +47,8 @@ public struct AddressBarOptions: Equatable, Sendable {
         if let max = value("address.recent_searches_max")?.intValue { recentSearchesMax = Int(clamping: max) }
         if let rows = value("address.suggest_per_section")?.intValue { suggestPerSection = Int(clamping: rows) }
         if let on = value("address.voice_input")?.boolValue { voiceInput = on }
+        if let on = value("address.suggest_history")?.boolValue { suggestHistory = on }
+        if let on = value("address.suggest_bookmarks")?.boolValue { suggestBookmarks = on }
         if let seconds = value("address.voice_silence_seconds")?.doubleValue, seconds > 0 {
             voiceSilence = seconds
         }
@@ -48,6 +56,7 @@ public struct AddressBarOptions: Equatable, Sendable {
             voiceStartTimeout = seconds
         }
         phoneBarStyle = PhoneBarStyle(setting: value("layout.phone_bar_style")?.stringValue)
+        barScroll = BarScrollOptions(value: value)
     }
 }
 
@@ -74,12 +83,15 @@ public struct SuggestionPlan: Equatable, Sendable {
         case search(String)
         /// A site: its real icon, title and address.
         case site(SearchResult)
+        /// Open the typed address as it is (shown when no known site matches it).
+        case open(String)
 
         public var id: String {
             switch self {
             case .recentSearch(let text): return "recent|\(text)"
             case .search(let text): return "search|\(text)"
             case .site(let hit): return hit.id
+            case .open(let text): return "open|\(text)"
             }
         }
     }
@@ -104,6 +116,15 @@ public struct SuggestionPlan: Equatable, Sendable {
     ) -> SuggestionPlan {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let perSection = max(options.suggestPerSection, 1)
+        // The sources the user switched off give no rows (the first hit may be one of them).
+        let hits = hits.filter {
+            switch $0.kind {
+            case .history: return options.suggestHistory
+            case .bookmark: return options.suggestBookmarks
+            default: return true
+            }
+        }
+        let history = options.suggestHistory ? history : []
         var sections: [Section] = []
         func add(_ kind: Kind, _ rows: [Row]) {
             if !rows.isEmpty { sections.append(Section(kind: kind, rows: rows)) }
@@ -112,11 +133,11 @@ public struct SuggestionPlan: Equatable, Sendable {
             if options.recentSearches {
                 add(.recentSearches, recents.prefix(max(options.recentSearchesMax, 0)).map(Row.recentSearch))
             }
-            add(
-                .recentlyVisited,
-                history.prefix(perSection).map {
-                    Row.site(SearchResult(kind: .history, title: $0.title, url: $0.url, detail: "", score: 0))
-                })
+            // One row per site: a site's pages collapse into its most recent one.
+            let visited = history.map {
+                SearchResult(kind: .history, title: $0.title, url: $0.url, detail: "", score: 0)
+            }
+            add(.recentlyVisited, collapsingSites(visited).prefix(perSection).map(Row.site))
         } else {
             if case .search(let search)? = AddressInput.parse(text) { add(.searchFor, [.search(search)]) }
             if options.recentSearches {
@@ -125,12 +146,72 @@ public struct SuggestionPlan: Equatable, Sendable {
                 }
                 add(.recentSearches, matches.prefix(perSection).map(Row.recentSearch))
             }
-            if let top = hits.first { add(.topHit, [.site(top)]) }
+            if let top = hits.first {
+                add(.topHit, [.site(top)])
+            } else if case .url? = AddressInput.parse(text) {
+                // No known site matches the address: it can still be opened.
+                add(.topHit, [.open(text)])
+            }
             let rest = hits.dropFirst()
             add(.bookmarks, rest.filter { $0.kind == .bookmark }.map(Row.site))
-            add(.history, rest.filter { $0.kind == .history }.map(Row.site))
+            // Visited pages of one site are one row, and not again what the Top Hit already is.
+            let topSite = hits.first.flatMap { SiteKey.key(of: $0.url) }
+            let pages = collapsingSites(rest.filter { $0.kind == .history })
+                .filter { topSite == nil || SiteKey.key(of: $0.url) != topSite }
+            add(.history, pages.map(Row.site))
         }
         return SuggestionPlan(sections: sections)
+    }
+}
+
+extension SuggestionPlan {
+    /// One entry per site, in the order of the first page of each site (the most recent, or the
+    /// best match, comes first). The entry kept is the site's own front page when the list has
+    /// it, else the first (most recent) page of the site, so `mangoclient.com` and
+    /// `mangoclient.com/blog/post` become a single row. Addresses without a host (files, the
+    /// start page) are never merged.
+    public static func collapsingSites(_ hits: [SearchResult]) -> [SearchResult] {
+        var order: [String] = []
+        var chosen: [String: SearchResult] = [:]
+        for hit in hits {
+            let key = SiteKey.key(of: hit.url) ?? "url|\(hit.url)"
+            if let current = chosen[key] {
+                if !SiteKey.isFrontPage(current.url), SiteKey.isFrontPage(hit.url) { chosen[key] = hit }
+            } else {
+                order.append(key)
+                chosen[key] = hit
+            }
+        }
+        return order.compactMap { chosen[$0] }
+    }
+}
+
+/// What makes two addresses the same site in the suggestion list.
+public enum SiteKey {
+    /// The host without `www.`, lower case, plus a port that is not the scheme's default; nil for
+    /// an address without a host.
+    public static func key(of address: String) -> String? {
+        guard let components = URLComponents(string: address),
+            let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            var host = components.host?.lowercased(), !host.isEmpty
+        else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        if let port = components.port, port != (scheme == "https" ? 443 : 80) { host += ":\(port)" }
+        return host
+    }
+
+    /// The address is the site's front page (no path, query or fragment).
+    public static func isFrontPage(_ address: String) -> Bool {
+        guard let components = URLComponents(string: address) else { return false }
+        return (components.path.isEmpty || components.path == "/") && components.query == nil
+            && components.fragment == nil
+    }
+
+    /// What a site row shows under its title: the site's name (`mangoclient.com`), or the whole
+    /// address when it has no host.
+    public static func label(of address: String) -> String {
+        guard let key = key(of: address) else { return address }
+        return key
     }
 }
 
@@ -148,9 +229,17 @@ extension BrowserModel {
             options: addressBar)
     }
 
-    /// The list is shown: the field is being edited and there is something to list.
+    /// The popover list (Mac, iPad) is shown: the field is being edited and there is something
+    /// to list.
     public var showsSuggestions: Bool {
         isEditingAddress && !suggestionPlan.isEmpty
+    }
+
+    /// The iPhone's full-screen suggestions surface is shown: the whole time the field is being
+    /// edited, even with nothing to list (an empty profile), so the start page or the page never
+    /// shows through above the keyboard.
+    public var showsSuggestionsSurface: Bool {
+        isEditingAddress
     }
 
     /// Reads the address field's settings from the core's schema values.

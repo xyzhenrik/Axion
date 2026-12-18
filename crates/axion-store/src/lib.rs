@@ -160,6 +160,12 @@ const MIGRATIONS: &[&str] = &[
         position INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX reading_list_by_added ON reading_list(added_at);",
+    // 24: downloads that are not over yet (the Apple apps list running and paused ones next to
+    // the ended ones): bytes received so far, when it started, and the file with the resume data
+    // of a paused one. Ended downloads keep the defaults, so the desktop's reads are unchanged
+    "ALTER TABLE downloads ADD COLUMN received INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN resume_path TEXT NOT NULL DEFAULT '';",
 ];
 
 /// A quick note (the start page's Notes card).
@@ -321,11 +327,25 @@ pub struct StoredDownload {
     pub mime_type: String,
     /// Bytes.
     pub size: i64,
-    /// "complete", "cancelled" or "failed".
+    /// "complete", "cancelled" or "failed" (the Apple apps also list "running" and "paused").
     pub state: String,
-    /// Unix seconds.
+    /// Unix seconds (for a download that is not over: when it started).
     pub finished: i64,
 }
+
+/// What the Apple apps know of a download besides [`StoredDownload`]'s fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DownloadProgress {
+    /// Bytes received so far.
+    pub received: i64,
+    /// Unix seconds when it started (0: unknown, an entry of the desktop).
+    pub started: i64,
+    /// The file holding the resume data of a paused download (empty: none).
+    pub resume_path: String,
+}
+
+/// States of a download that is not over (the desktop lists only ended ones).
+pub const DOWNLOAD_ACTIVE_STATES: [&str; 2] = ["running", "paused"];
 
 /// A saved tab of the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -408,6 +428,7 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+mod bookmark_folders;
 mod bookmarks_edit;
 mod export;
 mod reading_list;
@@ -416,6 +437,7 @@ mod session_windows;
 pub use session_recovery::{recovery_dumps, write_recovery_dump};
 pub use session_windows::{SessionWindow, WindowBounds};
 pub mod search;
+pub use bookmark_folders::{FOLDER_SEPARATOR, clean_folder_name, clean_folder_path, is_inside};
 pub use export::ExportBookmark;
 pub use reading_list::{ReadingFilter, ReadingItem, normalize_reading_url};
 
@@ -831,6 +853,12 @@ impl Store {
     pub fn clear_history_since(&self, since: i64) -> Result<()> {
         self.conn.execute("DELETE FROM visits WHERE at >= ?1", [since])?;
         self.conn.execute("DELETE FROM urls WHERE id NOT IN (SELECT DISTINCT url_id FROM visits)", [])?;
+        // A page that was visited before `since` too is last visited then, not at a deleted visit.
+        self.conn.execute(
+            "UPDATE urls SET last_visit = (SELECT MAX(at) FROM visits WHERE url_id = urls.id)
+             WHERE last_visit >= ?1",
+            [since],
+        )?;
         Ok(())
     }
 
@@ -1080,12 +1108,21 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The download list, newest first.
+    /// The list of ended downloads, newest first (running and paused ones are not in it).
     pub fn downloads(&self, limit: usize) -> Result<Vec<StoredDownload>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, url, path, file_name, mime_type, size, state, finished FROM downloads
-             ORDER BY finished DESC, id DESC LIMIT ?1",
-        )?;
+        self.downloads_where(limit, "WHERE state NOT IN ('running', 'paused')")
+    }
+
+    /// Every entry, running and paused ones too, newest first.
+    pub fn all_downloads(&self, limit: usize) -> Result<Vec<StoredDownload>> {
+        self.downloads_where(limit, "")
+    }
+
+    fn downloads_where(&self, limit: usize, filter: &str) -> Result<Vec<StoredDownload>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, url, path, file_name, mime_type, size, state, finished FROM downloads {filter}
+             ORDER BY finished DESC, id DESC LIMIT ?1"
+        ))?;
         let rows = stmt.query_map([limit as i64], |r| {
             Ok(StoredDownload {
                 id: r.get(0)?,
@@ -1099,6 +1136,64 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Starts a download that is not over: the entry is listed from `started` on.
+    pub fn begin_download(&self, d: &StoredDownload, started: i64) -> Result<i64> {
+        let id = self.add_download(&StoredDownload { finished: started, ..d.clone() })?;
+        self.conn.execute("UPDATE downloads SET started = ?2 WHERE id = ?1", params![id, started])?;
+        Ok(id)
+    }
+
+    /// Changes an entry: its file, size, state, progress and note. An entry that ends (any state
+    /// but running and paused) is finished at `now`; one that goes on keeps its place in the list.
+    /// An unknown id is not an error.
+    pub fn update_download(
+        &self,
+        id: i64,
+        d: &StoredDownload,
+        progress: &DownloadProgress,
+        note: &str,
+        now: i64,
+    ) -> Result<()> {
+        let ended = !DOWNLOAD_ACTIVE_STATES.contains(&d.state.as_str());
+        self.conn.execute(
+            "UPDATE downloads SET path = ?2, file_name = ?3, mime_type = ?4, size = ?5, state = ?6,
+                 received = ?7, resume_path = ?8, note = ?9, finished = CASE WHEN ?10 THEN ?11 ELSE finished END
+             WHERE id = ?1",
+            params![
+                id,
+                d.path,
+                d.file_name,
+                d.mime_type,
+                d.size,
+                d.state,
+                progress.received,
+                progress.resume_path,
+                note,
+                ended,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The progress columns of the entries, by entry id.
+    pub fn download_progress(&self) -> Result<std::collections::HashMap<i64, DownloadProgress>> {
+        let mut stmt = self.conn.prepare("SELECT id, received, started, resume_path FROM downloads")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                DownloadProgress { received: r.get(1)?, started: r.get(2)?, resume_path: r.get(3)? },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Removes the ended entries (not running or paused downloads, not their files).
+    pub fn clear_ended_downloads(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM downloads WHERE state NOT IN ('running', 'paused')", [])?;
+        Ok(())
     }
 
     pub fn remove_download(&self, id: i64) -> Result<()> {

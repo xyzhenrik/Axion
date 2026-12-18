@@ -56,6 +56,29 @@ public enum WallpaperChoice: Equatable, Sendable {
     }
 }
 
+/// The random number each tab's start page picks its "landscapes" wallpaper with. Chosen once
+/// per tab (on first use) and kept, so the start page showing again (after the tab overview, a
+/// back navigation, a re-render) and its card in the tab overview all show the same picture; a
+/// new tab gets a new number.
+public struct WallpaperSeeds: Sendable {
+    private var seeds: [UUID: Int] = [:]
+
+    public init() {}
+
+    /// The tab's number; `make` is asked only the first time.
+    public mutating func seed(for tab: UUID, make: () -> Int) -> Int {
+        if let known = seeds[tab] { return known }
+        let value = make()
+        seeds[tab] = value
+        return value
+    }
+
+    /// The tab is closed.
+    public mutating func forget(_ tab: UUID) {
+        seeds[tab] = nil
+    }
+}
+
 /// The start page's settings: the desktop's `home.*` keys, read from the core's values.
 public struct StartPageConfig: Equatable, Sendable {
     public var showTopSites = true

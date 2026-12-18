@@ -30,11 +30,24 @@ public struct AddressField: View {
     /// While not edited, shows only the site's name, centred, as Safari's iPhone bar does (the
     /// whole address appears once the field is tapped).
     let collapsesToHost: Bool
+    /// The field's glass joins a `GlassEffectContainer`'s morphing under this id (the iPhone's bar
+    /// turns into its small capsule and back); nil keeps the glass on its own.
+    let glassID: String?
+    let glassNamespace: Namespace.ID?
+    /// Opens Axion's Settings, for the Shields panel's link (nil: no link).
+    let openSettings: (() -> Void)?
+    /// The Shields panel the lock opens.
+    @State private var showsShields = false
+    @Namespace private var ownNamespace
 
     public init(
         model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
-        showsReload: Bool = false, fillsWidth: Bool = false, collapsesToHost: Bool = false
+        showsReload: Bool = false, fillsWidth: Bool = false, collapsesToHost: Bool = false,
+        glassID: String? = nil, glassNamespace: Namespace.ID? = nil, openSettings: (() -> Void)? = nil
     ) {
+        self.openSettings = openSettings
+        self.glassID = glassID
+        self.glassNamespace = glassNamespace
         self.model = model
         self.height = height
         self.width = width
@@ -46,10 +59,7 @@ public struct AddressField: View {
 
     public var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: leadingSymbol)
-                .foregroundStyle(.secondary)
-                .imageScale(.small)
-                .frame(width: 16)
+            leadingIcon
             ZStack(alignment: .leading) {
                 editor
                     // While not editing, the address is drawn by `elidedAddress`.
@@ -91,6 +101,7 @@ public struct AddressField: View {
             }
         }
         .glassEffect(style == .glass ? Glass.regular : Glass.identity, in: .capsule)
+        .glassEffectID(glassID ?? "address-field", in: glassNamespace ?? ownNamespace)
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
         }
@@ -209,6 +220,34 @@ public struct AddressField: View {
             .accessibilityLabel(t("Search or enter website name"))
     }
 
+    /// The lock (or globe) of a web page opens the Shields panel; the magnifier is just an icon.
+    @ViewBuilder
+    private var leadingIcon: some View {
+        let icon = Image(systemName: leadingSymbol)
+            .foregroundStyle(.secondary)
+            .imageScale(.small)
+            .frame(width: 16)
+        if opensShields {
+            Button {
+                showsShields = true
+            } label: {
+                icon.frame(width: 24, height: max(24, height - 8)).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 16)
+            .popover(isPresented: $showsShields) {
+                ShieldsPanel(model: model, openSettings: openSettings)
+            }
+            .accessibilityLabel(t("Shields on This Website"))
+        } else {
+            icon
+        }
+    }
+
+    private var opensShields: Bool {
+        !focused && model.shields.isAvailable && ShieldsPanelLogic.canConfigure(model.selectedTab?.page.url)
+    }
+
     private var leadingSymbol: String {
         if focused || model.selectedTab?.isStartPage != false { return "magnifyingglass" }
         return model.selectedTab?.page.url?.scheme == "https" ? "lock.fill" : "globe"
@@ -259,11 +298,14 @@ public struct SuggestionsPanel: View {
 
     let model: BrowserModel
     let style: Style
+    /// `.fullScreen`: how much of the bottom the field's bar covers; the rows end above it.
+    let bottomClearance: CGFloat
     @Environment(\.localizer) private var t
 
-    public init(model: BrowserModel, style: Style = .popover) {
+    public init(model: BrowserModel, style: Style = .popover, bottomClearance: CGFloat = 0) {
         self.model = model
         self.style = style
+        self.bottomClearance = bottomClearance
     }
 
     public var body: some View {
@@ -285,8 +327,13 @@ public struct SuggestionsPanel: View {
                 .padding(.vertical, 8)
             }
             .scrollDismissesKeyboard(.never)
+            .safeAreaPadding(.bottom, bottomClearance)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(.background)
+            // Opaque over the whole screen, behind the keyboard and the bar too (the page must
+            // not show through).
+            .background {
+                Rectangle().fill(.background).ignoresSafeArea()
+            }
         }
     }
 
@@ -359,6 +406,8 @@ public struct SuggestionsPanel: View {
             ) { model.search(query) }
         case .site(let hit):
             siteRow(hit, highlighted: highlighted)
+        case .open(let text):
+            searchRow(text, systemImage: "globe") { model.search(text) }
         }
     }
 
@@ -387,7 +436,8 @@ public struct SuggestionsPanel: View {
                 FaviconView(address: hit.url, size: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hit.displayTitle).lineLimit(1)
-                    Text(hit.url)
+                    // A visited site is one row: its name, not the address of one of its pages.
+                    Text(hit.kind == .history ? SiteKey.label(of: hit.url) : hit.url)
                         .font(.caption)
                         .lineLimit(1)
                         .truncationMode(.middle)
