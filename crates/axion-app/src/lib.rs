@@ -547,12 +547,31 @@ fn log_monitors(event_loop: &ActiveEventLoop) {
     }
 }
 
+thread_local! {
+    /// This thread runs a call whose panic is caught (see [`survive`]).
+    static SURVIVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f`, which may panic in code we do not own (a platform adapter): the panic is caught and
+/// only logged (no crash report, no dialog), and the result is `None`.
+pub(crate) fn survive<R>(f: impl FnOnce() -> R) -> Option<R> {
+    let before = SURVIVING.with(|s| s.replace(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    SURVIVING.with(|s| s.set(before));
+    result.ok()
+}
+
 /// A panic is logged with its thread, place and backtrace (tracing, and `last-panic.txt` in the
 /// settings directory), so a crash report has something to go on even when stderr is gone.
 /// The default hook still runs after it. Panics unwind: the browser's `Drop` saves the session.
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // A panic of a call that is allowed to fail (see `survive`) is a warning, no crash.
+        if SURVIVING.with(std::cell::Cell::get) {
+            tracing::warn!("a panic was caught and the start goes on: {info}");
+            return;
+        }
         let thread = std::thread::current();
         let backtrace = std::backtrace::Backtrace::force_capture();
         let report =

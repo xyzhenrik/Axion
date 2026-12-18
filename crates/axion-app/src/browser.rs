@@ -4993,7 +4993,9 @@ impl Browser {
             }
         }
         for mut request in requests {
-            if !self.config.window.raise_on_external_link {
+            // (A launch without links, the icon or the menu entry, always raises the window: it
+            // is the only thing it is for.)
+            if !self.config.window.raise_on_external_link && !request.urls.is_empty() {
                 // Links still open; the window stays where it is.
                 request.focus = false;
                 request.token = None;
@@ -5059,7 +5061,9 @@ impl Browser {
     fn raise_for_launch(&mut self, token: Option<&str>) {
         use crate::platform::activation::{self, Raise};
         let kwin = self.config.window.raise_via_kwin && activation::kwin_available(&self.window);
-        match activation::raise(&self.window, token, !kwin) {
+        let raised = activation::raise(&self.window, token, !kwin);
+        tracing::info!(?raised, window = self.window_id().0, "raised the window for another launch");
+        match raised {
             Raise::Token if kwin => {
                 let wait = Duration::from_millis(u64::from(self.config.window.raise_check_ms));
                 self.raise_check = Some(Instant::now() + wait);

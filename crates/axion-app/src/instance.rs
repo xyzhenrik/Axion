@@ -577,6 +577,22 @@ impl ClaimLock {
 }
 
 fn send(path: &Path, request: &Request) -> io::Result<Answer> {
+    let pid = endpoint_pid(path);
+    tracing::info!(
+        ?pid,
+        focus = request.focus,
+        urls = request.urls.len(),
+        "handing the launch over to the running Axion"
+    );
+    // Windows' foreground lock: this process has the user's input (they just launched it), the
+    // running one has not. Say it may take the foreground before it is asked to.
+    #[cfg(windows)]
+    if request.focus
+        && let Some(pid) = pid
+    {
+        let allowed = crate::platform::windows::allow_foreground(pid);
+        tracing::info!(pid, allowed, "letting the running Axion take the foreground");
+    }
     let mut stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;

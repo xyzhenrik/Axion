@@ -32,6 +32,21 @@ pub mod activation {
         Direct,
     }
 
+    /// Windows: restores and raises the window (`SetForegroundWindow`; the launching process
+    /// allowed it); when Windows keeps it behind, the taskbar button flashes (`NoToken`).
+    #[cfg(windows)]
+    pub fn raise(window: &winit::window::Window, _token: Option<&str>, _attention: bool) -> Raise {
+        if super::windows::bring_to_front(window) {
+            tracing::info!("the window was brought to the front");
+            Raise::Direct
+        } else {
+            tracing::info!("Windows kept the window behind: its taskbar button flashes");
+            window.request_user_attention(Some(winit::window::UserAttentionType::Critical));
+            Raise::NoToken
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn raise(window: &winit::window::Window, _token: Option<&str>, _attention: bool) -> Raise {
         window.set_minimized(false);
         window.focus_window();

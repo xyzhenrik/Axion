@@ -42,6 +42,7 @@ use axion_config::{AssistiveTech, Config};
 use axion_kit::{Live, Ui, WindowA11y};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
+use winit::raw_window_handle::HasDisplayHandle as _;
 use winit::window::{Window, WindowAttributes};
 
 /// What AccessKit's thread hands to the window.
@@ -98,27 +99,99 @@ pub fn wanted(config: &Config) -> bool {
     config.preferences.accessibility.enabled != AssistiveTech::Off
 }
 
-/// The window's attributes for an adapter: AccessKit must be attached before the window is
-/// shown for the first time, so it starts hidden ([`attach`] shows it). Wayland has no hidden
-/// windows (the attribute does nothing there, and AccessKit needs none).
-pub fn attributes(attributes: WindowAttributes, config: &Config) -> WindowAttributes {
-    if wanted(config) { attributes.with_visible(false) } else { attributes }
+/// How a window comes up so that AccessKit's adapter exists before the window is shown.
+///
+/// AccessKit's winit adapter panics when the window is already visible, and a window made with
+/// `with_maximized(true)` is: on Windows winit maximizes it with `ShowWindow(SW_MAXIMIZE)`
+/// right after creating it, which shows it. So a window that gets an adapter is created hidden
+/// and not maximized; [`reveal`] maximizes and shows it once the adapter is attached and the
+/// window is placed (so it never flashes at a wrong size or place either).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowPlan {
+    /// `with_visible` of the window's attributes.
+    pub visible_at_creation: bool,
+    /// `with_maximized` of the window's attributes.
+    pub maximized_at_creation: bool,
+    /// [`reveal`] maximizes the window (it was asked to start maximized).
+    pub maximize_on_reveal: bool,
+    /// [`reveal`] maximizes before it shows the window (Windows: maximizing shows it, straight
+    /// at its final size); else after (X11: the window manager only maximizes a mapped window).
+    pub maximize_first: bool,
 }
 
-/// Attaches the adapter to a window made with [`attributes`] and shows the window.
+/// What a window is made with. `deferred`: an adapter will be attached to it and the display
+/// server has hidden windows (not Wayland, where AccessKit needs none). `maximize_first`: the
+/// platform maximizes a hidden window (everything but X11).
+pub fn show_plan(deferred: bool, maximized: bool, maximize_first: bool) -> ShowPlan {
+    if deferred {
+        ShowPlan {
+            visible_at_creation: false,
+            maximized_at_creation: false,
+            maximize_on_reveal: maximized,
+            maximize_first,
+        }
+    } else {
+        ShowPlan {
+            visible_at_creation: true,
+            maximized_at_creation: maximized,
+            maximize_on_reveal: false,
+            maximize_first,
+        }
+    }
+}
+
+/// The plan for a window of this event loop with this config.
+pub fn plan_for(event_loop: &ActiveEventLoop, config: &Config, maximized: bool) -> ShowPlan {
+    let wayland = event_loop
+        .display_handle()
+        .is_ok_and(|d| matches!(d.as_raw(), winit::raw_window_handle::RawDisplayHandle::Wayland(_)));
+    show_plan(wanted(config) && !wayland, maximized, !cfg!(target_os = "linux"))
+}
+
+/// The window's attributes for `plan` (see [`ShowPlan`]).
+pub fn attributes(attributes: WindowAttributes, plan: ShowPlan) -> WindowAttributes {
+    attributes.with_visible(plan.visible_at_creation).with_maximized(plan.maximized_at_creation)
+}
+
+/// Maximizes (if asked) and shows a window made with [`attributes`]; call it after
+/// [`attach`] (whether or not that found an adapter) and after the window is placed.
+pub fn reveal(window: &Window, plan: ShowPlan) {
+    if plan.visible_at_creation {
+        return;
+    }
+    if plan.maximize_on_reveal && plan.maximize_first {
+        window.set_maximized(true);
+    }
+    window.set_visible(true);
+    if plan.maximize_on_reveal && !plan.maximize_first {
+        window.set_maximized(true);
+    }
+}
+
+/// Attaches the adapter to a window made with [`attributes`] (still hidden: [`reveal`] shows
+/// it). No adapter (none wanted, or creating it failed: the window then goes without screen
+/// reader support, but it starts) is `None`.
 pub fn attach(event_loop: &ActiveEventLoop, window: &Window, config: &Config) -> Option<WindowAccess> {
     if !wanted(config) {
         return None;
     }
     let inbox = Arc::new(Inbox::default());
-    let adapter = accesskit_winit::Adapter::with_direct_handlers(
-        event_loop,
-        window,
-        Activation(inbox.clone()),
-        Actions(inbox.clone()),
-        Deactivation(inbox.clone()),
-    );
-    window.set_visible(true);
+    // The adapter panics when the window was already shown: a start must never die of that.
+    let made = crate::survive(|| {
+        accesskit_winit::Adapter::with_direct_handlers(
+            event_loop,
+            window,
+            Activation(inbox.clone()),
+            Actions(inbox.clone()),
+            Deactivation(inbox.clone()),
+        )
+    });
+    let Some(adapter) = made else {
+        tracing::warn!(
+            "the accessibility adapter could not be created: starting without screen reader support"
+        );
+        return None;
+    };
     tracing::debug!("accessibility adapter attached");
     Some(WindowAccess {
         adapter,
@@ -434,15 +507,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn off_means_no_adapter_and_a_visible_window() {
+    fn off_means_no_adapter() {
         let mut config = Config::default();
         assert!(wanted(&config), "auto by default");
         config.preferences.accessibility.enabled = AssistiveTech::Off;
         assert!(!wanted(&config));
-        let attrs = attributes(Window::default_attributes(), &config);
-        assert!(attrs.visible);
         config.preferences.accessibility.enabled = AssistiveTech::Auto;
-        assert!(!attributes(Window::default_attributes(), &config).visible);
+        assert!(wanted(&config));
+    }
+
+    #[test]
+    fn an_adapter_window_starts_hidden_and_not_maximized() {
+        // The crash of Windows starts with a maximized saved state: winit shows a window it
+        // maximizes at creation, before the adapter exists.
+        for first in [true, false] {
+            let plan = show_plan(true, true, first);
+            assert!(!plan.visible_at_creation && !plan.maximized_at_creation);
+            assert!(plan.maximize_on_reveal);
+            assert_eq!(plan.maximize_first, first);
+            let attrs = attributes(Window::default_attributes(), plan);
+            assert!(!attrs.visible && !attrs.maximized);
+        }
+        let plan = show_plan(true, false, true);
+        assert!(!plan.visible_at_creation && !plan.maximize_on_reveal);
+    }
+
+    #[test]
+    fn without_an_adapter_the_window_is_made_as_asked() {
+        let plan = show_plan(false, true, true);
+        assert!(plan.visible_at_creation && plan.maximized_at_creation && !plan.maximize_on_reveal);
+        let attrs = attributes(Window::default_attributes(), plan);
+        assert!(attrs.visible && attrs.maximized);
+        assert!(!attributes(Window::default_attributes(), show_plan(false, false, true)).maximized);
     }
 
     #[test]
