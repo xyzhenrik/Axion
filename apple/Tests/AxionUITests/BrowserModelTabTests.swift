@@ -281,6 +281,15 @@ final class BrowserModelReadingListTests: XCTestCase {
 
     // MARK: Tab search and bar swipe
 
+    /// A model with the start page tab and three pages (four tabs in the normal set).
+    private func modelWithFourTabs() -> BrowserModel {
+        let model = BrowserModel(profile: nil) { FakePageHost() }
+        for address in ["https://a.example/", "https://b.example/", "https://c.example/"] {
+            model.newTab(url: URL(string: address))
+        }
+        return model
+    }
+
     func testTabSearchMatchesTitleAndAddress() {
         let model = modelWithFourTabs()
         XCTAssertEqual(model.visibleTabs(matching: "").count, 4)
