@@ -11,7 +11,7 @@
     ///  - compact: one row with Back, the Smart Search field and one glass bubble with More and
     ///    the tab overview;
     ///  - large: the Smart Search field in a capsule of its own, and below it three bubbles:
-    ///    Back and Forward, Share and Bookmarks, the tab overview and More.
+    ///    Back and Forward, Share and Bookmarks, More and the tab overview (on the right).
     /// Tapping the field (`AddressField`) lists recent searches, visited sites and the core's
     /// hits above the keyboard (`SuggestionsPanel`); while it is edited the buttons give way to
     /// Cancel. The field has the microphone for voice search.
@@ -188,7 +188,7 @@
         }
 
         /// The field on top (Cancel at its end while editing); below it three bubbles: Back and
-        /// Forward, Share and Bookmarks, the tab overview and More. Hidden while editing.
+        /// Forward, Share and Bookmarks, More and the tab overview (on the right). Hidden while editing.
         private func largeRows(editing: Bool) -> some View {
             VStack(spacing: rowSpacing) {
                 HStack(spacing: 10) {
@@ -209,10 +209,10 @@
                                 bookmarksButton.frame(maxWidth: .infinity)
                             }
                         }
-                        bubble("tabs-more") {
+                        bubble("more-tabs") {
                             HStack(spacing: 0) {
-                                tabsButton.frame(maxWidth: .infinity)
                                 moreButton.frame(maxWidth: .infinity)
+                                tabsButton.frame(maxWidth: .infinity)
                             }
                         }
                     }
