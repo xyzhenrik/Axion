@@ -141,8 +141,11 @@ public final class BrowserModel {
     public var barsMinimized = false
     /// Goes up each time something asks the shown page to scroll down (`--scroll-demo`).
     public private(set) var scrollDemoRequest = 0
-    /// Where the scroll direction last turned (the bars change after `ScrollMetrics.distance`).
-    @ObservationIgnored private var scrollAnchor: CGFloat = 0
+    /// How far the iPhone's bottom bar covers the pages (points above the safe area): web pages
+    /// extend under it and scroll their last lines clear of it.
+    public private(set) var bottomObscuredInset: CGFloat = 0
+    /// The scroll rule behind `barsMinimized` (`layout.phone_bar_*`).
+    @ObservationIgnored private var scrollTracker = BarScrollTracker()
     /// `tabs.show_audio_indicator` (the desktop's key): tabs show a speaker while they play
     /// audio or are muted.
     public var showsAudioIndicator = true
@@ -264,8 +267,7 @@ public final class BrowserModel {
 
     private func setSelection(_ id: UUID) {
         if selectedTabID != id {
-            barsMinimized = false
-            scrollAnchor = 0
+            resetBarScroll()
             // The page that is switched away from is still drawn: picture it now.
             if let previous = selectedTabID { captureThumbnail(of: previous) }
             if backgroundRenderTab == id { backgroundRenderTab = nil }
@@ -463,6 +465,7 @@ public final class BrowserModel {
             // Pictured again once the scrolling has stopped.
             self.scheduleThumbnail(of: id)
         }
+        created.setObscuredBottom(bottomObscuredInset)
         hosts[id] = created
         return created
     }
@@ -475,6 +478,10 @@ public final class BrowserModel {
         page.isPlayingAudio = state.isPlayingAudio || demoAudibleTabs.contains(id)
         let before = tabs[index].page
         tabs[index].page = page
+        // Another address, or a page that starts loading: the bar expands.
+        if id == selectedTabID, before.url != page.url || (!before.isLoading && page.isLoading) {
+            resetBarScroll()
+        }
         if finished || before.url != page.url || before.title != page.title {
             sessionChanged()
         }
@@ -722,36 +729,30 @@ public final class BrowserModel {
 
     // MARK: Scrolling
 
-    private enum ScrollMetrics {
-        /// Near the top of a page the bars always show.
-        static let topZone: CGFloat = 44
-        /// How far a page must scroll in one direction before the bars change.
-        static let distance: CGFloat = 24
+    /// Tells every page how far the bottom bar covers it (0 where the bar is not over the page).
+    public func setBottomObscuredInset(_ inset: CGFloat) {
+        guard abs(inset - bottomObscuredInset) > 0.5 else { return }
+        bottomObscuredInset = inset
+        for host in hosts.values { host.setObscuredBottom(inset) }
     }
 
     /// The shown page (or the start page) scrolled to `offset` points from its top: scrolling
     /// down minimizes the bars, scrolling up or reaching the top shows them again.
     public func pageScrolled(to offset: CGFloat) {
-        if offset <= ScrollMetrics.topZone {
-            if barsMinimized { barsMinimized = false }
-            scrollAnchor = offset
-            return
-        }
-        if barsMinimized {
-            if offset < scrollAnchor - ScrollMetrics.distance {
-                barsMinimized = false
-                scrollAnchor = offset
-            } else if offset > scrollAnchor {
-                scrollAnchor = offset
-            }
-        } else {
-            if offset > scrollAnchor + ScrollMetrics.distance {
-                barsMinimized = true
-                scrollAnchor = offset
-            } else if offset < scrollAnchor {
-                scrollAnchor = offset
-            }
-        }
+        guard scrollTracker.update(offset: offset, options: addressBar.barScroll) else { return }
+        barsMinimized = scrollTracker.isMinimized
+    }
+
+    /// Brings the minimized bar back (a tap on its capsule, the field being edited).
+    public func expandBars() {
+        scrollTracker.expand()
+        barsMinimized = false
+    }
+
+    /// A new page or tab: the bar is expanded and counts the scrolling from the top again.
+    public func resetBarScroll() {
+        scrollTracker.reset()
+        barsMinimized = false
     }
 
     /// Scrolls the shown page down by most of a screen (`--scroll-demo`).

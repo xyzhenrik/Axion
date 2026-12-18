@@ -31,6 +31,8 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
     #if os(iOS)
         /// Watches the scroll view's offset (WebKit keeps its own scroll view delegate).
         private var scrollObservation: NSKeyValueObservation?
+        /// Scrolls the app asked for (`scrollDown()`) count as the user's for a moment.
+        private var programmaticScrollUntil = Date.distantPast
     #endif
 
     /// `persistent: false` (the default) keeps no website data: the stand-in must not leave
@@ -55,7 +57,7 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
                 [weak self] scrollView, _ in
                 // UIKit changes the offset on the main thread.
                 MainActor.assumeIsolated {
-                    self?.onScroll?(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+                    self?.scrolled(scrollView)
                 }
             }
         #endif
@@ -90,7 +92,36 @@ public final class WebKitPageHost: NSObject, PageHost, WKNavigationDelegate {
         publish(finished: false)
     }
 
+    #if os(iOS)
+        /// Reports the offset to the bar logic: clamped to the scrollable range (a rubber band is
+        /// not a direction), and only what the user drives (finger down or momentum). Scrolls the
+        /// page makes itself (script, anchors, restoring a position) are ignored, except reaching
+        /// the very top, which always expands the bar.
+        private func scrolled(_ scrollView: UIScrollView) {
+            let inset = scrollView.adjustedContentInset
+            let top = -inset.top
+            let bottom = max(top, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+            let offset = min(max(scrollView.contentOffset.y, top), bottom) - top
+            let userDriven = scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+            guard userDriven || Date() < programmaticScrollUntil || offset < 1 else { return }
+            onScroll?(offset)
+        }
+    #endif
+
+    public func setObscuredBottom(_ inset: CGFloat) {
+        #if os(iOS)
+            let scrollView = webView.scrollView
+            guard abs(scrollView.contentInset.bottom - inset) > 0.5 else { return }
+            scrollView.contentInset.bottom = inset
+            scrollView.verticalScrollIndicatorInsets.bottom = inset
+        #endif
+    }
+
     public func scrollDown() {
+        #if os(iOS)
+            // The `--scroll-demo` scroll is a script's, but it must move the bar like a finger.
+            programmaticScrollUntil = Date().addingTimeInterval(2)
+        #endif
         webView.evaluateJavaScript(
             "window.scrollBy({top: Math.round(window.innerHeight * 0.8), behavior: 'smooth'})",
             completionHandler: nil)

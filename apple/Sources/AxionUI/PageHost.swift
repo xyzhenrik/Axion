@@ -29,12 +29,26 @@ extension Image {
 /// (`BrowserModel.backgroundRenderTab`): a web view draws only while it is in a window.
 public struct BrowserPageView: View {
     let model: BrowserModel
+    /// The iPhone's floating bottom bar: the page extends under it to the screen's bottom (and
+    /// stays put when the keyboard rises) and keeps its own controls above `bottomBarHeight`
+    /// points. nil: the page ends where the bar or the toolbar starts (the iPad, the Mac).
+    let bottomBarHeight: CGFloat?
 
-    public init(model: BrowserModel) {
+    public init(model: BrowserModel, bottomBarHeight: CGFloat? = nil) {
         self.model = model
+        self.bottomBarHeight = bottomBarHeight
     }
 
     public var body: some View {
+        if let bottomBarHeight {
+            pages(bottomBarHeight: bottomBarHeight)
+                .ignoresSafeArea(.keyboard)
+        } else {
+            pages(bottomBarHeight: nil)
+        }
+    }
+
+    private func pages(bottomBarHeight: CGFloat?) -> some View {
         ZStack {
             if let host = model.backgroundRenderHost {
                 PageHostView(host: host)
@@ -42,9 +56,17 @@ public struct BrowserPageView: View {
                     .accessibilityHidden(true)
             }
             if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
-                PageHostView(host: host)
+                if bottomBarHeight == nil {
+                    PageHostView(host: host)
+                } else {
+                    // Under the bar: its scroll view keeps the last lines clear of it.
+                    PageHostView(host: host)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                }
             } else {
+                // The start page scrolls under the bar; its Edit button stays above it.
                 StartPage(model: model)
+                    .safeAreaPadding(.bottom, bottomBarHeight ?? 0)
             }
         }
     }
@@ -111,6 +133,9 @@ public protocol PageHost: AnyObject {
     func setMuted(_ muted: Bool)
     /// Scrolls the page down by most of a screen (the `--scroll-demo` launch option).
     func scrollDown()
+    /// The page extends under the iPhone's bottom bar: its content scrolls this far (points)
+    /// above the bottom edge. Hosts without a scroll view ignore it.
+    func setObscuredBottom(_ inset: CGFloat)
     /// The colour the page draws behind its content (a tab card shows it until the page's
     /// picture is there); nil before the page has one.
     var pageBackgroundColor: PlatformColor? { get }
@@ -131,6 +156,8 @@ public protocol PageHost: AnyObject {
 }
 
 extension PageHost {
+    public func setObscuredBottom(_ inset: CGFloat) {}
+
     public func navigationHistory() -> PageHistory? {
         guard let url = state.url else { return nil }
         return PageHistory(entries: [SessionHistoryEntry(url: url.absoluteString, title: state.title)], index: 0)
