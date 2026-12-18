@@ -297,7 +297,7 @@ pub(crate) fn state(b: &Browser) -> State {
     let home = crate::home::is_home_url(url) || url == "about:blank";
     let favicon_url = match &t.icon_override {
         Some(over) => over.as_deref(),
-        None => Some(url),
+        None => tab.map_or(Some(url), |t| t.icon_page()),
     };
     s.address = Address {
         url: if home { String::new() } else { url.to_owned() },
@@ -2313,6 +2313,7 @@ mod tests {
                     index: i as usize,
                     title: format!("Tab {i}"),
                     favicon: None,
+                    fallback: Icon::Globe,
                     active: i == 1,
                     pinned: false,
                     audio: None,

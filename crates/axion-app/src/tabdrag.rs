@@ -16,7 +16,7 @@ use glam::Vec2;
 #[cfg(test)]
 use crate::chrome::SidebarHeader;
 use crate::chrome::{Chrome, SidebarLayout, SidebarRow, TabItem};
-use crate::favicons::{Favicons, favicon_node};
+use crate::favicons::{Favicons, favicon_or};
 use crate::tabs::Tab;
 
 /// How far outside the sidebar (or the bar's band) a drop still counts, logical px.
@@ -274,7 +274,8 @@ impl TabDrag {
         // The copy: the tab's icon and title.
         ui.clear_children(self.ghost);
         if let Some(tab) = tab {
-            favicon_node(ui, self.ghost, &tab.url, 18.0, favicons);
+            // An error page has no site icon ("" matches none): its glyph stands in.
+            favicon_or(ui, self.ghost, tab.icon_page().unwrap_or(""), 18.0, favicons, tab.fallback_icon());
             ui.add_label(
                 self.ghost,
                 &tab.label(),

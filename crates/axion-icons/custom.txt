@@ -646,6 +646,13 @@ rbf line circle 12 12 9.1
 rbf line M12 2.9c-2.5 2.4-3.8 5.4-3.8 9.1s1.3 6.7 3.8 9.1M12 2.9c2.5 2.4 3.8 5.4 3.8 9.1s-1.3 6.7-3.8 9.1
 rbf line M2.9 12h18.2
 
+# A page that cannot be opened: the globe crossed out (the glyph of the "Can't open page" page).
+@GlobeSlash
+rbf line circle 12 12 9.1
+rbf line M12 2.9c-2.5 2.4-3.8 5.4-3.8 9.1s1.3 6.7 3.8 9.1M12 2.9c2.5 2.4 3.8 5.4 3.8 9.1s-1.3 6.7-3.8 9.1
+rbf line M2.9 12h18.2
+rbf line M4.6 4.6l14.8 14.8
+
 @Network
 rb line circle 17.6 5.6 2.5
 rb line circle 6.4 12 2.5
