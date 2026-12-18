@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.9.3
+
+A fix release for Windows: Axion starts again after it was closed maximized, and starting it while it
+already runs brings its window to the front.
+
+### Fixed
+
+- Windows: Axion crashed at every start (a white window for a moment, then nothing) once it had been
+  closed maximized: the window was shown before its accessibility support was set up. Windows are now
+  created hidden, set up, then maximized and shown, and a failure of the accessibility support no
+  longer stops the start.
+- Windows: starting Axion (the icon, a link from another app) while it already runs no longer seems to
+  do nothing. The new launch lets the running Axion take the foreground; its window is restored if
+  minimized and brought to the front, or its taskbar button flashes. A launch without a link always
+  raises the window.
+- A tab that shows "Can't open page" has a crossed-out globe as its icon everywhere (tab bar, sidebar,
+  tab overview, address field) instead of the icon of the site or of the page before it, and no icon
+  is fetched for the address that failed.
+
+### Changed
+
+- Google is the default search engine (first in the list). Search engines chosen before are kept.
+- The address field can remember recent searches (`address.recent_searches`, at most
+  `address.recent_searches_max`); they are not kept in private windows.
+
 ## 0.9.2
 
 A fix release: an Axion that hangs no longer blocks every later start (Windows especially).

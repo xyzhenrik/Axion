@@ -818,7 +818,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axion-accounts"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-config",
  "directories",
@@ -831,14 +831,14 @@ dependencies = [
 
 [[package]]
 name = "axion-anim"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "axion-app"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "axion-compositor"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-config",
  "axion-glass",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "axion-config"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-i18n",
  "axion-net-types",
@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "axion-engine"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "ash",
  "axion-media",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "axion-extensions"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "axion-ffi"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-config",
  "axion-i18n",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "axion-glass"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "bytemuck",
  "image",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "axion-i18n"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tracing",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "axion-icons"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "kurbo",
  "tiny-skia 0.12.0",
@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "axion-import"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-store",
  "base64 0.22.1",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "axion-kit"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "accesskit",
  "axion-anim",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "axion-media"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-i18n",
  "base64 0.22.1",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "axion-mediadl"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "aes 0.8.4",
  "axion-i18n",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "axion-net"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "addr",
  "arti-client",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "axion-net-types"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "axion-reader"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-config",
  "serde",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "axion-safebrowsing"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "addr",
  "idna",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "axion-setup"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "embed-resource",
  "flate2",
@@ -1142,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "axion-shields"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "adblock",
  "addr",
@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "axion-store"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "addr",
  "rusqlite",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "axion-sync"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "argon2",
  "axion-config",
@@ -1184,7 +1184,7 @@ dependencies = [
 
 [[package]]
 name = "axion-tabs"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "tracing",
  "windows-sys 0.61.2",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "axion-translate"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-config",
  "axion-i18n",
@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "axion-ui"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-compositor",
  "axion-config",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "axion-update"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-config",
  "ed25519-dalek",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "axion-vault"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "addr",
  "argon2",
@@ -1264,7 +1264,7 @@ dependencies = [
 
 [[package]]
 name = "axion-winmain"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "axion-app",
  "axion-engine",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "axion-winpack"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "editpe",
 ]

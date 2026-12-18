@@ -92,6 +92,13 @@
   </requires>
 
   <releases>
+    <release version="0.9.3" date="2026-12-18">
+      <description>
+        <p>Axion starts again when it was last closed maximized (Windows), a second launch brings the
+        open window to the front, Google is the default search engine, and a tab that cannot load
+        shows a crossed-out globe.</p>
+      </description>
+    </release>
     <release version="0.9.2" date="2026-12-17">
       <description>
         <p>An Axion that hangs no longer blocks every later start: the new start offers to end the
