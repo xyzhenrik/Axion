@@ -615,6 +615,7 @@ fn build() -> Vec<KeyLabel> {
             .choices_from("preferences.search_engines.custom", "name", "url"),
         row("address.suggest_history", "search", suggestions, tr_mark("Suggest from history")),
         row("address.suggest_bookmarks", "search", suggestions, tr_mark("Suggest from bookmarks")),
+        row("address.inline_autocomplete", "search", suggestions, tr_mark("Complete addresses while typing")),
         row("address.suggest_tabs", "search", suggestions, tr_mark("Suggest open tabs")),
         row("address.suggest_downloads", "search", suggestions, tr_mark("Suggest downloads")),
         row("address.recent_searches", "search", suggestions, tr_mark("Remember recent searches")),

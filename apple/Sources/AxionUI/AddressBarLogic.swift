@@ -27,6 +27,10 @@ public struct AddressBarOptions: Equatable, Sendable {
     /// the visited pages and the bookmarks.
     public var suggestHistory = true
     public var suggestBookmarks = true
+    /// `address.inline_autocomplete`: complete the typed host from the history and bookmarks.
+    public var inlineAutocomplete = true
+    /// `address.private_suggest_history`: a private tab uses the history too (else bookmarks only).
+    public var privateSuggestHistory = false
     /// `address.voice_input`: the microphone button.
     public var voiceInput = true
     /// `address.voice_silence_seconds`: voice search ends after this much silence.
@@ -47,6 +51,8 @@ public struct AddressBarOptions: Equatable, Sendable {
         if let max = value("address.recent_searches_max")?.intValue { recentSearchesMax = Int(clamping: max) }
         if let rows = value("address.suggest_per_section")?.intValue { suggestPerSection = Int(clamping: rows) }
         if let on = value("address.voice_input")?.boolValue { voiceInput = on }
+        if let on = value("address.inline_autocomplete")?.boolValue { inlineAutocomplete = on }
+        if let on = value("address.private_suggest_history")?.boolValue { privateSuggestHistory = on }
         if let on = value("address.suggest_history")?.boolValue { suggestHistory = on }
         if let on = value("address.suggest_bookmarks")?.boolValue { suggestBookmarks = on }
         if let seconds = value("address.voice_silence_seconds")?.doubleValue, seconds > 0 {
@@ -186,6 +192,61 @@ extension SuggestionPlan {
     }
 }
 
+/// Inline completion of the typed address (Safari, Chrome and the Linux desktop's
+/// `Store::autocomplete`): `mango` becomes `mango|client.com`, the added part selected.
+///
+/// Rules: only at the start of a host (also right after `www.`), never inside a word, so
+/// `client` does not complete to `mangoclient.com`; the text keeps the user's own spelling and
+/// gets only the missing end; never once the text has a space (that is a search); a host-only
+/// text (no `/`) completes to a host, a text with a path completes to the page. The first
+/// candidate that fits wins, so callers pass the most visited / most recent first.
+public enum InlineCompletion {
+    /// The whole address the field should show, or nil when nothing completes `typed`.
+    public static func complete(typed: String, candidates: [String]) -> String? {
+        guard !typed.isEmpty, !typed.contains(where: \.isWhitespace) else { return nil }
+        // A typed scheme is kept as typed and not matched against the candidate's.
+        let lower = typed.lowercased()
+        var prefixLength = 0
+        for scheme in ["https://", "http://"] where lower.hasPrefix(scheme) {
+            prefixLength = scheme.count
+        }
+        let typedRest = String(typed.dropFirst(prefixLength))
+        guard !typedRest.isEmpty else { return nil }
+        let hostOnly = !typedRest.contains("/")
+        let wantsWWW = typedRest.lowercased().hasPrefix("www.")
+        for candidate in candidates {
+            guard let bare = bareAddress(candidate, keepingWWW: wantsWWW, hostOnly: hostOnly) else { continue }
+            if bare.count > typedRest.count, bare.lowercased().hasPrefix(typedRest.lowercased()) {
+                return String(typed.prefix(prefixLength)) + typedRest + bare.dropFirst(typedRest.count)
+            }
+        }
+        return nil
+    }
+
+    /// The candidate without scheme (and without `www.` unless typed), query and fragment, and
+    /// without a trailing slash; only its host when `hostOnly`.
+    static func bareAddress(_ address: String, keepingWWW: Bool, hostOnly: Bool) -> String? {
+        var text = address
+        guard let schemeEnd = text.range(of: "://") else { return nil }
+        let scheme = text[..<schemeEnd.lowerBound].lowercased()
+        guard scheme == "http" || scheme == "https" else { return nil }
+        text = String(text[schemeEnd.upperBound...])
+        if let cut = text.firstIndex(where: { $0 == "?" || $0 == "#" }) { text = String(text[..<cut]) }
+        if !keepingWWW, text.lowercased().hasPrefix("www.") { text.removeFirst(4) }
+        if hostOnly, let slash = text.firstIndex(of: "/") { text = String(text[..<slash]) }
+        while text.hasSuffix("/") { text.removeLast() }
+        // Credentials in an address are never completed.
+        return text.isEmpty || text.contains("@") ? nil : text
+    }
+
+    /// Whether the text change is the user typing forward: it grew from `previous` (what the
+    /// user typed, without a completion) by appending. Deleting, replacing and mid-text edits
+    /// do not complete, so Backspace removes the completion first and stays out of the way.
+    public static func isTypingForward(from previous: String, to text: String) -> Bool {
+        text.count > previous.count && text.hasPrefix(previous)
+    }
+}
+
 /// What makes two addresses the same site in the suggestion list.
 public enum SiteKey {
     /// The host without `www.`, lower case, plus a port that is not the scheme's default; nil for
@@ -222,7 +283,7 @@ extension BrowserModel {
     public var suggestionPlan: SuggestionPlan {
         let privateTab = selectedTab?.isPrivate == true
         return SuggestionPlan.make(
-            query: addressTyped ? addressText : "",
+            query: addressTyped ? (completedFrom ?? addressText) : "",
             recents: privateTab ? [] : recentSearches,
             hits: suggestions,
             history: privateTab ? [] : history,
@@ -289,5 +350,82 @@ extension BrowserModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// The iPad toolbar's layout rules: every glass capsule is as tall as the address field, the
+/// field keeps a flexible width with a minimum, and buttons that do not fit move into the More
+/// menu as the window narrows, so nothing overlaps at any width.
+public enum PadToolbarLayout {
+    public enum Tier: Equatable, Sendable {
+        /// Bookmark, Reading List, New Tab, tabs button and More.
+        case wide
+        /// New Tab, tabs button and More (Bookmark and Reading List are in More).
+        case medium
+        /// Tabs button and More (New Tab is in More too).
+        case narrow
+    }
+
+    /// The height of the field and of the toolbar's buttons (points).
+    public static let capsuleHeight: CGFloat = 44
+    public static let minAddressWidth: CGFloat = 160
+    public static let maxAddressWidth: CGFloat = 680
+
+    /// `detailWidth`: the width of the column the toolbar is in.
+    public static func tier(detailWidth: CGFloat) -> Tier {
+        detailWidth >= 900 ? .wide : detailWidth >= 620 ? .medium : .narrow
+    }
+
+    /// What the field gets: the width minus what the other toolbar items need at this tier.
+    public static func addressWidth(detailWidth: CGFloat) -> CGFloat {
+        let reserved: CGFloat =
+            switch tier(detailWidth: detailWidth) {
+            case .wide: 460
+            case .medium: 380
+            case .narrow: 300
+            }
+        return min(max(detailWidth - reserved, minAddressWidth), maxAddressWidth)
+    }
+
+    /// The tab bar shows from the second tab (Safari); a single tab has none.
+    public static func showsTabBar(tabCount: Int) -> Bool {
+        tabCount > 1
+    }
+}
+
+/// Which small buttons the address field shows, and how (pure rules; the view draws them).
+public struct AddressFieldIcons: Equatable, Sendable {
+    /// The speaker left of the lock: shown while the tab plays sound or is muted (the
+    /// desktop's `tabs.show_audio_indicator` rule, `TabItem.showsSpeaker`).
+    public enum Speaker: Equatable, Sendable {
+        /// Sound plays: `speaker.wave.2.fill`, waves animated.
+        case playing
+        /// Muted (playing or not): `speaker.slash.fill`.
+        case muted
+
+        public var symbol: String { self == .playing ? "speaker.wave.2.fill" : "speaker.slash.fill" }
+    }
+
+    public var speaker: Speaker?
+    /// "Add to Playlist" (left of Reload): the page has playable media. `playlistAdded` draws its checkmark.
+    public var showsPlaylistAdd: Bool
+    public var playlistAdded: Bool
+    public var showsReload: Bool
+
+    public var playlistSymbol: String { playlistAdded ? "checkmark" : "text.badge.plus" }
+
+    /// `editing`: the field has focus (the buttons make room for the text and the microphone).
+    public static func make(
+        page: PageState, isStartPage: Bool, editing: Bool, showsAudioIndicator: Bool, canAddToPlaylist: Bool,
+        inPlaylist: Bool, reloadAvailable: Bool
+    ) -> AddressFieldIcons {
+        let speaker: Speaker? =
+            !showsAudioIndicator || editing || isStartPage ? nil
+            : page.isMuted ? .muted
+            : page.isPlayingAudio ? .playing : nil
+        let playlist = !editing && !isStartPage && canAddToPlaylist
+        return AddressFieldIcons(
+            speaker: speaker, showsPlaylistAdd: playlist, playlistAdded: playlist && inPlaylist,
+            showsReload: !editing && reloadAvailable)
     }
 }

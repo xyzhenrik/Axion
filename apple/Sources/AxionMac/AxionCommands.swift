@@ -47,6 +47,8 @@ struct AxionCommands: Commands {
             item(t("Add to Reading List"), "add_to_reading_list", enabled: browser.canAddSelectedToReadingList) {
                 browser.addSelectedToReadingList()
             }
+            Button(t("Add to Playlist")) { browser.addSelectedToPlaylist() }
+                .disabled(!browser.canAddSelectedToPlaylist)
         }
         CommandMenu(t("Tabs")) {
             item(t("Show Next Tab"), "next_tab", enabled: browser.visibleTabs.count > 1) { browser.selectNextTab() }

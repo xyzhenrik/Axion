@@ -85,6 +85,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     private var mediaFrames: [String: WKFrameInfo] = [:]
     /// The frames (tokens) whose media play with sound.
     private var audibleFrames: Set<String> = []
+    /// The playable media each frame (token) reported (`PageMedia`).
+    private var mediaReports: [String: PageMedia] = [:]
     /// Shields (nil: none, e.g. in tests).
     private let shields: ShieldsController?
     /// Page scripts, counter and address cleaning of Shields (nil without Shields).
@@ -336,7 +338,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             canGoBack: webView.canGoBack,
             canGoForward: webView.canGoForward,
             isPlayingAudio: !audibleFrames.isEmpty,
-            isMuted: muted, shieldsBlocked: shieldsSession?.counter.blocked ?? 0)
+            isMuted: muted, shieldsBlocked: shieldsSession?.counter.blocked ?? 0,
+            media: PageMedia.best(of: mediaReports.keys.sorted().compactMap { mediaReports[$0] }))
         guard next != state || finished else { return }
         state = next
         onChange?(next, finished)
@@ -353,6 +356,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         // hello from their script).
         mediaFrames = [:]
         audibleFrames = []
+        mediaReports = [:]
         autofill?.navigated(tab: autofillTab, url: webView.url)
         // Its dialogs are gone with it, and a new page may show dialogs again.
         dialogs.cancelAll()
@@ -681,6 +685,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         if body["gone"] as? Bool == true {
             mediaFrames[token] = nil
             audibleFrames.remove(token)
+            mediaReports[token] = nil
         } else {
             mediaFrames[token] = message.frameInfo
             if body["hello"] as? Bool == true, muted {
@@ -691,6 +696,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             if let audible = body["audible"] as? Bool {
                 if audible { audibleFrames.insert(token) } else { audibleFrames.remove(token) }
             }
+            // `media` is the frame's best playable element, or null when it has none.
+            if body.keys.contains("media") { mediaReports[token] = PageMedia.parse(body["media"]) }
         }
         publish(finished: false)
     }
@@ -716,7 +723,27 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             const now = mediaElements().some(isAudible);
             if (now !== audible) { audible = now; post({token: token, audible: now}); }
           };
-          const schedule = () => { if (!pending) { pending = true; setTimeout(report, 0); } };
+          let lastMedia = '';
+          // The frame's best playable element: a playing one, else the longest with a web address.
+          const pickMedia = () => {
+            let best = null;
+            for (const m of mediaElements()) {
+              const src = m.currentSrc || m.src || '';
+              const d = m.duration;
+              if (!/^https?:/i.test(src) || !isFinite(d) || d <= 0) { continue; }
+              const playing = !m.paused && !m.ended;
+              if (!best || (playing && !best.playing) || (playing === best.playing && d > best.duration)) {
+                best = {src: src, duration: d, title: m.getAttribute('title') || '', poster: m.poster || '', playing: playing};
+              }
+            }
+            return best;
+          };
+          const reportMedia = () => {
+            const media = pickMedia();
+            const key = JSON.stringify(media);
+            if (key !== lastMedia) { lastMedia = key; post({token: token, media: media}); }
+          };
+          const schedule = () => { if (!pending) { pending = true; setTimeout(() => { report(); reportMedia(); }, 0); } };
           const silence = (m) => { if (!m.muted) { forced.add(m); m.muted = true; } };
           const silenceIn = (node) => {
             if (node instanceof HTMLMediaElement) { silence(node); }
@@ -745,7 +772,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             if (muted && m instanceof HTMLMediaElement) { silence(m); }
             schedule();
           };
-          for (const type of ['loadstart', 'play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
+          for (const type of ['loadstart', 'loadedmetadata', 'durationchange', 'play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
             document.addEventListener(type, onMediaEvent, true);
           }
           window.addEventListener('pagehide', () => {
@@ -755,6 +782,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
           window.addEventListener('pageshow', (event) => {
             if (event.persisted) { post({token: token, hello: true}); schedule(); }
           });
+          // Elements that were ready before the script saw their events.
+          window.addEventListener('load', () => { setTimeout(schedule, 500); });
           window.__axionMedia = {setMuted: setMuted};
           post({token: token, hello: true});
           if (muted) { setMuted(true); }

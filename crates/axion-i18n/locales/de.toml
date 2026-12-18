@@ -2269,6 +2269,7 @@
 "Suggest from history" = "Vorschläge aus dem Verlauf"
 "Suggest from bookmarks" = "Vorschläge aus Lesezeichen"
 "Suggest open tabs" = "Offene Tabs vorschlagen"
+"Complete addresses while typing" = "Adressen beim Tippen vervollständigen"
 "Suggest downloads" = "Downloads vorschlagen"
 "Suggestions per section" = "Vorschläge pro Bereich"
 "Private windows suggest bookmarks and their own tabs only (history appears with address.private_suggest_history in config.toml)." = "Private Fenster schlagen nur Lesezeichen und ihre eigenen Tabs vor (der Verlauf erscheint mit address.private_suggest_history in config.toml)."

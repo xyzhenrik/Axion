@@ -449,6 +449,28 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   On the iPhone it covers the whole screen (opaque, behind the keyboard too) with its rows above the
   field's bar, on the Mac and iPad
   it is a glass card under the field (`axionAnimation(.popover)`).
+- **Inline completion** (`InlineCompletion` in `AddressBarLogic.swift`, `address.inline_autocomplete`,
+  default on, also read by the Linux desktop): typing `mango` with `mangoclient.com` in the history
+  or bookmarks makes the field `mango|client.com`, the added part selected
+  (`TextField(selection:)`); Enter opens it, more typing refines it, Backspace removes the
+  completion first. Only at the start of a host (also after `www.`), never inside a word, never
+  once the text has a space (`mango client` is a search), a host-only text completes to a host and
+  a text with a path to the page; the first candidate wins (the hits of the typed text in the
+  core's score order, then the recent history). Private tabs complete from bookmarks only unless
+  `address.private_suggest_history` is on. Voice input and recent searches never complete.
+- **Field buttons** (`AddressFieldIcons`): lock/globe and Reload are 17 pt (14 pt on the Mac) and
+  `.primary`. A speaker left of the lock while the tab plays sound or is muted (the desktop's
+  `tabs.show_audio_indicator` rule): tap mutes or unmutes the tab, waves run while it plays,
+  `replace` transition to `speaker.slash.fill`. When the media script (`axion-media` world,
+  `WebKitPageHost`) finds a `<video>`/`<audio>` with a web address and a finite duration
+  (`PageMedia`), "Add to Playlist" (`text.badge.plus`, left of Reload) saves the page, the media
+  address, title and duration to the Playlist and morphs into a checkmark; the page's More
+  menu (iPhone sheet, iPad menu, Mac Bookmarks menu) has the same entry. No thumbnail: the
+  core's Playlist item has no picture field.
+- **iPad toolbar** (`PadToolbarLayout`): the field is 44 pt tall; as the window narrows Bookmark
+  and Reading List, then New Tab, move into a More menu (which also has Settings); the trailing
+  button is the tab overview. The tab bar shows from the second tab and slides in and out with a
+  spring.
 - **Recent searches** live in the profile (`meta.recent_searches` in `axion.sqlite`, core
   `recent_searches`, `add_recent_search`, `remove_recent_search`, `clear_recent_searches` in
   `crates/axion-ffi/src/library.rs`). Keys: `address.recent_searches` (on/off, Settings >

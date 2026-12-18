@@ -1765,6 +1765,9 @@ impl Browser {
     /// After a keystroke in the address bar: completes what was typed inline from history, the
     /// completed part selected so the next keystroke replaces it (Backspace removes it).
     pub(crate) fn autocomplete_address(&mut self) {
+        if !self.config.address.inline_autocomplete {
+            return;
+        }
         let typed = self.toolbar_ui.address.clone();
         // Only while typing at the end of the text.
         if editor::selection_of(self.kit.ui_ref(), Self::address_key()) != Some((typed.len(), None)) {

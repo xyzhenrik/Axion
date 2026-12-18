@@ -251,7 +251,7 @@ rule list, so a change reloads the page.
 | `general.homepage`, `links.external_in_new_window`, `preferences.languages.spellcheck` | no Home button; the system opens links from other apps; WKWebView has no spell checking switch |
 | `preferences.fonts.standard`, `serif`, `sans_serif`, `fixed`, `fixed_size` | WKWebView cannot change a page's font families or the fixed-width size |
 | `preferences.accessibility.force_dark_skip_dark_pages`, `increase_contrast`, `reduce_motion`, `announce_downloads` | WebKit cannot tell dark pages; contrast and motion follow the system's switches; the system announces notifications |
-| `layout.tab_bar`, `layout.hide_single_tab_bar`, `tabs.keep_width_while_closing`, `middle_click_closes_tab`, `new_tab_joins_group`, `group_chips_in_bar`, `remember_site_mute` | the Apple tab bar has one layout; desktop tab strip behaviour |
+| `layout.tab_bar`, `layout.hide_single_tab_bar` (the iPad's tab bar always hides for a single tab), `tabs.keep_width_while_closing`, `middle_click_closes_tab`, `new_tab_joins_group`, `group_chips_in_bar`, `remember_site_mute` | the Apple tab bar has one layout; desktop tab strip behaviour |
 | `tabs.close_after_days` | tabs keep no last-used date yet (a follow-up: `lastViewed` is in the session) |
 | `tabs.freeze_after_minutes`, `discard_after_minutes`, `limit_memory`, `keep_media_awake`, `preferences.performance.energy_saver` | WebKit and the system suspend, free and power-manage pages |
 | `home.show_search`, `show_clock`, `clock_format`, `show_notes`, `show_weather`, `weather_*`, `show_greeting`, `greeting_variety`, `background_rotation`, `live_wallpapers`, `neutral_ground` | the Apple start page has favourites, bookmarks, reading list, Shields statistics and one background |

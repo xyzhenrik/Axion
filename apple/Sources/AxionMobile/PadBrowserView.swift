@@ -13,15 +13,20 @@
     struct PadBrowserView: View {
         let browser: BrowserModel
         @Binding var sheet: MobileSheet?
+        /// The tab overview (the toolbar's trailing button; `OverviewPresenter` draws it).
+        @Binding var showsOverview: Bool
         @Environment(\.localizer) private var t
         @State private var columns: NavigationSplitViewVisibility
         /// The detail column's width; the address field is sized from it so the toolbar never
         /// moves items into its overflow menu.
         @State private var detailWidth: CGFloat = 800
 
-        init(browser: BrowserModel, sheet: Binding<MobileSheet?>, showsSidebar: Bool) {
+        init(
+            browser: BrowserModel, sheet: Binding<MobileSheet?>, showsOverview: Binding<Bool>, showsSidebar: Bool
+        ) {
             self.browser = browser
             _sheet = sheet
+            _showsOverview = showsOverview
             _columns = State(initialValue: showsSidebar ? .all : .detailOnly)
         }
 
@@ -32,8 +37,14 @@
             } detail: {
                 BrowserPageView(model: browser)
                     .safeAreaBar(edge: .top, spacing: 0) {
-                        TabStrip(model: browser)
+                        // Safari: no tab bar for a single tab; it slides in with the second tab.
+                        if showsTabBar {
+                            TabStrip(model: browser)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                     }
+                    .animation(
+                        AxionMotion.popover.animation(reduceMotion: reduceMotion), value: showsTabBar)
                     .overlay(alignment: .top) {
                         if browser.showsSuggestions {
                             SuggestionsPanel(model: browser)
@@ -60,9 +71,24 @@
             }
         }
 
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        private var showsTabBar: Bool {
+            PadToolbarLayout.showsTabBar(tabCount: browser.visibleTabs.count)
+        }
+
+        private var tier: PadToolbarLayout.Tier { PadToolbarLayout.tier(detailWidth: detailWidth) }
+
         /// What is left for the field once the other toolbar groups have their room.
         private var addressWidth: CGFloat {
-            min(max(detailWidth - 320, 200), 640)
+            PadToolbarLayout.addressWidth(detailWidth: detailWidth)
+        }
+
+        private func openOverview() {
+            browser.endEditing()
+            // The shown page is pictured as it is now, for its card.
+            browser.prepareOverview()
+            showsOverview = true
         }
 
         @ToolbarContentBuilder
@@ -85,29 +111,79 @@
             // glass on glass.
             ToolbarItem(placement: .principal) {
                 AddressField(
-                    model: browser, height: 36, width: addressWidth, style: .glass, showsReload: true,
+                    model: browser, height: PadToolbarLayout.capsuleHeight, width: addressWidth, style: .glass, showsReload: true,
                     openSettings: { sheet = .settings })
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    browser.beginAddBookmark()
-                } label: {
-                    Label(
-                        t("Add Bookmark"),
-                        systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
+                if tier == .wide {
+                    Button {
+                        browser.beginAddBookmark()
+                    } label: {
+                        Label(
+                            t("Add Bookmark"),
+                            systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
+                    }
+                    .disabled(!browser.canAddBookmark)
+                    Button {
+                        browser.addSelectedToReadingList()
+                    } label: {
+                        Label(t("Add to Reading List"), systemImage: "eyeglasses")
+                    }
+                    .disabled(!browser.canAddSelectedToReadingList)
                 }
-                .disabled(!browser.canAddBookmark)
-                Button {
-                    browser.addSelectedToReadingList()
-                } label: {
-                    Label(t("Add to Reading List"), systemImage: "eyeglasses")
+                if tier != .narrow {
+                    Button {
+                        browser.newTab()
+                    } label: {
+                        Label(t("New Tab"), systemImage: "plus")
+                    }
                 }
-                .disabled(!browser.canAddSelectedToReadingList)
+                // The tab overview (as the iPhone's tabs button); Settings is in the More menu
+                // and the sidebar.
                 Button {
-                    browser.newTab()
+                    openOverview()
                 } label: {
-                    Label(t("New Tab"), systemImage: "plus")
+                    Label(t("Show All Tabs"), systemImage: "square.on.square")
+                }
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
+                moreMenu
+            }
+        }
+
+        /// What the toolbar has no room for at the current width, and Settings.
+        private var moreMenu: some View {
+            Menu {
+                if tier != .wide {
+                    Button {
+                        browser.beginAddBookmark()
+                    } label: {
+                        Label(
+                            t("Add Bookmark"),
+                            systemImage: browser.isSelectedPageBookmarked ? "book.fill" : "book")
+                    }
+                    .disabled(!browser.canAddBookmark)
+                    Button {
+                        browser.addSelectedToReadingList()
+                    } label: {
+                        Label(t("Add to Reading List"), systemImage: "eyeglasses")
+                    }
+                    .disabled(!browser.canAddSelectedToReadingList)
+                }
+                Button {
+                    browser.addSelectedToPlaylist()
+                } label: {
+                    Label(t("Add to Playlist"), systemImage: "text.badge.plus")
+                }
+                .disabled(!browser.canAddSelectedToPlaylist)
+                if tier == .narrow {
+                    Button {
+                        browser.newTab()
+                    } label: {
+                        Label(t("New Tab"), systemImage: "plus")
+                    }
                 }
                 Button {
                     sheet = .websiteSettings
@@ -115,14 +191,14 @@
                     Label(t("Website Settings"), systemImage: "slider.horizontal.3")
                 }
                 .disabled(browser.websiteSettingsSite == nil)
-            }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) {
+                Divider()
                 Button {
                     sheet = .settings
                 } label: {
                     Label(t("Settings"), systemImage: "gearshape")
                 }
+            } label: {
+                Label(t("More"), systemImage: "ellipsis")
             }
         }
     }

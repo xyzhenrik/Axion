@@ -2106,6 +2106,9 @@ pub struct Address {
     pub suggest_history: bool,
     /// Suggest bookmarks.
     pub suggest_bookmarks: bool,
+    /// Complete the typed host inline from the history and bookmarks (`mango` becomes
+    /// `mango|client.com`, the added part selected; Enter opens it). Never once the text has a space.
+    pub inline_autocomplete: bool,
     /// Suggest the open tabs ("Switch to Tab").
     pub suggest_tabs: bool,
     /// Suggest finished downloads (by file name).
@@ -2141,6 +2144,7 @@ impl Default for Address {
             suggest_half_life_days: 14.0,
             suggest_history: true,
             suggest_bookmarks: true,
+            inline_autocomplete: true,
             suggest_tabs: true,
             suggest_downloads: true,
             suggest_reading_list: true,

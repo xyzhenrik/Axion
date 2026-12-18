@@ -46,6 +46,10 @@
                             browser.addSelectedToReadingList()
                             sheet = nil
                         }
+                        row(t("Add to Playlist"), "text.badge.plus", enabled: browser.canAddSelectedToPlaylist) {
+                            browser.addSelectedToPlaylist()
+                            sheet = nil
+                        }
                         row(t("Start Page"), "star") {
                             browser.showStartPage()
                             sheet = nil

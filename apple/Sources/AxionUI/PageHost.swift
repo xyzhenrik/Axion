@@ -163,12 +163,15 @@ public struct PageState: Hashable, Sendable {
     public var isMuted: Bool
     /// Requests Shields blocked on the page (the lower bound it can recognise).
     public var shieldsBlocked: Int
+    /// The page's playable video or audio (see `PageMedia`); nil when it has none.
+    public var media: PageMedia?
 
     public init(
         url: URL? = nil, title: String = "", isLoading: Bool = false, canGoBack: Bool = false,
         canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false,
-        shieldsBlocked: Int = 0
+        shieldsBlocked: Int = 0, media: PageMedia? = nil
     ) {
+        self.media = media
         self.shieldsBlocked = shieldsBlocked
         self.url = url
         self.title = title

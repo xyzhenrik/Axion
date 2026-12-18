@@ -45,7 +45,9 @@
         private func content(_ browser: BrowserModel) -> some View {
             Group {
                 if sizeClass == .regular {
-                    PadBrowserView(browser: browser, sheet: $sheet, showsSidebar: !session.options.hideSidebar)
+                    PadBrowserView(
+                        browser: browser, sheet: $sheet, showsOverview: $showsOverview,
+                        showsSidebar: !session.options.hideSidebar)
                 } else {
                     PhoneBrowserView(browser: browser, sheet: $sheet, showsOverview: $showsOverview)
                 }
@@ -85,10 +87,8 @@
                 @unknown default: break
                 }
             }
-            // Only the compact layout has a tab overview, so only it pictures its tabs.
-            .onChange(of: sizeClass, initial: true) {
-                browser.capturesThumbnails = sizeClass != .regular
-            }
+            // Both layouts have a tab overview (the iPad's toolbar button), so both picture their tabs.
+            .onAppear { browser.capturesThumbnails = true }
             .task {
                 guard let launch = session.takeLaunchActions() else { return }
                 await openSavedWindows(launch, browser: browser)

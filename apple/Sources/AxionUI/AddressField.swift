@@ -39,6 +39,10 @@ public struct AddressField: View {
     /// The Shields panel the lock opens.
     @State private var showsShields = false
     @Namespace private var ownNamespace
+    /// The text selection of the field: the inline completion's added part is selected.
+    @State private var selection: TextSelection?
+    /// The completed address the field was given (its change is not a user edit).
+    @State private var appliedCompletion: String?
 
     public init(
         model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
@@ -59,6 +63,7 @@ public struct AddressField: View {
 
     public var body: some View {
         HStack(spacing: 6) {
+            if let speaker = icons.speaker { speakerButton(speaker) }
             leadingIcon
             ZStack(alignment: .leading) {
                 editor
@@ -77,17 +82,18 @@ public struct AddressField: View {
                     voice.toggle()
                 }
             }
-            if showsReload && model.canReload && !focused {
+            if icons.showsPlaylistAdd { playlistButton }
+            if icons.showsReload {
                 Button {
                     model.reloadOrStop()
                 } label: {
                     Image(systemName: model.isLoading ? "xmark" : "arrow.clockwise")
-                        .imageScale(.small)
-                        .frame(width: 16, height: 16)
+                        .font(.system(size: Self.iconSize))
+                        .frame(width: 22, height: 22)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .fixedSize()
                 .help(model.isLoading ? t("Stop") : t("Reload"))
                 .accessibilityLabel(model.isLoading ? t("Stop") : t("Reload"))
@@ -125,6 +131,9 @@ public struct AddressField: View {
         .onChange(of: model.isEditingAddress) {
             // A suggestion or a submitted search ended the editing: the keyboard goes too.
             if !model.isEditingAddress && focused { focused = false }
+        }
+        .onChange(of: focused) {
+            if !focused { appliedCompletion = nil }
         }
         .onAppear { configureVoice() }
         .onChange(of: model.addressBar) { configureVoice() }
@@ -197,8 +206,80 @@ public struct AddressField: View {
             .accessibilityHidden(true)
     }
 
+    /// The size of the field's buttons: the field's text size (17 pt on touch screens).
+    private static var iconSize: CGFloat {
+        #if os(macOS)
+            return 14
+        #else
+            return 17
+        #endif
+    }
+
+    /// Which buttons the field shows now.
+    private var icons: AddressFieldIcons {
+        AddressFieldIcons.make(
+            page: model.selectedTab?.page ?? PageState(), isStartPage: model.selectedTab?.isStartPage != false,
+            editing: focused, showsAudioIndicator: model.showsAudioIndicator,
+            canAddToPlaylist: model.canAddSelectedToPlaylist, inPlaylist: model.isSelectedPageInPlaylist,
+            reloadAvailable: showsReload && model.canReload)
+    }
+
+    /// The speaker of a tab that plays sound: tap to mute or unmute it. The waves run while it
+    /// plays; the symbol swaps with a replace effect between playing and muted.
+    private func speakerButton(_ speaker: AddressFieldIcons.Speaker) -> some View {
+        Button {
+            if let id = model.selectedTabID { model.toggleMute(id) }
+        } label: {
+            Image(systemName: speaker.symbol)
+                .font(.system(size: Self.iconSize))
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.variableColor.iterative.dimInactiveLayers, isActive: speaker == .playing)
+                .frame(width: 24, height: 24)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .fixedSize()
+        .help(speaker == .muted ? t("Unmute Tab") : t("Mute Tab"))
+        .accessibilityLabel(speaker == .muted ? t("Unmute Tab") : t("Mute Tab"))
+    }
+
+    /// "Add to Playlist" for the video on the page; the symbol morphs into a checkmark.
+    private var playlistButton: some View {
+        Button {
+            model.addSelectedToPlaylist()
+        } label: {
+            Image(systemName: icons.playlistSymbol)
+                .font(.system(size: Self.iconSize))
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: model.playlistAddCount)
+                .frame(width: 24, height: 24)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .fixedSize()
+        .help(t("Add to Playlist"))
+        .accessibilityLabel(t("Add to Playlist"))
+    }
+
+    /// Puts the model's inline completion into the field, its added part selected, so the next
+    /// key replaces it and Backspace removes it.
+    private func applyCompletion() {
+        let typed = model.addressText
+        guard let full = model.inlineCompletion, full.count > typed.count, full.hasPrefix(typed) else { return }
+        appliedCompletion = full
+        model.completionApplied(typed: typed)
+        model.addressText = full
+        let start = full.index(full.startIndex, offsetBy: typed.count)
+        // The selection follows the text change on the next turn (the field resets it first).
+        Task { @MainActor in
+            selection = TextSelection(range: start..<full.endIndex)
+        }
+    }
+
     private var editor: some View {
-        TextField(t("Search or enter website name"), text: $model.addressText)
+        TextField(t("Search or enter website name"), text: $model.addressText, selection: $selection)
             .textFieldStyle(.plain)
             .focused($focused)
             #if os(iOS)
@@ -211,11 +292,16 @@ public struct AddressField: View {
                 model.submitAddress()
                 focused = false
             }
-            .onChange(of: model.addressText) {
+            .onChange(of: model.addressText) { _, text in
                 // Only typing searches; page loads also change the text.
                 guard focused else { return }
+                // The completion put into the field, or a text the model took already (voice
+                // input, a recent search, Backspace on a completion) is not a new keystroke.
+                if text == appliedCompletion || text == model.lastTypedText { return }
+                appliedCompletion = nil
                 model.isEditingAddress = true
-                model.addressEdited()
+                model.addressEdited(allowCompletion: true)
+                applyCompletion()
             }
             .accessibilityLabel(t("Search or enter website name"))
     }
@@ -224,17 +310,17 @@ public struct AddressField: View {
     @ViewBuilder
     private var leadingIcon: some View {
         let icon = Image(systemName: leadingSymbol)
-            .foregroundStyle(.secondary)
-            .imageScale(.small)
-            .frame(width: 16)
+            .foregroundStyle(.primary)
+            .font(.system(size: Self.iconSize))
+            .frame(width: 22)
         if opensShields {
             Button {
                 showsShields = true
             } label: {
-                icon.frame(width: 24, height: max(24, height - 8)).contentShape(.rect)
+                icon.frame(width: 26, height: max(24, height - 8)).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .frame(width: 16)
+            .frame(width: 22)
             .popover(isPresented: $showsShields) {
                 ShieldsPanel(model: model, openSettings: openSettings)
             }

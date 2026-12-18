@@ -1,0 +1,188 @@
+import AxionKit
+import AxionUI
+import Foundation
+import XCTest
+
+// Inline completion of the address, the media report parsing, the field's icon rules and the
+// iPad toolbar's layout rules (all pure).
+
+final class InlineCompletionTests: XCTestCase {
+    private let candidates = [
+        "https://www.mangoclient.com/blog/post?id=3", "https://mangoclient.com/", "https://example.org/docs/intro",
+        "https://blog.mangoclient.com/",
+    ]
+
+    func testCompletesTheHostAtItsStart() {
+        XCTAssertEqual(InlineCompletion.complete(typed: "mango", candidates: candidates), "mangoclient.com")
+        XCTAssertEqual(InlineCompletion.complete(typed: "ex", candidates: candidates), "example.org")
+    }
+
+    func testKeepsTheTypedSpelling() {
+        XCTAssertEqual(InlineCompletion.complete(typed: "MaNgo", candidates: candidates), "MaNgoclient.com")
+    }
+
+    func testNeverCompletesInTheMiddleOfAWord() {
+        XCTAssertNil(InlineCompletion.complete(typed: "client", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: "angoclient", candidates: candidates))
+    }
+
+    func testWWWIsSkippedUnlessTyped() {
+        XCTAssertEqual(InlineCompletion.complete(typed: "www.mango", candidates: candidates), "www.mangoclient.com")
+        XCTAssertNil(InlineCompletion.complete(typed: "www.example", candidates: candidates))
+    }
+
+    func testTheFirstFittingCandidateWins() {
+        let ordered = ["https://mangosteen.org/", "https://mangoclient.com/"]
+        XCTAssertEqual(InlineCompletion.complete(typed: "mango", candidates: ordered), "mangosteen.org")
+        XCTAssertEqual(InlineCompletion.complete(typed: "mangoc", candidates: ordered), "mangoclient.com")
+    }
+
+    func testAPathCompletesToThePage() {
+        XCTAssertEqual(
+            InlineCompletion.complete(typed: "example.org/d", candidates: candidates), "example.org/docs/intro")
+        // A host-only text never gets a path.
+        XCTAssertEqual(InlineCompletion.complete(typed: "example.o", candidates: candidates), "example.org")
+    }
+
+    func testATypedSchemeIsKept() {
+        XCTAssertEqual(
+            InlineCompletion.complete(typed: "https://mango", candidates: candidates), "https://mangoclient.com")
+    }
+
+    func testNothingLeftToCompleteGivesNil() {
+        XCTAssertNil(InlineCompletion.complete(typed: "mangoclient.com", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: "zzz", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: "", candidates: candidates))
+    }
+
+    func testASpaceNeverCompletes() {
+        // "mango client" is a search: no completion once the text has a space, even though
+        // "mango" completes on its own.
+        XCTAssertNotNil(InlineCompletion.complete(typed: "mango", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: "mango ", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: "mango client", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: " mango", candidates: candidates))
+        XCTAssertNil(InlineCompletion.complete(typed: "mango\tclient", candidates: candidates))
+    }
+
+    func testAddressesWithCredentialsOrOtherSchemesAreIgnored() {
+        XCTAssertNil(InlineCompletion.complete(typed: "user", candidates: ["https://user:pw@host.example/"]))
+        XCTAssertNil(InlineCompletion.complete(typed: "fi", candidates: ["file:///tmp/a.html", "about:blank"]))
+    }
+
+    func testOnlyForwardTypingCompletes() {
+        XCTAssertTrue(InlineCompletion.isTypingForward(from: "man", to: "mang"))
+        XCTAssertTrue(InlineCompletion.isTypingForward(from: "", to: "m"))
+        // Backspace (also of a selected completion) and edits in the middle do not.
+        XCTAssertFalse(InlineCompletion.isTypingForward(from: "mango", to: "mang"))
+        XCTAssertFalse(InlineCompletion.isTypingForward(from: "mango", to: "mango"))
+        XCTAssertFalse(InlineCompletion.isTypingForward(from: "mango", to: "maxngo"))
+    }
+
+    func testTheOptionsReadTheKey() {
+        XCTAssertTrue(AddressBarOptions().inlineAutocomplete)
+        let off = AddressBarOptions { $0 == "address.inline_autocomplete" ? .bool(false) : nil }
+        XCTAssertFalse(off.inlineAutocomplete)
+    }
+}
+
+final class PageMediaTests: XCTestCase {
+    func testParsesAPlayableElement() {
+        let media = PageMedia.parse([
+            "src": "https://cdn.example/v.mp4", "duration": 93.5, "title": " Clip ", "playing": true,
+        ])
+        XCTAssertEqual(media?.src, "https://cdn.example/v.mp4")
+        XCTAssertEqual(media?.duration, 93.5)
+        XCTAssertEqual(media?.title, "Clip")
+        XCTAssertEqual(media?.playing, true)
+    }
+
+    func testRejectsWhatCannotGoOnAPlaylist() {
+        XCTAssertNil(PageMedia.parse(nil))
+        XCTAssertNil(PageMedia.parse(["src": "blob:https://x/1", "duration": 10]))
+        XCTAssertNil(PageMedia.parse(["src": "https://x/v.mp4", "duration": 0]))
+        XCTAssertNil(PageMedia.parse(["src": "https://x/v.mp4", "duration": Double.infinity]))
+        XCTAssertNil(PageMedia.parse(["src": "https://x/v.mp4"]))
+        XCTAssertNil(PageMedia.parse(["duration": 10]))
+    }
+
+    func testBestPrefersPlayingThenLongest() {
+        let short = PageMedia(src: "https://x/a.mp4", duration: 10)
+        let long = PageMedia(src: "https://x/b.mp4", duration: 600)
+        let playing = PageMedia(src: "https://x/c.mp4", duration: 5, playing: true)
+        XCTAssertEqual(PageMedia.best(of: [short, long]), long)
+        XCTAssertEqual(PageMedia.best(of: [short, long, playing]), playing)
+        XCTAssertNil(PageMedia.best(of: []))
+    }
+
+    func testThePlaylistAdditionUsesTheMediaTitleThenThePageTitle() {
+        var page = PageState(
+            url: URL(string: "https://example.org/watch"), title: "Watch",
+            media: PageMedia(src: "https://cdn.example/v.mp4", duration: 60, title: "Clip"))
+        XCTAssertEqual(PlaylistAddition.make(page: page)?.title, "Clip")
+        XCTAssertEqual(PlaylistAddition.make(page: page)?.pageURL, "https://example.org/watch")
+        XCTAssertEqual(PlaylistAddition.make(page: page)?.mediaURL, "https://cdn.example/v.mp4")
+        page.media?.title = ""
+        XCTAssertEqual(PlaylistAddition.make(page: page)?.title, "Watch")
+        page.media = nil
+        XCTAssertNil(PlaylistAddition.make(page: page))
+        XCTAssertNil(PlaylistAddition.make(page: PageState(url: URL(string: "file:///a.mp4"), media: PageMedia(src: "https://x/a.mp4", duration: 3))))
+    }
+}
+
+final class AddressFieldIconsTests: XCTestCase {
+    private func icons(
+        _ page: PageState, start: Bool = false, editing: Bool = false, indicator: Bool = true,
+        media: Bool = false, inPlaylist: Bool = false, reload: Bool = true
+    ) -> AddressFieldIcons {
+        AddressFieldIcons.make(
+            page: page, isStartPage: start, editing: editing, showsAudioIndicator: indicator,
+            canAddToPlaylist: media, inPlaylist: inPlaylist, reloadAvailable: reload)
+    }
+
+    func testSpeakerRules() {
+        XCTAssertNil(icons(PageState()).speaker)
+        XCTAssertEqual(icons(PageState(isPlayingAudio: true)).speaker, .playing)
+        XCTAssertEqual(icons(PageState(isPlayingAudio: true, isMuted: true)).speaker, .muted)
+        XCTAssertEqual(icons(PageState(isMuted: true)).speaker, .muted)
+        XCTAssertNil(icons(PageState(isPlayingAudio: true), indicator: false).speaker)
+        XCTAssertNil(icons(PageState(isPlayingAudio: true), editing: true).speaker)
+        XCTAssertNil(icons(PageState(isPlayingAudio: true), start: true).speaker)
+        XCTAssertEqual(AddressFieldIcons.Speaker.playing.symbol, "speaker.wave.2.fill")
+        XCTAssertEqual(AddressFieldIcons.Speaker.muted.symbol, "speaker.slash.fill")
+    }
+
+    func testPlaylistAndReloadRules() {
+        let page = PageState()
+        XCTAssertTrue(icons(page, media: true).showsPlaylistAdd)
+        XCTAssertFalse(icons(page, media: false).showsPlaylistAdd)
+        XCTAssertFalse(icons(page, editing: true, media: true).showsPlaylistAdd)
+        XCTAssertEqual(icons(page, media: true).playlistSymbol, "text.badge.plus")
+        XCTAssertEqual(icons(page, media: true, inPlaylist: true).playlistSymbol, "checkmark")
+        XCTAssertFalse(icons(page, media: false, inPlaylist: true).playlistAdded)
+        XCTAssertTrue(icons(page).showsReload)
+        XCTAssertFalse(icons(page, editing: true).showsReload)
+    }
+}
+
+final class PadToolbarLayoutTests: XCTestCase {
+    func testButtonsMoveIntoMoreAsTheWindowNarrows() {
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 1200), .wide)
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 700), .medium)
+        XCTAssertEqual(PadToolbarLayout.tier(detailWidth: 500), .narrow)
+    }
+
+    func testTheFieldStaysWithinItsBounds() {
+        for width in stride(from: CGFloat(300), through: 1600, by: 50) {
+            let field = PadToolbarLayout.addressWidth(detailWidth: width)
+            XCTAssertGreaterThanOrEqual(field, PadToolbarLayout.minAddressWidth)
+            XCTAssertLessThanOrEqual(field, PadToolbarLayout.maxAddressWidth)
+        }
+    }
+
+    func testTheTabBarShowsFromTheSecondTab() {
+        XCTAssertFalse(PadToolbarLayout.showsTabBar(tabCount: 0))
+        XCTAssertFalse(PadToolbarLayout.showsTabBar(tabCount: 1))
+        XCTAssertTrue(PadToolbarLayout.showsTabBar(tabCount: 2))
+    }
+}

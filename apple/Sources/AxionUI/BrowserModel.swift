@@ -124,7 +124,27 @@ public final class BrowserModel {
     public private(set) var suggestions: [SearchResult] = []
     /// The user typed into the field since it got focus (the page's own address, shown while the
     /// field merely has focus, is not a query).
-    public internal(set) var addressTyped = false
+    public internal(set) var addressTyped = false {
+        didSet {
+            // A new editing session starts without the last one's completion and text.
+            if !addressTyped {
+                lastTypedText = ""
+                completedFrom = nil
+                inlineCompletion = nil
+            }
+        }
+    }
+    /// What the user had typed when the last edit offered an inline completion (the field
+    /// itself then holds the completed address); nil without one. The suggestion list is for
+    /// this text, not for the completed one.
+    public internal(set) var completedFrom: String?
+    /// The whole address the last typed edit can be completed to (`AddressField` puts it into
+    /// the field with its added part selected); nil when nothing completes the text.
+    public internal(set) var inlineCompletion: String?
+    /// What the field held after the last edit, without any completion applied.
+    public private(set) var lastTypedText = ""
+    /// Counts "Add to Playlist" successes (the field's checkmark animates on a change).
+    public internal(set) var playlistAddCount = 0
     /// What was searched for ("Recent Searches"), newest first (empty when switched off).
     public internal(set) var recentSearches: [String] = []
     /// The address field's settings (`address.*`, `layout.phone_bar_style`).
@@ -1221,10 +1241,18 @@ public final class BrowserModel {
 
     // MARK: Search and library
 
-    public func addressEdited() {
+    /// The text changed while editing. `allowCompletion`: the user typed it (not voice input or
+    /// a recent search put into the field), so it may get an inline completion
+    /// (`inlineCompletion`, `InlineCompletion`).
+    public func addressEdited(allowCompletion: Bool = false) {
         guard isEditingAddress else { return }
+        let previous = addressTyped ? lastTypedText : ""
         addressTyped = true
-        let query = addressText.trimmingCharacters(in: .whitespaces)
+        let text = addressText
+        lastTypedText = text
+        completedFrom = nil
+        inlineCompletion = nil
+        let query = text.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty, let profile else {
             suggestions = []
             return
@@ -1235,11 +1263,41 @@ public final class BrowserModel {
             suggestions = []
             errorMessage = error.localizedDescription
         }
+        if allowCompletion, addressBar.inlineAutocomplete,
+            InlineCompletion.isTypingForward(from: previous, to: text)
+        {
+            inlineCompletion = InlineCompletion.complete(typed: text, candidates: completionCandidates())
+        }
+    }
+
+    /// Where an inline completion may come from, the best first: the hits of the typed text
+    /// (bookmarks, history), then the recently visited pages. A private tab uses bookmarks only
+    /// unless `address.private_suggest_history` is on.
+    func completionCandidates() -> [String] {
+        let useHistory = selectedTab?.isPrivate != true || addressBar.privateSuggestHistory
+        var urls: [String] = []
+        for hit in suggestions {
+            switch hit.kind {
+            case .bookmark where addressBar.suggestBookmarks: urls.append(hit.url)
+            case .history where useHistory && addressBar.suggestHistory: urls.append(hit.url)
+            default: break
+            }
+        }
+        if useHistory && addressBar.suggestHistory { urls += history.map(\.url) }
+        return urls
+    }
+
+    /// The field now shows the completed address for `typed` (`AddressField` applied it).
+    public func completionApplied(typed: String) {
+        completedFrom = typed
     }
 
     public func endEditing() {
         isEditingAddress = false
         addressTyped = false
+        lastTypedText = ""
+        completedFrom = nil
+        inlineCompletion = nil
         suggestions = []
         syncAddress()
     }
@@ -1275,6 +1333,36 @@ public final class BrowserModel {
         do {
             try profile.removePlaylistItem(id: item.id)
             playlist = try profile.playlist()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: Add to Playlist
+
+    /// The selected tab's page has a playable video or audio that can go on the Playlist.
+    public var canAddSelectedToPlaylist: Bool {
+        guard profile != nil, let tab = selectedTab, !tab.showsHome else { return false }
+        return PlaylistAddition.make(page: tab.page) != nil
+    }
+
+    /// The selected page is on the Playlist already.
+    public var isSelectedPageInPlaylist: Bool {
+        guard let url = selectedTab?.page.url?.absoluteString else { return false }
+        return playlist.contains { $0.pageURL == url }
+    }
+
+    /// Saves the selected tab's video to the Playlist (one already there keeps its entry).
+    public func addSelectedToPlaylist() {
+        guard let profile, let tab = selectedTab, !tab.showsHome,
+            let addition = PlaylistAddition.make(page: tab.page)
+        else { return }
+        do {
+            try profile.addPlaylistItem(
+                title: addition.title, pageURL: addition.pageURL, mediaURL: addition.mediaURL,
+                duration: addition.duration)
+            playlist = try profile.playlist()
+            playlistAddCount += 1
         } catch {
             errorMessage = error.localizedDescription
         }

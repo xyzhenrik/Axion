@@ -295,12 +295,14 @@ private struct TabRow: View {
                     ProgressView().controlSize(.mini)
                 } else if isStartPage {
                     Image(systemName: "star")
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 } else {
                     FaviconView(url: url, size: 16, isPrivate: isPrivate)
                 }
             }
-            .frame(width: 18)
+            // The same box for every kind of icon, so the start page's row is as tall as the others.
+            .frame(width: 18, height: 18)
             Text(title)
                 .lineLimit(1)
                 .truncationMode(.tail)
