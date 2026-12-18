@@ -296,8 +296,24 @@ public final class ShieldsController {
         totals = updated
     }
 
+    /// `record(_:)` for the pages: the database write runs off the main thread (it used to run
+    /// on it for every blocked request). The numbers only grow, so a slower earlier write that
+    /// finishes last does not take them back.
+    public func recordInBackground(_ count: Int) {
+        guard let engine, count > 0 else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let updated = try? engine.recordBlocked(count) else { return }
+            await self?.recorded(updated)
+        }
+    }
+
+    private func recorded(_ updated: ShieldsCounters) {
+        guard updated.blocked > totals.blocked else { return }
+        totals = updated
+    }
+
     /// Reads the lifetime numbers again (another window of the profile may have counted).
     public func refreshTotals() {
-        if let engine, let fresh = try? engine.totals() { totals = fresh }
+        if let engine, let fresh = try? engine.totals(), fresh != totals { totals = fresh }
     }
 }

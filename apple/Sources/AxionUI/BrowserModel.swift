@@ -109,8 +109,22 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
 @Observable
 public final class BrowserModel {
     /// Every tab of the window, of all sets (`visibleTabs`: the shown set's).
-    public private(set) var tabs: [BrowserTab] = []
-    public var selectedTabID: UUID? = nil
+    public private(set) var tabs: [BrowserTab] = [] {
+        didSet { syncSelectedTab() }
+    }
+    public var selectedTabID: UUID? = nil {
+        didSet { syncSelectedTab() }
+    }
+    /// The selected tab, kept apart from `tabs`: the chrome (address field, bar buttons, the page
+    /// view) reads only this, so a change of another tab (a background tab loading, its Shields
+    /// counter, its media) does not redraw it. Updated on every change of `tabs` or the selection,
+    /// and only written when the selected tab itself changed.
+    public private(set) var selectedTab: BrowserTab? = nil
+
+    private func syncSelectedTab() {
+        let next = selectedTabID.flatMap { id in tabs.first { $0.id == id } }
+        if next != selectedTab { selectedTab = next }
+    }
     public private(set) var groups: [TabGroup] = []
     /// The set the tab bar shows.
     public private(set) var shownSet: TabSet = .normal
@@ -167,7 +181,10 @@ public final class BrowserModel {
     public internal(set) var historyQuery = ""
     /// The Add Bookmark sheet (Command-D, the toolbar button), nil while it is closed.
     public var addBookmarkDraft: AddBookmarkDraft? = nil
-    public internal(set) var history: [HistoryItem] = []
+    public internal(set) var history: [HistoryItem] = [] {
+        // A visit's background refresh that started before this list was read is dropped.
+        didSet { historyGeneration += 1 }
+    }
     /// The download list (running, paused and ended downloads), newest first.
     public var downloads: [DownloadItem] { downloadsController.items }
     /// The Playlist's videos.
@@ -269,8 +286,9 @@ public final class BrowserModel {
     public let websiteData: WebsiteDataManager
 
     /// Pictures of the tabs' pages for the tab overview, by tab (JPEG-backed images, so they
-    /// stay small in memory). Only while `capturesThumbnails` is on.
-    public private(set) var thumbnails: [UUID: PlatformImage] = [:]
+    /// stay small in memory). Only while `capturesThumbnails` is on. One observed slot per tab
+    /// (`ImageSlot`): a new picture redraws its own card, not the whole grid.
+    @ObservationIgnored private var thumbnailSlots: [UUID: ImageSlot] = [:]
     /// Whether the window makes tab thumbnails (the iPhone layout has a tab overview; the Mac
     /// and the iPad's regular layout do not, so they spend nothing on it).
     public var capturesThumbnails = false {
@@ -289,6 +307,8 @@ public final class BrowserModel {
     @ObservationIgnored private var thumbnailFileOfTab: [UUID: String] = [:]
     /// Pending "picture this tab in a moment" requests (after a load or a scroll), by tab.
     @ObservationIgnored private var pendingSnapshots: [UUID: Task<Void, Never>] = [:]
+    /// When each pending picture is due (scrolling moves it; one waiter per tab looks again).
+    @ObservationIgnored private var snapshotDeadlines: [UUID: SettleDeadline] = [:]
     @ObservationIgnored private var backgroundTask: Task<Void, Never>?
     /// How often the background pass tried a tab (a page that never draws is given up on).
     @ObservationIgnored private var backgroundAttempts: [UUID: Int] = [:]
@@ -346,10 +366,6 @@ public final class BrowserModel {
     }
 
     // MARK: Tabs
-
-    public var selectedTab: BrowserTab? {
-        tabs.first { $0.id == selectedTabID }
-    }
 
     /// The host of the selected tab, created on first use.
     public var selectedHost: (any PageHost)? {
@@ -819,7 +835,9 @@ public final class BrowserModel {
         page.isMuted = tabs[index].page.isMuted
         page.isPlayingAudio = state.isPlayingAudio || demoAudibleTabs.contains(id)
         let before = tabs[index].page
-        tabs[index].page = page
+        // Every write to `tabs` redraws what reads it (the tab overview's grid, the sidebar):
+        // an unchanged state is not written.
+        if before != page { tabs[index].page = page }
         // Another address, or a page that starts loading: the bar expands.
         if id == selectedTabID, before.url != page.url || (!before.isLoading && page.isLoading) {
             resetBarScroll()
@@ -836,12 +854,36 @@ public final class BrowserModel {
             loadFavicon(of: id, url: url)
         }
         if finished, !tabs[index].isPrivate, let url = state.url, let profile {
-            do {
-                try profile.recordVisit(url: url.absoluteString, title: state.title)
-                history = try profile.recentHistory(limit: 50)
-            } catch {
-                errorMessage = error.localizedDescription
+            recordVisit(url, title: state.title, in: profile)
+        }
+    }
+
+    /// Orders the history refreshes: only the newest one's list is kept.
+    @ObservationIgnored private var historyGeneration = 0
+
+    /// Writes a visit and reads the recent history again off the main thread (two database
+    /// calls through the core on every finished page load, which used to run on the main thread
+    /// while the page and the bar were animating). The list is replaced only when it changed.
+    private func recordVisit(_ url: URL, title: String, in profile: AxionProfile) {
+        historyGeneration += 1
+        let generation = historyGeneration
+        let address = url.absoluteString
+        Task.detached(priority: .utility) { [weak self] in
+            let result: Result<[HistoryItem], Error> = Result {
+                try profile.recordVisit(url: address, title: title)
+                return try profile.recentHistory(limit: 50)
             }
+            await self?.historyRead(result, generation: generation)
+        }
+    }
+
+    private func historyRead(_ result: Result<[HistoryItem], Error>, generation: Int) {
+        switch result {
+        case .success(let items):
+            guard generation == historyGeneration, items != history else { return }
+            history = items
+        case .failure(let error):
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -851,7 +893,8 @@ public final class BrowserModel {
         /// A thumbnail's width in points (about twice a phone's card, so wider cards stay sharp).
         static let width: CGFloat = 240
         /// After a load ends or scrolling stops, the page settles this long before its picture.
-        static let settle: Duration = .milliseconds(1500)
+        static let settleSeconds: TimeInterval = 1.5
+        static let settle: Duration = .seconds(settleSeconds)
         /// How long the background pass waits for a page that is still loading.
         static let loadTimeout: Duration = .seconds(15)
         /// How often waiting code looks again.
@@ -866,7 +909,21 @@ public final class BrowserModel {
 
     /// The picture of a tab's page (nil: none yet).
     public func thumbnail(of id: UUID) -> PlatformImage? {
-        thumbnails[id]
+        thumbnailSlot(id).image
+    }
+
+    /// The tab's slot, made on first use (from a view's body too: the dictionary is not observed).
+    private func thumbnailSlot(_ id: UUID) -> ImageSlot {
+        if let slot = thumbnailSlots[id] { return slot }
+        let slot = ImageSlot()
+        thumbnailSlots[id] = slot
+        return slot
+    }
+
+    /// Stops a pending "picture this tab in a moment".
+    private func cancelPendingSnapshot(of id: UUID) {
+        pendingSnapshots.removeValue(forKey: id)?.cancel()
+        snapshotDeadlines[id] = nil
     }
 
     /// The colour a tab's page draws behind its content (nil before it has one).
@@ -944,21 +1001,34 @@ public final class BrowserModel {
         guard capturesThumbnails, let tab = tabs.first(where: { $0.id == id }), !tab.isStartPage,
             let url = tab.page.url, let host = hosts[id]
         else { return }
-        pendingSnapshots.removeValue(forKey: id)?.cancel()
+        cancelPendingSnapshot(of: id)
         host.takeSnapshot(width: ThumbnailMetrics.width) { [weak self] image in
             self?.storeThumbnail(image, of: id, url: url)
         }
     }
 
-    /// Pictures a tab once its page has settled (after a load, after scrolling stops).
+    /// Pictures a tab once its page has settled (after a load, after scrolling stops). Called
+    /// for every scrolled offset: that only moves the deadline; one waiter per tab sleeps until
+    /// it (no task is cancelled and started again 60 to 120 times a second).
     private func scheduleThumbnail(of id: UUID) {
         guard capturesThumbnails, id == selectedTabID || id == backgroundRenderTab else { return }
+        var deadline = snapshotDeadlines[id] ?? SettleDeadline(delay: ThumbnailMetrics.settleSeconds)
+        let start = deadline.poke(now: Coalescing.now()) || pendingSnapshots[id] == nil
+        snapshotDeadlines[id] = deadline
+        guard start else { return }
         pendingSnapshots[id]?.cancel()
         pendingSnapshots[id] = Task { [weak self] in
-            try? await Task.sleep(for: ThumbnailMetrics.settle)
-            guard !Task.isCancelled else { return }
-            self?.pendingSnapshots[id] = nil
-            self?.captureThumbnail(of: id)
+            while true {
+                guard let left = self?.snapshotDeadlines[id]?.remaining(now: Coalescing.now()), left > 0 else {
+                    break
+                }
+                try? await Task.sleep(for: .seconds(left))
+                guard !Task.isCancelled else { return }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.pendingSnapshots[id] = nil
+            self.snapshotDeadlines[id] = nil
+            self.captureThumbnail(of: id)
         }
     }
 
@@ -980,11 +1050,12 @@ public final class BrowserModel {
     /// The main-thread end of `storeThumbnail`: keeps the encoded picture and writes its file.
     private func publishThumbnail(_ compact: PlatformImage, jpeg: Data, of id: UUID, url: URL, isPrivate: Bool) {
         guard let tab = tabs.first(where: { $0.id == id }), tab.page.url == url else { return }
-        thumbnails[id] = compact
+        thumbnailSlot(id).image = compact
         freshThumbnails.insert(id)
         guard !isPrivate, let files = thumbnailFiles, let name = ThumbnailKey.fileName(for: url) else { return }
         if let old = thumbnailFileOfTab[id], old != name { removeThumbnailFile(old, except: id) }
-        files.write(jpeg, as: name)
+        // The file is written off the main thread (this often runs while the overview animates).
+        Task.detached(priority: .utility) { files.write(jpeg, as: name) }
         thumbnailFileOfTab[id] = name
     }
 
@@ -995,14 +1066,14 @@ public final class BrowserModel {
             let name = ThumbnailKey.fileName(for: url), let data = thumbnailFiles?.read(name),
             let image = PlatformImage(data: data)
         else { return }
-        thumbnails[id] = image
+        thumbnailSlot(id).image = image
         thumbnailFileOfTab[id] = name
     }
 
     /// A closed tab (or one back on the start page) takes its picture and file with it.
     private func dropThumbnail(of id: UUID) {
-        pendingSnapshots.removeValue(forKey: id)?.cancel()
-        thumbnails[id] = nil
+        cancelPendingSnapshot(of: id)
+        if let slot = thumbnailSlots.removeValue(forKey: id), slot.image != nil { slot.image = nil }
         freshThumbnails.remove(id)
         backgroundAttempts[id] = nil
         if backgroundRenderTab == id { backgroundRenderTab = nil }
@@ -1029,7 +1100,7 @@ public final class BrowserModel {
     /// Thumbnails were switched on: show the pictures from disk, picture the shown page and
     /// start the background pass.
     private func startThumbnails() {
-        for tab in tabs where thumbnails[tab.id] == nil {
+        for tab in tabs where thumbnailSlots[tab.id]?.image == nil {
             if let url = tab.page.url { restoreThumbnail(of: tab.id, url: url) }
         }
         if let id = selectedTabID { scheduleThumbnail(of: id) }
@@ -1050,6 +1121,7 @@ public final class BrowserModel {
         backgroundRenderTab = nil
         for task in pendingSnapshots.values { task.cancel() }
         pendingSnapshots = [:]
+        snapshotDeadlines = [:]
     }
 
     /// The next tab without a picture from this launch: the shown set's first, then the rest.
@@ -1059,7 +1131,7 @@ public final class BrowserModel {
             tab.id != selectedTabID && !tab.isStartPage && !freshThumbnails.contains(tab.id)
                 && backgroundAttempts[tab.id, default: 0] < ThumbnailMetrics.maxAttempts
                 // A restored tab with a picture from disk stays unloaded until it is shown.
-                && (picturesUnloadedTabs || unloaded[tab.id] == nil || thumbnails[tab.id] == nil)
+                && (picturesUnloadedTabs || unloaded[tab.id] == nil || thumbnailSlots[tab.id]?.image == nil)
         }?.id
     }
 
@@ -1127,13 +1199,13 @@ public final class BrowserModel {
     /// Brings the minimized bar back (a tap on its capsule, the field being edited).
     public func expandBars() {
         scrollTracker.expand()
-        barsMinimized = false
+        if barsMinimized { barsMinimized = false }
     }
 
     /// A new page or tab: the bar is expanded and counts the scrolling from the top again.
     public func resetBarScroll() {
         scrollTracker.reset()
-        barsMinimized = false
+        if barsMinimized { barsMinimized = false }
     }
 
     /// Scrolls the shown page down by most of a screen (`--scroll-demo`).
@@ -1385,7 +1457,10 @@ public final class BrowserModel {
 
     /// The field shows the page address while not editing.
     public func syncAddress() {
-        addressText = selectedTab.flatMap { $0.showsHome ? nil : $0.page.url }?.absoluteString ?? ""
+        let text = selectedTab.flatMap { $0.showsHome ? nil : $0.page.url }?.absoluteString ?? ""
+        // Called on every state change of the shown page: an unchanged text is not written (the
+        // address field would redraw).
+        if addressText != text { addressText = text }
     }
 
     // MARK: Search and library
@@ -1451,12 +1526,14 @@ public final class BrowserModel {
     }
 
     public func endEditing() {
-        isEditingAddress = false
-        addressTyped = false
-        lastTypedText = ""
-        completedFrom = nil
-        inlineCompletion = nil
-        suggestions = []
+        // Called on every bar swipe and keyboard dismissal: only what changes is written, so
+        // nothing redraws when the field was not being edited.
+        if isEditingAddress { isEditingAddress = false }
+        if addressTyped { addressTyped = false }
+        if !lastTypedText.isEmpty { lastTypedText = "" }
+        if completedFrom != nil { completedFrom = nil }
+        if inlineCompletion != nil { inlineCompletion = nil }
+        if !suggestions.isEmpty { suggestions = [] }
         dropEngineSuggestions()
         syncAddress()
     }

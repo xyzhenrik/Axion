@@ -28,7 +28,10 @@ public final class FaviconStore {
         static let timeout: TimeInterval = 10
     }
 
-    private var images: [String: PlatformImage] = [:]
+    /// The icons, one observed slot per site (`ImageSlot`): an icon that arrives redraws the
+    /// views showing that site, not every icon on screen (a start page full of tiles redrew all
+    /// of them for each icon that came in).
+    @ObservationIgnored private var slots: [String: ImageSlot] = [:]
     /// Sites whose icon could not be found in this launch (asked again only after a visit).
     @ObservationIgnored private var missing: Set<String> = []
     @ObservationIgnored private var inFlight: Set<String> = []
@@ -50,12 +53,20 @@ public final class FaviconStore {
     /// it arrives).
     public func image(for pageURL: URL?) -> PlatformImage? {
         guard let pageURL, let key = FaviconKey.key(for: pageURL) else { return nil }
-        return images[key]
+        return slot(key).image
+    }
+
+    /// The site's slot, made on first use (from a view's body too: the dictionary is not observed).
+    private func slot(_ key: String) -> ImageSlot {
+        if let slot = slots[key] { return slot }
+        let slot = ImageSlot()
+        slots[key] = slot
+        return slot
     }
 
     /// Whether the site's icon is in memory already.
     public func hasIcon(for pageURL: URL) -> Bool {
-        FaviconKey.key(for: pageURL).map { images[$0] != nil } ?? false
+        FaviconKey.key(for: pageURL).map { slots[$0]?.image != nil } ?? false
     }
 
     /// Whether sites that were not visited in this launch (bookmarks, history, start page
@@ -66,7 +77,7 @@ public final class FaviconStore {
     /// Finds the icon of `pageURL`'s site unless it is known. `visited`: a tab has just loaded
     /// the page, `links` are the icons it declares; a private tab's icon is not written to disk.
     public func load(for pageURL: URL, isPrivate: Bool, links: [FaviconLink] = [], visited: Bool = false) {
-        guard let key = FaviconKey.key(for: pageURL), images[key] == nil else { return }
+        guard let key = FaviconKey.key(for: pageURL), slots[key]?.image == nil else { return }
         if inFlight.contains(key) {
             if visited { waitingLinks[key] = (links, isPrivate) }
             return
@@ -74,7 +85,7 @@ public final class FaviconStore {
         if !visited && missing.contains(key) { return }
         let fileName = FaviconKey.fileName(for: key)
         if let data = files?.read(fileName), let image = PlatformImage(data: data) {
-            images[key] = image
+            slot(key).image = image
             return
         }
         guard visited || fetchesUnvisitedSites else { return }
@@ -91,7 +102,7 @@ public final class FaviconStore {
     private func finish(key: String, pageURL: URL, data: Data?, isPrivate: Bool) {
         inFlight.remove(key)
         if let data, let image = PlatformImage(data: data) {
-            images[key] = image
+            slot(key).image = image
             missing.remove(key)
             waitingLinks[key] = nil
             if !isPrivate { files?.write(data, as: FaviconKey.fileName(for: key)) }

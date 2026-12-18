@@ -83,6 +83,14 @@ final class AppleSettingsTests: XCTestCase {
         XCTAssertEqual(settings.zoomDefaultPercent, 500)
     }
 
+    func testThePageCounterIntervalIsReadInMilliseconds() {
+        XCTAssertEqual(AppleSettings().pageCounterUpdateInterval, 0.25, accuracy: 0.0001)
+        let slower = AppleSettings(values: ["shields.page_counter_update_ms": .int(1000)])
+        XCTAssertEqual(slower.pageCounterUpdateInterval, 1, accuracy: 0.0001)
+        let negative = AppleSettings(values: ["shields.page_counter_update_ms": .int(-5)])
+        XCTAssertEqual(negative.pageCounterUpdateInterval, 0)
+    }
+
     // MARK: Policy
 
     func testThePolicyOfADefaultPage() {

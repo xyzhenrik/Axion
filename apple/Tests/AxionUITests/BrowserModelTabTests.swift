@@ -1,6 +1,7 @@
 import AxionKit
 import AxionUI
 import Foundation
+import Observation
 import XCTest
 
 /// A page host without an engine: it remembers what the model asked of it and reports the
@@ -70,6 +71,11 @@ private final class FakePageHost: PageHost {
     }
 }
 
+/// Set when an observed value changed (`withObservationTracking` calls back from any thread).
+private final class ObservationFlag: @unchecked Sendable {
+    var value = false
+}
+
 /// The hosts a model made, in order (a tab's host is made when it first opens a page).
 private final class HostLog {
     var hosts: [FakePageHost] = []
@@ -100,6 +106,51 @@ final class BrowserModelTabTests: XCTestCase {
 
     private func tab(_ model: BrowserModel, _ id: UUID) -> BrowserTab? {
         model.tabs.first { $0.id == id }
+    }
+
+    // MARK: What the chrome observes
+
+    func testTheSelectedTabFollowsOnlyItsOwnChanges() throws {
+        let model = modelWithFourTabs()
+        let ids = model.visibleTabs.map(\.id)
+        XCTAssertEqual(model.selectedTab?.id, ids[3])
+        let fired = ObservationFlag()
+        withObservationTracking {
+            _ = model.selectedTab
+        } onChange: {
+            fired.value = true
+        }
+        // Another tab's page changes: the chrome (which reads only `selectedTab`) is not told.
+        log.hosts[0].playAudio(true)
+        XCTAssertEqual(tab(model, ids[1])?.page.isPlayingAudio, true)
+        XCTAssertFalse(fired.value)
+        // The selected tab's own change is.
+        log.hosts[2].setNavigation(back: true, forward: false)
+        XCTAssertTrue(fired.value)
+        XCTAssertEqual(model.selectedTab?.page.canGoBack, true)
+        // Selecting another tab shows its values.
+        model.select(ids[1])
+        XCTAssertEqual(model.selectedTab?.id, ids[1])
+        XCTAssertEqual(model.selectedTab?.page.isPlayingAudio, true)
+        model.close(ids[1])
+        XCTAssertEqual(model.selectedTab?.id, model.selectedTabID)
+        XCTAssertNotNil(model.selectedTab)
+    }
+
+    func testAnUnchangedAddressIsNotWrittenAgain() {
+        let model = modelWithFourTabs()
+        XCTAssertEqual(model.addressText, "https://c.example/")
+        let fired = ObservationFlag()
+        withObservationTracking {
+            _ = model.addressText
+        } onChange: {
+            fired.value = true
+        }
+        // A state change of the shown page with the same address.
+        log.hosts[2].setNavigation(back: true, forward: false)
+        model.endEditing()
+        XCTAssertFalse(fired.value)
+        XCTAssertEqual(model.addressText, "https://c.example/")
     }
 
     // MARK: Pin

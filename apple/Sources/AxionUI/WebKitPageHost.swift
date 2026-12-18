@@ -112,6 +112,11 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     /// An address the app itself is loading (typed, bookmark, reload): not a page's redirect.
     private var browserLoad: URL?
     public private(set) var state = PageState()
+    /// Shields' counter of a busy page changes dozens of times a second, and every published
+    /// state redraws the chrome: counter changes alone go out at most every
+    /// `shields.page_counter_update_ms` (navigation events still publish at once and carry it).
+    private var counterThrottle = UpdateThrottle(interval: 0.25)
+    private var counterTask: Task<Void, Never>?
     public var onChange: ((PageState, _ finished: Bool) -> Void)?
     public var onScroll: ((CGFloat) -> Void)?
     #if os(iOS)
@@ -151,10 +156,13 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         let proxy = MediaMessageProxy(host: self)
         contentController.add(proxy, contentWorld: mediaWorld, name: Self.mediaHandler)
         contentController.add(proxy, contentWorld: mediaWorld, name: Self.contextHandler)
+        if let settings = appearance?.settings {
+            counterThrottle = UpdateThrottle(interval: settings.pageCounterUpdateInterval)
+        }
         if let shields, shields.isAvailable {
             shieldsSession = ShieldsPageSession(
                 shields: shields, webView: webView, contentController: contentController)
-            shieldsSession?.onChange = { [weak self] in self?.publish(finished: false) }
+            shieldsSession?.onChange = { [weak self] in self?.counterChanged() }
         }
         contentController.add(
             AutofillMessageProxy(host: self), contentWorld: autofillWorld, name: AutofillController.handlerName)
@@ -184,6 +192,10 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
 
     public func tearDown() {
         dialogs.cancelAll()
+        counterTask?.cancel()
+        counterTask = nil
+        counterThrottle.sent(now: Coalescing.now())
+        shieldsSession?.recordCounted()
     }
 
     public func load(_ url: URL) {
@@ -330,7 +342,30 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         return true
     }
 
+    /// Shields counted more blocked requests: published now, or with the next planned update.
+    private func counterChanged() {
+        switch counterThrottle.request(now: Coalescing.now()) {
+        case .now:
+            publish(finished: false)
+        case .planned:
+            break
+        case .after(let wait):
+            counterTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                self?.publish(finished: false)
+            }
+        }
+    }
+
     private func publish(finished: Bool) {
+        // Whatever goes out now carries the latest counter: a planned counter update is not needed.
+        if counterThrottle.isPlanned {
+            counterTask?.cancel()
+            counterTask = nil
+        }
+        counterThrottle.sent(now: Coalescing.now())
+        shieldsSession?.recordCounted()
         let next = PageState(
             url: webView.url ?? state.url,
             title: webView.title ?? "",

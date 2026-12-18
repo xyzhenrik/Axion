@@ -324,7 +324,7 @@ form of the same content.
   scrolling stops, when the tab is switched away from and when the overview opens. Tabs in the
   background are drawn one at a time behind the shown page (a web view draws only inside a
   window; `BrowserModel.backgroundRenderTab`), the shown set's first, and pictured once loaded.
-  Pictures are JPEG in memory (`BrowserModel.thumbnails`); non-private tabs' also go to
+  Pictures are JPEG in memory (`BrowserModel.thumbnail(of:)`, one observed slot per tab); non-private tabs' also go to
   `Caches/Axion/Thumbnails` (named after the page address, at most 120 files, removed with the
   tab), so after a relaunch a tab with the same page shows its picture at once. Private tabs'
   pictures never touch the disk. No settings key: the desktop has no matching one.
@@ -354,6 +354,26 @@ happens; see `Sources/AxionMobile/MobileLaunchOptions.swift`), `--vault-test-mod
 `--vault-unlocked` (debug builds only, see Passwords). The app writes a few `[axion-ios]`
 lines to stderr (also whether the system allows several windows). Screenshots are taken from
 outside with `xcrun simctl io DEVICE screenshot` (no capture mode inside the app).
+
+### Performance rules
+
+`BrowserModel` is one `@Observable` object, so what a view reads decides how often it redraws:
+
+- The chrome reads `selectedTab` (a stored copy, written only when the selected tab itself
+  changed), never `tabs`; only lists of tabs (overview grid, tab bar, sidebar) read `tabs`.
+- Pictures (tab thumbnails, site icons) live in one observed `ImageSlot` per key, so a new
+  picture redraws its own card or icon, not every one on screen.
+- Model writes that run often (`syncAddress`, `endEditing`, the bar's minimize state, a page's
+  state) only write when the value changed: a write can redraw its readers even when the value
+  is the same (always for a mutation through a collection subscript, such as `tabs[i].page`).
+- A page's Shields counter reaches the chrome and the lifetime numbers (a database write) at most
+  every `shields.page_counter_update_ms` (`UpdateThrottle`); scrolling only moves the thumbnail's
+  deadline (`SettleDeadline`) instead of starting a task per offset.
+- Database calls through the core that are not needed for the next frame (recording a visit, the
+  start page's top sites, the lifetime numbers) and thumbnail files run off the main thread; the
+  address field's own search stays synchronous (inline completion needs it in the same edit).
+- The tab overview's cards are `Equatable` (only what they show is compared) and the start page
+  card does not read `tabs`; the zoom draws the tab's values taken when it started.
 
 ### Iterating without a Mac (CI)
 

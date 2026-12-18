@@ -956,6 +956,7 @@ pub const APPLE_RAW_KEYS: &[&str] = &[
     "security.https_fallback_minutes",
     "security.https_fallback_s",
     "shields.lists",
+    "shields.page_counter_update_ms",
     "shields.page_list_max",
     "shields.resources_url",
     "sidebar.reading_list_mark_read_on_open",

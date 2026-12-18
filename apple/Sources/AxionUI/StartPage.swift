@@ -46,10 +46,10 @@ public struct StartPage: View {
             StartPageFooter(store: store, choice: store.choice(random: seed)) { editing = true }
         }
         .task {
-            store.refresh()
+            store.refreshInBackground()
         }
         .onChange(of: model.history.count) {
-            store.refresh()
+            store.refreshInBackground()
         }
         .sheet(isPresented: $editing, onDismiss: { store.refresh() }) {
             StartPageEditor(store: store, seed: seed) { editing = false }
@@ -63,16 +63,21 @@ public struct StartPageContent: View {
     let model: BrowserModel
     /// The tab whose start page this is (nil: the shown tab).
     let tabID: UUID?
+    /// Whether that tab is private, when the caller knows it: then this view does not read
+    /// `model.tabs`, which changes with every state change of every tab (each tab overview card
+    /// draws one of these, and redrew it for any tab's change).
+    let isPrivate: Bool?
 
-    public init(model: BrowserModel, tabID: UUID? = nil) {
+    public init(model: BrowserModel, tabID: UUID? = nil, isPrivate: Bool? = nil) {
         self.model = model
         self.tabID = tabID
+        self.isPrivate = isPrivate
     }
 
     public var body: some View {
         let id = tabID ?? model.selectedTabID
         let seed = model.wallpaperSeed(of: id)
-        let isPrivate = model.tabs.first { $0.id == id }?.isPrivate == true
+        let isPrivate = self.isPrivate ?? (model.tabs.first { $0.id == id }?.isPrivate == true)
         ZStack(alignment: .top) {
             StartWallpaperView(
                 store: model.startPage, choice: model.startPage.choice(random: seed), isPrivate: isPrivate)

@@ -66,16 +66,52 @@ public final class StartPageStore {
     /// Reads the settings again (Settings or the desktop may have changed them), lists the added
     /// pictures and ranks the top sites.
     public func refresh() {
+        refreshSettings()
+        if let profile, let history = try? profile.recentHistory(limit: 1000) {
+            setTopSites(TopSites.rank(history, windowDays: config.topSitesWindowDays, limit: Self.expandedTopSites))
+        }
+    }
+
+    /// `refresh()` for a start page that appears: the settings at once, the top sites (a
+    /// thousand history rows read through the core and ranked) off the main thread, so the page
+    /// appearing (a new tab, Back to the start page, the overview closing onto one) does not wait
+    /// for the database. Only what changed is written, so an unchanged page does not redraw.
+    public func refreshInBackground() {
+        refreshSettings()
+        guard let profile else { return }
+        rankGeneration += 1
+        let generation = rankGeneration
+        let windowDays = config.topSitesWindowDays
+        let limit = Self.expandedTopSites
+        Task.detached(priority: .utility) { [weak self] in
+            guard let history = try? profile.recentHistory(limit: 1000) else { return }
+            let ranked = TopSites.rank(history, windowDays: windowDays, limit: limit)
+            await self?.ranked(ranked, generation: generation)
+        }
+    }
+
+    /// Orders the background rankings: only the newest one's result is kept.
+    @ObservationIgnored private var rankGeneration = 0
+
+    private func ranked(_ sites: [TopSite], generation: Int) {
+        guard generation == rankGeneration else { return }
+        setTopSites(sites)
+    }
+
+    private func setTopSites(_ sites: [TopSite]) {
+        rankGeneration += 1
+        if sites != topSites { topSites = sites }
+    }
+
+    private func refreshSettings() {
         shields?.refreshTotals()
         if let settings {
             _ = try? settings.reload()
-            config = StartPageConfig(values: settings.values())
+            let next = StartPageConfig(values: settings.values())
+            if next != config { config = next }
         }
-        customFiles = listCustomFiles()
-        if let profile, let history = try? profile.recentHistory(limit: 1000) {
-            topSites = TopSites.rank(
-                history, windowDays: config.topSitesWindowDays, limit: Self.expandedTopSites)
-        }
+        let files = listCustomFiles()
+        if files != customFiles { customFiles = files }
     }
 
     // MARK: Settings
@@ -107,7 +143,8 @@ public final class StartPageStore {
         } catch {
             lastError = .notSaved
         }
-        config = StartPageConfig(values: settings.values())
+        let next = StartPageConfig(values: settings.values())
+        if next != config { config = next }
     }
 
     // MARK: Pictures

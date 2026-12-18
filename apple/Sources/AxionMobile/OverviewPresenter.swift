@@ -31,6 +31,10 @@
         /// The zoom's picture: its frame in global coordinates, corner radius and opacity.
         @State private var showsHero = false
         @State private var heroTab: UUID?
+        /// The hero tab's values as the zoom started: the layer draws these, so it does not read
+        /// `browser.tabs` (any tab's change, such as a background tab loading for its picture,
+        /// would re-run it in the middle of the zoom).
+        @State private var heroTabValue: BrowserTab?
         @State private var heroImage: PlatformImage?
         /// The tab `heroImage` shows (a sharper picture exists only for the tab shown on opening).
         @State private var heroImageTab: UUID?
@@ -77,7 +81,7 @@
         private var heroLayer: some View {
             ZStack(alignment: .topLeading) {
                 Color.clear
-                if showsHero, let id = heroTab, let tab = browser.tabs.first(where: { $0.id == id }) {
+                if showsHero, let id = heroTab, let tab = heroTabValue, tab.id == id {
                     TabPicture(tab: tab, browser: browser, image: heroImageTab == id ? heroImage : nil)
                         .frame(width: max(heroRect.width, 1), height: max(heroRect.height, 1), alignment: .top)
                         .clipShape(RoundedRectangle(cornerRadius: heroRadius, style: .continuous))
@@ -129,6 +133,7 @@
             closeRequested = false
             overviewOpacity = 0
             heroTab = id
+            heroTabValue = browser.selectedTab
             heroImage = nil
             heroImageTab = id
             heroOpacity = 1
@@ -207,6 +212,7 @@
                 return
             }
             heroTab = id
+            heroTabValue = browser.tabs.first { $0.id == id }
             if heroImageTab != id { heroImage = nil }
             instantly {
                 heroRect = from
@@ -246,6 +252,7 @@
                 heroImage = nil
                 heroImageTab = nil
                 heroTab = nil
+                heroTabValue = nil
             }
             phase = .hidden
             onScreen(false)

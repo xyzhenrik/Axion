@@ -10,7 +10,8 @@ import Foundation
 ///   with their `:remove()`, `:style()`, `:remove-attr()`, `:remove-class()` actions),
 /// - hides generically, lazily: the classes and ids the page uses are collected as it changes
 ///   (MutationObserver, throttled to 100 ms), the core says which generic selectors matter for
-///   exactly those, and above 1000 added nodes the observer gives way to polling every second.
+///   exactly those, and above 1000 added nodes the observer gives way to polling every second
+///   (skipped while the page is hidden, and done at once when it is shown again).
 ///
 /// What the core says is what runs: levels, `shields.hide_ad_elements`, `$generichide` and the
 /// Aggressive level's ignoring of it are decided there.
@@ -228,7 +229,10 @@ public enum ShieldsCosmeticScript {
             if (procedural.length > 0) { runProcedural(); }
           };
           const schedule = () => { if (!timer) { timer = setTimeout(tick, \#(throttleMilliseconds)); } };
+          // A hidden page (a background tab, the app in the background) is not walked: the walk
+          // runs again as soon as it is shown.
           const poll = () => {
+            if (document.hidden) { return; }
             if (generic) { collect(document.documentElement); }
             tick();
           };
@@ -245,6 +249,7 @@ public enum ShieldsCosmeticScript {
                 observer.disconnect();
                 observer = null;
                 poller = setInterval(poll, \#(pollMilliseconds));
+                document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); } });
                 return;
               }
               schedule();

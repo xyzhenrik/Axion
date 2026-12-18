@@ -100,6 +100,9 @@ public struct AppleSettings: Equatable, Sendable {
     /// `zoom.default_percent` and `zoom.remember_per_site`.
     public var zoomDefaultPercent = 100.0
     public var remembersZoomPerSite = true
+    /// `shields.page_counter_update_ms`: a page's blocked counter reaches the chrome at most this
+    /// often (seconds; 0: on every blocked request).
+    public var pageCounterUpdateInterval = 0.25
 
     public init() {}
 
@@ -142,6 +145,8 @@ public struct AppleSettings: Equatable, Sendable {
         location = permission("permissions.location", location)
         zoomDefaultPercent = min(max(number("zoom.default_percent", zoomDefaultPercent), 25), 500)
         remembersZoomPerSite = bool("zoom.remember_per_site", remembersZoomPerSite)
+        pageCounterUpdateInterval =
+            max(number("shields.page_counter_update_ms", pageCounterUpdateInterval * 1000), 0) / 1000
     }
 
     /// WebKit starts media only after a tap when `autoplay` is blocked (the web view's

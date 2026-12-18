@@ -2885,6 +2885,10 @@ pub struct Shields {
     pub page_list_max: u32,
     /// How many hosts the popover's list shows before it scrolls.
     pub popover_list_rows: u32,
+    /// The Apple apps: a page's blocked counter updates the chrome, and is added to the lifetime
+    /// numbers (one database write), at most this often (milliseconds; a busy page blocks dozens
+    /// of requests a second). 0: on every blocked request.
+    pub page_counter_update_ms: u32,
 }
 
 impl Default for Shields {
@@ -2920,6 +2924,7 @@ impl Default for Shields {
                 .into(),
             page_list_max: 64,
             popover_list_rows: 7,
+            page_counter_update_ms: 250,
         }
     }
 }

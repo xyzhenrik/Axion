@@ -40,6 +40,10 @@ final class ShieldsPageSession {
 
     /// What the current page has had blocked.
     private(set) var counter: ShieldsPageCounter
+    /// Blocked requests counted but not yet added to the lifetime numbers (`recordCounted()`,
+    /// called with the host's throttled publishing, so the database is written a few times a
+    /// second at most instead of once per request).
+    private var unrecorded = 0
     /// The counter changed (the host publishes its state).
     var onChange: (() -> Void)?
 
@@ -197,8 +201,15 @@ final class ShieldsPageSession {
     private func count(_ blocked: [ShieldsBlockedRequest]) {
         let added = counter.add(blocked)
         guard added > 0 else { return }
-        shields.record(added)
+        unrecorded += added
         onChange?()
+    }
+
+    /// Adds what was counted since the last call to the lifetime numbers (off the main thread).
+    func recordCounted() {
+        guard unrecorded > 0 else { return }
+        shields.recordInBackground(unrecorded)
+        unrecorded = 0
     }
 
     /// The address of the frame a message came from (WebKit's knowledge first: the page's own

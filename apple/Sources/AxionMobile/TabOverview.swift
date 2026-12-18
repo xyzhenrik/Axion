@@ -69,6 +69,9 @@
                                     browser.close(tab.id)
                                 }
                             })
+                        // The grid's body runs again for any change of any tab (`visibleTabs`
+                        // reads `tabs`); a card whose own values are the same is not redrawn.
+                        .equatable()
                         // Cards pop in (a new tab) and shrink away (a closed one).
                         .transition(
                             reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
@@ -330,7 +333,7 @@
         }
     }
 
-    private struct TabCard: View {
+    private struct TabCard: View, Equatable {
         let tab: BrowserTab
         let browser: BrowserModel
         let title: String
@@ -341,6 +344,25 @@
         let frames: OverviewCardFrames
         let select: () -> Void
         let close: () -> Void
+
+        /// What the card shows: the closures only act on `tab.id` and the model, so they are not
+        /// compared; nor are the page values the card does not show (loading, back and forward,
+        /// the Shields counter, the page's media), which change many times while a page loads.
+        nonisolated static func == (lhs: TabCard, rhs: TabCard) -> Bool {
+            // Written as separate checks: one long `&&` chain is slow to type-check.
+            guard lhs.browser === rhs.browser, lhs.frames === rhs.frames else { return false }
+            guard sameTab(lhs.tab, rhs.tab) else { return false }
+            guard lhs.title == rhs.title, lhs.closeLabel == rhs.closeLabel else { return false }
+            return lhs.isSelected == rhs.isSelected && lhs.isHidden == rhs.isHidden
+        }
+
+        /// The tab values a card shows (its header, picture and menu).
+        nonisolated private static func sameTab(_ a: BrowserTab, _ b: BrowserTab) -> Bool {
+            guard a.id == b.id, a.tabSet == b.tabSet, a.isPinned == b.isPinned else { return false }
+            guard a.startsAtHome == b.startsAtHome, a.showsHome == b.showsHome else { return false }
+            guard a.page.url == b.page.url, a.page.isMuted == b.page.isMuted else { return false }
+            return a.page.isPlayingAudio == b.page.isPlayingAudio
+        }
 
         var body: some View {
             VStack(spacing: 0) {
@@ -422,7 +444,7 @@
 
         var body: some View {
             if tab.isStartPage {
-                StartPagePreview(browser: browser, tabID: tab.id)
+                StartPagePreview(browser: browser, tabID: tab.id, isPrivate: tab.isPrivate)
             } else {
                 Rectangle()
                     .fill(pageBackground)
@@ -457,13 +479,14 @@
     struct StartPagePreview: View {
         let browser: BrowserModel
         let tabID: UUID
+        let isPrivate: Bool
         /// The width the start page is laid out at before it is scaled down.
         private let layoutWidth: CGFloat = 400
 
         var body: some View {
             GeometryReader { proxy in
                 let scale = max(proxy.size.width, 1) / layoutWidth
-                StartPageContent(model: browser, tabID: tabID)
+                StartPageContent(model: browser, tabID: tabID, isPrivate: isPrivate)
                     .frame(width: layoutWidth, height: proxy.size.height / scale, alignment: .topLeading)
                     // One flattened layer: the card then scales and moves as a picture while the
                     // overview zooms, instead of laying the start page out again each frame.
