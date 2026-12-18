@@ -325,13 +325,14 @@ fn build() -> Vec<KeyLabel> {
             choice(PdfViewer::Download, tr_mark("Download Them")),
         ]),
         // Appearance
-        row("appearance.theme", "appearance", "", tr_mark("Appearance")).choices(vec![
-            choice(ThemeMode::Light, tr_mark("Light")),
-            choice(ThemeMode::Dark, tr_mark("Dark")),
-            choice(ThemeMode::Auto, tr_mark("Auto")),
-        ])
-        // The Apple apps always follow the system appearance.
-        .desktop_only(),
+        row("appearance.theme", "appearance", "", tr_mark("Appearance"))
+            .choices(vec![
+                choice(ThemeMode::Light, tr_mark("Light")),
+                choice(ThemeMode::Dark, tr_mark("Dark")),
+                choice(ThemeMode::Auto, tr_mark("Auto")),
+            ])
+            // The Apple apps always follow the system appearance.
+            .desktop_only(),
         row("glass.style", "appearance", "", tr_mark("Effects"))
             .choices(vec![
                 choice(GlassStyle::Liquid, tr_mark("Liquid Glass")),
@@ -676,8 +677,14 @@ fn build() -> Vec<KeyLabel> {
         config_only("tabs.middle_click_closes_tab", tr_mark("Middle click closes tabs")),
         config_only("tabs.new_tab_joins_group", tr_mark("New tabs join the group")),
         config_only("tabs.group_chips_in_bar", tr_mark("Group names in the tab bar")),
-        config_only("layout.phone_bar_minimize_distance", tr_mark("iPhone toolbar shrinks after scrolling down")),
-        config_only("layout.phone_bar_restore_distance", tr_mark("iPhone toolbar expands after scrolling up")),
+        config_only(
+            "layout.phone_bar_minimize_distance",
+            tr_mark("iPhone toolbar shrinks after scrolling down"),
+        ),
+        config_only(
+            "layout.phone_bar_restore_distance",
+            tr_mark("iPhone toolbar expands after scrolling up"),
+        ),
         config_only("layout.phone_bar_top_zone", tr_mark("iPhone toolbar stays expanded near the top")),
         config_only("layout.hide_single_tab_bar", tr_mark("Hide the tab bar with a single tab")),
         config_only("tabs.show_audio_indicator", tr_mark("Speaker on audible tabs")),
