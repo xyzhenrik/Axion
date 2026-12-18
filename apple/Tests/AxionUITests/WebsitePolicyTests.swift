@@ -137,7 +137,7 @@ final class WebsitePolicyTests: XCTestCase {
         XCTAssertNil(model.websiteSettingsSite, "the start page has no site")
         model.open(URL(string: "https://www.Example.com:8443/a")!)
         XCTAssertEqual(model.websiteSettingsSite, "example.com:8443")
-        XCTAssertEqual(model.websiteSettingsOrigin, "https://example.com:8443")
+        XCTAssertEqual(model.websiteSettingsOrigin, "https://www.example.com:8443", "the origin keeps the host as typed (lowercased); only the site key drops www")
     }
 
     func testChangingASitesChoiceIsStoredAndAppliedToItsPolicy() throws {
