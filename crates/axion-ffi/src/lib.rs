@@ -22,7 +22,6 @@ mod library;
 mod passwords;
 mod session;
 mod settings;
-pub mod settings_bundle;
 
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
@@ -32,8 +31,8 @@ pub use passwords::{
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 
 pub use settings::{
-    LoadIssues, MacChordRecord, SettingPair, SettingValue, Settings, ShortcutRecord, config_categories_json,
-    default_shortcuts,
+    LoadIssues, MacChordRecord, SearchEngineCheck, SearchEngineRecord, SettingPair, SettingValue, Settings,
+    ShortcutRecord, builtin_search_engines, check_search_engine, config_categories_json, default_shortcuts,
 };
 
 uniffi::setup_scaffolding!();
@@ -302,15 +301,6 @@ pub fn tr(language: String, key: String) -> String {
         Some(text) => text.to_owned(),
         None => key,
     }
-}
-
-/// The keys the iOS/iPadOS Settings app shows (the app's `Settings.bundle`, see
-/// [`settings_bundle`]) as JSON: `[{key, control}]`, `control` one of `toggle`, `multi_value`,
-/// `text_field` (a text field stores numbers as text). The app registers their defaults and
-/// copies changed values from its user defaults into `config.toml`.
-#[uniffi::export]
-pub fn system_settings_json() -> String {
-    settings_bundle::bundle_keys_json()
 }
 
 /// The languages the interface is translated into.

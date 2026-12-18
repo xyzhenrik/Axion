@@ -24,6 +24,7 @@
     ///   --quick-access NAME    open a Quick Access sheet: bookmarks, reading-list, history,
     ///                          playlist, downloads, passwords
     ///   --open-settings        open Axion's own Settings screen after launch
+    ///   --settings-pane ID     with --open-settings: push that pane (general, search, ...)
     ///   --scroll-demo          scroll the shown page down after launch (the iPhone's bar minimizes)
     ///   --open-second-window   open a second window after launch (iPad; logs the scene count)
     ///   --hide-sidebar         start without the sidebar (iPad)
@@ -47,6 +48,7 @@
         var loadAllTabsTimeout: Double = 12
         var quickAccess: QuickAccessPanel?
         var openSettings = false
+        var settingsPane: String?
         var scrollDemo = false
         var hideSidebar = false
         var openSecondWindow = false
@@ -88,6 +90,7 @@
                     loadAllTabsTimeout = next().flatMap(Double.init) ?? loadAllTabsTimeout
                 case "--quick-access": quickAccess = next().flatMap(Self.panel)
                 case "--open-settings": openSettings = true
+                case "--settings-pane": settingsPane = next()
                 case "--scroll-demo": scrollDemo = true
                 case "--open-second-window": openSecondWindow = true
                 case "--hide-sidebar": hideSidebar = true

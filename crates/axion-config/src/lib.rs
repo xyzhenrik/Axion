@@ -15,6 +15,7 @@ mod passkeys;
 mod preferences;
 mod safe_browsing;
 mod schema;
+mod search_engines;
 mod security;
 mod shortcuts;
 mod store;
@@ -36,13 +37,16 @@ pub use keymap::{
     RESERVED_CHORDS, Refusal, capture, check_binding, default_chord,
 };
 pub use labels::{
-    CATEGORIES, Category, Choice, HIDDEN_SECTIONS, KeyLabel, SliderRange, key_label, key_labels,
-    section_title,
+    CATEGORIES, Category, Choice, ChoicesFrom, Editor, HIDDEN_SECTIONS, KeyLabel, SliderRange, key_label,
+    key_labels, section_title,
 };
 pub use passkeys::Passkeys;
 pub use preferences::*;
 pub use safe_browsing::{SafeBrowsing, SafeKind, SafeList};
 pub use schema::*;
+pub use search_engines::{
+    BUILTIN_KEYWORDS, BUILTIN_SEARCH_ENGINES, engine_problem, normalize_keyword, normalize_url,
+};
 pub use security::{HttpsMode, Security};
 pub use shortcuts::{MacChord, mac_default_chord, mac_keymap};
 pub use store::{

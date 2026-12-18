@@ -81,13 +81,8 @@ pub use site_settings::{
 pub use startup::{StartupPlan, startup_plan};
 pub use sync::{SyncRequest, SyncView};
 
-pub const SEARCH_ENGINES: [(&str, &str); 5] = [
-    ("DuckDuckGo", "https://duckduckgo.com/?q={}"),
-    ("Google", "https://www.google.com/search?q={}"),
-    ("Brave", "https://search.brave.com/search?q={}"),
-    ("Startpage", "https://www.startpage.com/sp/search?query={}"),
-    ("Ecosia", "https://www.ecosia.org/search?q={}"),
-];
+/// Axion's own search engines (name, address): the core's list, shared with the Apple apps.
+pub const SEARCH_ENGINES: [(&str, &str); 5] = axion_config::BUILTIN_SEARCH_ENGINES;
 
 /// The start page's backgrounds Settings can list.
 pub const BACKGROUND_SLOTS: usize = 30;

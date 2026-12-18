@@ -52,7 +52,6 @@ jobs:
       - name: Pack the IPA
         run: |
           app="build/ios-device/Build/Products/Release-iphoneos/AxionIOS.app"
-          test -f "$app/Settings.bundle/Root.plist"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
           mkdir -p out/Payload
           cp -R "$app" out/Payload/

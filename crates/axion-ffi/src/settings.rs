@@ -156,6 +156,65 @@ pub fn config_categories_json() -> String {
     axion_config::categories_json()
 }
 
+/// A search engine: Axion's own or one of the user's (`preferences.search_engines.custom`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SearchEngineRecord {
+    pub name: String,
+    /// Typed before a query in the address field (`@wiki rust`).
+    pub keyword: String,
+    /// The search address; `{}` is where the query goes.
+    pub url: String,
+}
+
+/// The outcome of checking an engine the user typed: why it cannot be added, or the engine as it
+/// is stored (address and keyword cleaned up).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchEngineCheck {
+    /// The English reason (a catalog key); none: the engine can be added.
+    pub problem: Option<String>,
+    pub engine: SearchEngineRecord,
+}
+
+/// Axion's own search engines with their keywords, in the order of the picker.
+#[uniffi::export]
+pub fn builtin_search_engines() -> Vec<SearchEngineRecord> {
+    axion_config::BUILTIN_SEARCH_ENGINES
+        .iter()
+        .zip(axion_config::BUILTIN_KEYWORDS)
+        .map(|((name, url), keyword)| SearchEngineRecord {
+            name: (*name).to_owned(),
+            keyword: keyword.to_owned(),
+            url: (*url).to_owned(),
+        })
+        .collect()
+}
+
+/// Checks an engine typed by the user against the user's `existing` engines (`max` is
+/// `preferences.search_engines.max_custom`): the same rules as the desktop's Add sheet.
+#[uniffi::export]
+pub fn check_search_engine(
+    existing: Vec<SearchEngineRecord>,
+    name: String,
+    keyword: String,
+    url: String,
+    max: u32,
+) -> SearchEngineCheck {
+    let typed = axion_config::SearchEngine {
+        name: name.trim().to_owned(),
+        keyword: axion_config::normalize_keyword(&keyword).unwrap_or_else(|| keyword.trim().to_owned()),
+        url: axion_config::normalize_url(&url).unwrap_or_else(|| url.trim().to_owned()),
+    };
+    let list: Vec<axion_config::SearchEngine> = existing
+        .into_iter()
+        .map(|e| axion_config::SearchEngine { name: e.name, keyword: e.keyword, url: e.url })
+        .collect();
+    let problem = axion_config::engine_problem(&list, max as usize, &typed).map(str::to_owned);
+    SearchEngineCheck {
+        problem,
+        engine: SearchEngineRecord { name: typed.name, keyword: typed.keyword, url: typed.url },
+    }
+}
+
 struct State {
     /// The settings as last loaded or saved: the base of the three-way merge on save.
     base: Config,
@@ -426,6 +485,54 @@ mod tests {
         assert_eq!(focus.default_chord.map(|c| c.symbols).as_deref(), Some("⌘L"));
         assert!(default_shortcuts().iter().any(|s| s.media_only && s.action == "media_play_pause"));
         assert!(config_categories_json().contains("\"general\""));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn search_engines_are_checked_by_the_core_and_saved_as_a_list() {
+        let builtin = builtin_search_engines();
+        assert_eq!(builtin.len(), 5);
+        assert_eq!((builtin[0].name.as_str(), builtin[0].keyword.as_str()), ("DuckDuckGo", "@duckduckgo"));
+
+        let wiki = SearchEngineRecord {
+            name: "Wikipedia".into(),
+            keyword: "@wiki".into(),
+            url: "https://w.org/?q={}".into(),
+        };
+        let ok = check_search_engine(
+            vec![wiki.clone()],
+            " Maps ".into(),
+            "@Maps".into(),
+            "https://maps.org/?q=%s".into(),
+            20,
+        );
+        assert_eq!(ok.problem, None);
+        assert_eq!(ok.engine.url, "https://maps.org/?q={}");
+        assert_eq!(ok.engine.keyword, "@maps");
+        assert_eq!(ok.engine.name, "Maps");
+        let taken =
+            check_search_engine(vec![wiki], "W".into(), "@WIKI".into(), "https://x.org/?q=%s".into(), 20);
+        assert_eq!(taken.problem.as_deref(), Some("Another engine has that keyword."));
+        let bad = check_search_engine(vec![], "W".into(), "@w".into(), "x.org".into(), 20);
+        assert!(bad.problem.is_some());
+
+        // The list is a settings value of its own: saved and read back; the schema says how it
+        // is edited and where the picker finds the engines.
+        let dir = temp("engines");
+        let settings = open(&dir);
+        let json = r#"[{"name":"Wikipedia","keyword":"@wiki","url":"https://w.org/?q={}"}]"#;
+        settings
+            .set("preferences.search_engines.custom".into(), SettingValue::Json { json: json.into() })
+            .unwrap();
+        settings.save().unwrap();
+        let again = open(&dir);
+        match again.get("preferences.search_engines.custom".into()).unwrap() {
+            SettingValue::Json { json } => assert!(json.contains("Wikipedia")),
+            other => panic!("expected a list, got {other:?}"),
+        }
+        let schema = crate::config_schema_json();
+        assert!(schema.contains("\"choices_from\":{\"key\":\"preferences.search_engines.custom\""));
+        assert!(schema.contains("\"editor\":\"search-engines\""));
         std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::Config;
-use crate::labels::{self, Choice, SliderRange};
+use crate::labels::{self, Choice, ChoicesFrom, Editor, SliderRange};
 
 /// The kind of value a key holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -51,6 +51,12 @@ pub struct SchemaEntry {
     pub choices: Vec<Choice>,
     /// A slider's range.
     pub range: Option<SliderRange>,
+    /// More picker choices, read from a list in the user's settings (after `choices`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choices_from: Option<ChoicesFrom>,
+    /// The editor of a list key (`strings`, `search-engines`); none: the kind decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor: Option<Editor>,
     /// The key only matters to the desktop (wgpu) interface or the Chromium engine.
     pub desktop_only: bool,
 }
@@ -92,6 +98,8 @@ fn entry(path: &str, leaf: &Value) -> SchemaEntry {
             group: row.group.to_owned(),
             choices: row.choices.clone(),
             range: row.range,
+            choices_from: row.choices_from,
+            editor: row.editor.or_else(|| labels::default_editor(path)),
             desktop_only: row.desktop_only,
         },
         None => SchemaEntry {
@@ -105,6 +113,8 @@ fn entry(path: &str, leaf: &Value) -> SchemaEntry {
             group: labels::section_title(section).unwrap_or_default().to_owned(),
             choices: Vec::new(),
             range: None,
+            choices_from: None,
+            editor: labels::default_editor(path),
             desktop_only: false,
         },
     }

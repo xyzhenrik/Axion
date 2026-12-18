@@ -16,9 +16,8 @@
     /// window). The tabs are saved a second after each change and when a window goes to the
     /// background.
     ///
-    /// Browser settings live in the system Settings app (the generated `Settings.bundle`): at
-    /// launch and each time a window comes back to the foreground, `SystemSettingsSync` copies
-    /// what the user changed there into `config.toml` (system → user defaults → core, one way).
+    /// The browser settings are Axion's own Settings screen (`MobileSettingsView`, panes generated
+    /// from the core's schema), saved to the account's `config.toml` like on the Mac.
     @MainActor
     @Observable
     public final class MobileSession {
@@ -33,17 +32,12 @@
         /// The password vault, shared by every window (Face ID, Touch ID or the passcode).
         let vault: VaultStore
         @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
-        /// The keys the Settings app shows (the rest is listed in the app's own Settings screen).
-        let systemSettingKeys: Set<String>
-        /// Values from the Settings app the core refused at the last sync, by key.
-        private(set) var systemSettingsRefused: [String: String] = [:]
-        private let systemSettings: SystemSettingsSync?
         /// The launch URLs and the launch actions go to the first window only.
         @ObservationIgnored private var launchURLsConsumed = false
         @ObservationIgnored private var launchActionsConsumed = false
         @ObservationIgnored private var browsers: [WeakBrowser] = []
 
-        /// Reads the launch arguments, takes over the Settings app's changes and opens the profile.
+        /// Reads the launch arguments and opens the profile.
         public static func launch() -> MobileSession {
             MobileSession(
                 options: MobileLaunchOptions(
@@ -53,24 +47,6 @@
         init(options: MobileLaunchOptions) {
             self.options = options
             localizer = options.language.map(Localizer.init(language:)) ?? Localizer.preferred()
-
-            // The Settings app's values reach config.toml before anything reads it.
-            var sync: SystemSettingsSync?
-            var refused: [String: String] = [:]
-            if let schema = try? SettingsSchema.load() {
-                let made = SystemSettingsSync(schema: schema)
-                made.registerDefaults()
-                sync = made
-                do {
-                    let outcome = made.apply(to: try AxionSettings(configDirectory: options.configDirectory))
-                    refused = outcome.refused
-                    mobileLog("system settings: \(outcome.applied.count) applied, \(outcome.refused.count) refused")
-                } catch {
-                    mobileLog("system settings: config.toml unreadable: \(error)")
-                }
-            }
-            systemSettings = sync
-            systemSettingKeys = Set(sync?.keys.map(\.key) ?? [])
 
             var opened: AxionProfile?
             var failure: String?
@@ -107,8 +83,6 @@
             store.apply(settingsModel)
             store.log = { mobileLog($0) }
             vault = store
-            // Every stored property is set: an observed property may be assigned now.
-            systemSettingsRefused = refused
             // A saved change reaches every window at once.
             settingsModel.onChange = { [weak self] in
                 self?.settingsChanged()
@@ -226,22 +200,6 @@
                 openSecondWindow: options.openSecondWindow, demoAudio: options.demoAudio,
                 loadAllTabs: options.loadAllTabs,
                 loadAllTabsTimeout: options.loadAllTabsTimeout, delay: options.sheetAfter)
-        }
-
-        /// Back in the foreground: the user may have changed settings in the Settings app.
-        func syncSystemSettings() {
-            guard let systemSettings else { return }
-            do {
-                let outcome = systemSettings.apply(to: try AxionSettings(configDirectory: options.configDirectory))
-                systemSettingsRefused = outcome.refused
-                if !outcome.applied.isEmpty {
-                    mobileLog("system settings applied: \(outcome.applied.joined(separator: ", "))")
-                    // Shows the new values and tells every window (onChange).
-                    settings.reloadFromDisk()
-                }
-            } catch {
-                mobileLog("system settings: config.toml unreadable: \(error)")
-            }
         }
 
         private func settingsChanged() {

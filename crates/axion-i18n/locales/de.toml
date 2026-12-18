@@ -1422,6 +1422,7 @@
 "Last Session" = "Letzte Sitzung"
 "Open PDF files" = "PDF-Dateien öffnen"
 "Reopen every window" = "Alle Fenster wieder öffnen"
+"Reopen the last session" = "Letzte Sitzung wieder öffnen"
 "Save downloads to" = "Downloads speichern in"
 "Specific Pages" = "Bestimmte Seiten"
 
@@ -2509,18 +2510,12 @@
 "Unpin Tab" = "Tab loslösen"
 
 # apple/Sources/AxionMobile/MobileSettingsView.swift
-"Axion's settings are in the Settings app, under Apps > Axion. Changes apply when you return to Axion." = "Die Einstellungen von Axion sind in der Einstellungen-App unter Apps > Axion. Änderungen gelten, sobald du zu Axion zurückkehrst."
-"Not Applied" = "Nicht übernommen"
-"Open System Settings" = "Systemeinstellungen öffnen"
-"Other Settings" = "Weitere Einstellungen"
-"Settings you change for a single website appear here." = "Einstellungen, die du für einzelne Websites änderst, erscheinen hier."
 
 # apple/Sources/AxionMobile/PhoneBrowserView.swift
 "Show All Tabs" = "Alle Tabs zeigen"
 "Shows the toolbar" = "Zeigt die Symbolleiste"
 
 # crates/axion-ffi/src/settings_bundle.rs
-"Keyboard shortcuts, website lists and settings with lists are in Axion, under Settings." = "Tastenkürzel, Website-Listen und Einstellungen mit Listen sind in Axion unter Einstellungen."
 
 # crates/axion-config/src/labels.rs
 "Accounts" = "Accounts"

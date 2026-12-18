@@ -91,6 +91,63 @@ public final class SettingsModel {
         values[key] ?? schema?.entry(key)?.defaultValue
     }
 
+    /// The choices of a picker now (the user's own search engines are part of the search engine
+    /// picker).
+    public func choices(for entry: SettingEntry) -> [SettingChoice] {
+        entry.allChoices(values: values)
+    }
+
+    // MARK: List editors
+
+    /// The lines of a text list key.
+    public func lines(_ entry: SettingEntry) -> [String] {
+        StringList.lines(in: value(entry))
+    }
+
+    /// Sets and saves the lines of a text list key.
+    public func setLines(_ entry: SettingEntry, _ lines: [String]) {
+        set(entry, StringList.value(of: lines))
+    }
+
+    /// The user's own search engines.
+    public var customSearchEngines: [SearchEngine] {
+        SearchEngines.engines(in: value(SearchEngines.customKey))
+    }
+
+    /// The most own engines the user can keep.
+    public var maxCustomSearchEngines: Int {
+        Int(value(SearchEngines.maxKey)?.intValue ?? 20)
+    }
+
+    /// Adds an engine the user typed. Returns the English reason when the core refuses it (run it
+    /// through the localizer), nil when it was added and saved.
+    @discardableResult
+    public func addSearchEngine(name: String, keyword: String, url: String) -> String? {
+        guard let entry = schema?.entry(SearchEngines.customKey) else { return nil }
+        let existing = customSearchEngines
+        let verdict = SearchEngines.check(
+            name: name, keyword: keyword, url: url, existing: existing, max: maxCustomSearchEngines)
+        if let problem = verdict.problem { return problem }
+        set(entry, SearchEngines.value(of: existing + [verdict.engine]))
+        return nil
+    }
+
+    /// Removes the user's engine at `index`; when it was the search engine in use, the default
+    /// one takes over (the desktop's rule).
+    public func removeSearchEngine(at index: Int) {
+        guard let entry = schema?.entry(SearchEngines.customKey) else { return }
+        let existing = customSearchEngines
+        guard existing.indices.contains(index) else { return }
+        let removed = existing[index]
+        set(entry, SearchEngines.value(of: SearchEngines.removing(at: index, from: existing)))
+        if let search = schema?.entry("general.search_url") {
+            let current = value(search).stringValue ?? ""
+            let next = SearchEngines.searchURL(
+                afterRemoving: removed, current: current, default: search.defaultValue.stringValue ?? current)
+            if next != current { set(search, .string(next)) }
+        }
+    }
+
     public func isEdited(_ entry: SettingEntry) -> Bool {
         !value(entry).sameValue(as: entry.defaultValue)
     }
