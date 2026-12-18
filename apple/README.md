@@ -443,11 +443,34 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
 
 ## Address field: suggestions and voice search (macOS, iPadOS, iOS)
 
+- **Private tabs use black glass** (`PrivateGlass.swift`): while the shown tab is private the iPhone's
+  bottom bar bubbles and the minimized capsule, the address field (Mac toolbar, iPad toolbar, iPhone) and
+  the iPad's toolbar and tab bar are black: `Glass.regular.tint(black 0.6)`, the content in the dark colour
+  scheme (white icons and text) in light and dark mode, the iPad's chrome surface near black
+  (`PrivateGlass.surface`, `toolbarColorScheme(.dark)`). Switching between a normal and a private tab
+  animates (`PrivateGlass.switchDuration`, `.animation(value:)`).
+
 - **Suggestion list** (`SuggestionsPanel`, plan in `AddressBarLogic.swift`): tapping the field
   lists "Recent Searches" (magnifier, arrow to put one into the field, "Clear All") and "Recently
-  Visited" sites; typing lists "Search for ...", the matching recent searches, then the core's
-  hits (Top Hit, Bookmarks, History). Site rows show the real icon (`FaviconView`); only search
-  rows have a magnifier. Visited sites (Recently Visited, History hits) are one row per site:
+  Visited" sites; typing lists, in Safari's order: the **Top Hit** (a big row, icon, title and
+  site; it is the entry the inline completion chose, else the core's best hit), "Search for ...",
+  the matching recent searches, the **search engine's suggestions**, then Bookmarks, History and
+  **Open Tabs** ("Switch to Tab" rows that select that tab; a private tab lists private tabs only,
+  a normal one its own set). Bookmarks, History and Open Tabs show at most
+  `address.suggest_per_section` rows each (`address.suggest_tabs` turns the tabs off). Site rows
+  show the real icon (`FaviconView`); only search rows have a magnifier.
+- **Search engine suggestions** (`SearchSuggestions.swift`; the Linux desktop has none, so the
+  keys are new): `address.search_suggestions` (default on), `address.search_suggestions_max`
+  (5) and `address.search_suggestions_debounce_ms` (150). The endpoint follows the current engine
+  (`general.search_url`): Google `https://www.google.com/complete/search?client=firefox&q=`,
+  DuckDuckGo `https://duckduckgo.com/ac/?type=list&q=`, Brave `https://search.brave.com/api/suggest?q=`,
+  Startpage `https://www.startpage.com/osuggestions?q=`, Ecosia `https://ac.ecosia.org/autocomplete?type=list&q=`;
+  all answer `["query", ["suggestion", ...]]` (`SearchSuggestionParser`). A custom engine has no
+  endpoint, so no suggestions. `SearchSuggester` waits the debounce time after the last keystroke,
+  cancels the request under way on each new one and drops answers for old text; the fetcher is an
+  ephemeral `URLSession` (no cookies, cache or credentials, 4 s timeout; `SearchSuggestionFetching`
+  is the test seam). Never asked in a private tab, nor for text that looks like an address, holds
+  an `@` or `://`, is empty or longer than 100 characters (`SearchSuggestionPolicy`). Visited sites (Recently Visited, History hits) are one row per site:
   `mangoclient.com` and `mangoclient.com/blog` collapse into one row (`SuggestionPlan.collapsingSites`:
   the site's front page when it was visited, else its most recent page; the row shows the site's
   name under the title, and the Top Hit's site is not repeated); recent searches are not collapsed.
@@ -659,9 +682,19 @@ settings, list policy, status lines), `DownloadNotifier.swift` (UserNotification
   `Content-Disposition: attachment`, a type WebKit cannot show (main frame only), or a PDF while
   `pdf.viewer = download`. Each answers `.download` and arrives through `didBecome download`.
 - **Where it goes**: the Mac: the system's Downloads folder, or `downloads.directory`; with
-  `downloads.ask_where_to_save` a save panel (sheet on the window) asks for each file. iOS and iPadOS:
-  `Documents/Downloads` in the app (`downloads.directory` and the save panel do not apply). The iOS
-  `Info.plist` has `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace`, so the files show in
+  `downloads.ask_where_to_save` a save panel (sheet on the window) asks for each file. iOS and iPadOS
+  (`DownloadFolder.swift`, `AxionMobile/DownloadFolderPicker.swift`): never a question per file. The
+  first download shows the system's folder picker (`UIDocumentPickerViewController`, folders only) once;
+  the folder (Files > On My iPhone/iPad > Downloads, as in Safari) is kept as a security-scoped bookmark
+  in `<profile>/downloads/folder.bookmark`. WebKit writes to a staging folder in the temporary directory;
+  when the download is complete `DownloadFolderGrant.deliver` moves the file into the folder (scope opened
+  around the write, a taken name gets ` 2`). A stale or unreadable bookmark, a folder that cannot be opened
+  or written, or a cancelled picker falls back to Axion's own `Documents/Downloads` and the next download
+  asks again. Settings > General has "Download Location" (the folder's name) with "Change...".
+  `downloads.ask_where_to_save` and `downloads.directory` are hidden on iOS (`not_on_mobile` in the schema
+  export, `NOT_ON_MOBILE` in `labels.rs`). iOS has no public address of the Files app's Downloads folder,
+  so the picker starts at the granted folder or the app's own and the user taps Downloads. The iOS
+  `Info.plist` has `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace`, so the fallback files show in
   the Files app under On My iPhone > Axion > Downloads. A taken name gets ` 2`, ` 3`... (`DownloadNames`,
   the Finder's way; names are made safe first: no `/`, `:`, control characters, leading dots).
 - **The list** is the core's `downloads` table, the desktop's (migration 24 adds `received`, `started`

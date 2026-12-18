@@ -124,8 +124,8 @@ Core: `crates/axion-store` (`downloads` table, migration 24) and `crates/axion-f
 
 | Key | Apple |
 |---|---|
-| `downloads.directory` | Mac: the folder (empty: Downloads). iOS and iPadOS: ignored, files go to `Documents/Downloads` (visible in the Files app) |
-| `downloads.ask_where_to_save` | Mac: a save panel for each file. iOS and iPadOS: ignored. Note: the shared default is on, so the Mac asks every time until it is switched off |
+| `downloads.directory` | Mac: the folder (empty: Downloads). iOS and iPadOS: hidden (`not_on_mobile`); files go to the Files folder the user grants once (Settings > Download Location), else `Documents/Downloads` |
+| `downloads.ask_where_to_save` | Mac: a save panel for each file. iOS and iPadOS: hidden (`not_on_mobile`), no question per download (the folder is granted once). Note: the shared default is on, so the Mac asks every time until it is switched off |
 | `downloads.save_without_dialog` | desktop only (hidden) |
 | `downloads.open_safe_files` | Mac: images, PDFs, text, audio and video open when done. Not on iOS |
 | `downloads.remove_list_items`, `downloads.list_limit` | applied when the list is read at launch ("on quit" = at the next start) |
@@ -212,6 +212,8 @@ noted); "now" is applied.
 | `input.swipe_navigation` | ignored | `allowsBackForwardNavigationGestures` |
 | `input.pinch_zoom` | ignored | Mac `allowsMagnification`, iOS the scroll view's pinch recogniser |
 | `address.suggest_history`, `address.suggest_bookmarks` | ignored | the suggestion list (`SuggestionPlan`) leaves those hits and the recently visited row out |
+| `address.suggest_tabs` | ignored | the "Switch to Tab" rows (open tabs of the shown tab's set) |
+| `address.search_suggestions`, `address.search_suggestions_max`, `address.search_suggestions_debounce_ms` | new keys (the Linux desktop has no online suggestions yet) | the current engine's suggest endpoint is asked while typing (never in a private tab, never for addresses); at most `_max` rows, `_debounce_ms` after the last keystroke |
 | `preferences.search_engines.keywords` | ignored | `@keyword query` in the address field searches that engine (built-in and the user's own, `SearchKeyword`) |
 | `security.send_gpc` | ignored | `navigator.globalPrivacyControl` is true (user script in every frame). WKWebView cannot add the `Sec-GPC` header |
 | `safe_browsing.enabled` | ignored | `WKPreferences.isFraudulentWebsiteWarningEnabled` (WebKit's own check; `axion-safebrowsing` is not in `axion-ffi`) |
@@ -261,7 +263,7 @@ rule list, so a change reloads the page.
 | `passwords.offer_to_save`, `passwords.autofill`, `autofill.*`, `passkeys.*` | no page AutoFill on Apple yet; passkeys are the system's |
 | `permissions.screen_sharing`, `notifications`, `clipboard`, `other`, `preferences.site.insecure_content` | WKWebView has no screen sharing or web notifications; WebKit asks for the clipboard itself and always blocks insecure active content |
 | `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (resume, autoadvance, volume, downloads, quick action, timeouts), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing card, Playlist playback and video downloader are desktop features |
-| `address.suggest_tabs`, `address.suggest_downloads` | the Apple list has no such sections |
+| `address.suggest_downloads` | the Apple list has no such section |
 | `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
 | `sync.*` | Sync is not in the Apple apps yet |
 | `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |

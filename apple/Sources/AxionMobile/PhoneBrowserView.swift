@@ -256,13 +256,19 @@
             }
         }
 
+        /// The bubbles' glass: interactive, black for a private tab.
+        private var barGlassStyle: Glass {
+            PrivateGlass.glass(isPrivate: browser.showsPrivateChrome, interactive: true)
+        }
+
         /// A glass capsule around bar icons, with an id so it morphs when it comes and goes.
         private func bubble<Content: View>(_ id: String, @ViewBuilder _ content: () -> Content) -> some View {
             content()
                 .tint(.primary)
                 .foregroundStyle(.primary)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(barGlassStyle, in: .capsule)
                 .glassEffectID(id, in: barGlass)
+                .privateBarAppearance(browser.showsPrivateChrome)
         }
 
         /// A square icon of the control's height.
@@ -381,8 +387,9 @@
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(barGlassStyle, in: .capsule)
             .glassEffectID(Self.fieldGlass, in: barGlass)
+            .privateBarAppearance(browser.showsPrivateChrome)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { minimizedWidth = $0 }
             .frame(maxWidth: .infinity)
             .accessibilityHint(t("Shows the toolbar"))

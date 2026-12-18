@@ -44,11 +44,12 @@
                         VStack(spacing: 0) {
                             if showsTabBar {
                                 TabStrip(model: browser, flat: true)
+                                    .privateBarAppearance(isPrivate)
                                     .transition(.move(edge: .top).combined(with: .opacity))
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .background(Self.chrome)
+                        .background(chrome)
                     }
                     .animation(
                         AxionMotion.popover.animation(reduceMotion: reduceMotion), value: showsTabBar)
@@ -76,8 +77,11 @@
                     .navigationBarTitleDisplayMode(.inline)
                     // A solid bar behind the toolbar (not the page or the start page showing
                     // through); iPhone keeps its floating glass.
-                    .toolbarBackground(Self.chrome, for: .navigationBar)
+                    .toolbarBackground(chrome, for: .navigationBar)
                     .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+                    // A private tab: the toolbar's icons and glass groups draw dark (white icons).
+                    .toolbarColorScheme(isPrivate ? .dark : nil, for: .navigationBar)
+                    .animation(.smooth(duration: PrivateGlass.switchDuration), value: isPrivate)
                     .toolbar { padToolbar }
             }
         }
@@ -104,6 +108,12 @@
 
         /// The chrome surface behind the toolbar and the tab bar: opaque, neutral, light and dark.
         static let chrome = Color(uiColor: .secondarySystemBackground)
+
+        /// The shown tab is private: black bars.
+        private var isPrivate: Bool { browser.showsPrivateChrome }
+
+        /// The surface behind the toolbar and the tab bar: black for a private tab.
+        private var chrome: Color { isPrivate ? PrivateGlass.surface : Self.chrome }
 
         /// The address of the shown web page, for Share (nil on the start page).
         private var shareURL: URL? {

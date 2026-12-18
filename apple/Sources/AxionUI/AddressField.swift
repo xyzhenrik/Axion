@@ -126,12 +126,19 @@ public struct AddressField: View {
                 Capsule().fill(Color.primary.opacity(0.07))
             }
         }
-        .glassEffect(style == .glass ? Glass.regular : Glass.identity, in: .capsule)
+        .glassEffect(fieldGlass, in: .capsule)
         .glassEffectID(glassID ?? "address-field", in: glassNamespace ?? ownNamespace)
+        .privateBarAppearance(model.showsPrivateChrome)
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
         }
         .frame(minWidth: minFieldWidth, idealWidth: idealFieldWidth, maxWidth: maxFieldWidth)
+    }
+
+    /// The capsule's glass: none inside a bar that is glass already; black for a private tab.
+    private var fieldGlass: Glass {
+        guard style == .glass else { return Glass.identity }
+        return PrivateGlass.glass(isPrivate: model.showsPrivateChrome)
     }
 
     private var minFieldWidth: CGFloat? { fillsWidth ? nil : (width ?? 240) }
