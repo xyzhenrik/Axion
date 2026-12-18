@@ -2773,6 +2773,9 @@ pub struct Shields {
     pub block_redirects: bool,
     /// Remove click-tracking parameters (fbclid, gclid, …) from links.
     pub strip_tracking_parameters: bool,
+    /// Skip known tracking redirectors in links (`l.facebook.com/l.php?u=...`): go straight to
+    /// the address they point at.
+    pub debounce_redirects: bool,
     pub block_third_party_cookies: bool,
     /// Sites a page may always send and store cookies to, even as a third party: the sign-in
     /// providers behind "Sign in with Google/Apple/Microsoft" buttons, whose embedded frames and
@@ -2802,6 +2805,7 @@ impl Default for Shields {
             block_popups: true,
             block_redirects: true,
             strip_tracking_parameters: true,
+            debounce_redirects: true,
             block_third_party_cookies: true,
             sign_in_hosts: [
                 "accounts.google.com",

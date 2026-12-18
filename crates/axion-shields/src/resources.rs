@@ -21,6 +21,11 @@ const EXTRA_FILE: &str = "resources-extra.json";
 #[cfg_attr(not(feature = "download"), allow(dead_code))]
 const MAX_EXTRA_BYTES: u64 = 16 * 1024 * 1024;
 
+/// The file the extra set is kept in, inside the cache directory.
+pub(crate) fn extra_path(cache_dir: &Path) -> std::path::PathBuf {
+    cache_dir.join(EXTRA_FILE)
+}
+
 /// What is loaded, for the settings page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceInfo {

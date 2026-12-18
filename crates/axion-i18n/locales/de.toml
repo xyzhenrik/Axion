@@ -1667,6 +1667,7 @@
 # crates/axion-app/src/settings/schema.rs
 "Ask for the password when private tabs open" = "Beim Öffnen privater Tabs nach dem Passwort fragen"
 "Block redirects to blocked sites" = "Weiterleitungen zu blockierten Websites blockieren"
+"Skip tracking redirects in links" = "Tracking-Weiterleitungen in Links überspringen"
 "Hide ad placeholders" = "Werbe-Platzhalter ausblenden"
 "Redirects a page makes without a click." = "Weiterleitungen, die eine Seite ohne Klick macht."
 "Refresh filter lists every (hours)" = "Filterlisten aktualisieren alle (Stunden)"

@@ -6,6 +6,8 @@
 //! thread while the UI changes per-site levels. Decisions take the *page* URL (the tab's
 //! top-level page), because levels are per site.
 
+pub mod cosmetic;
+pub mod debounce;
 mod lists;
 mod resources;
 pub mod site;
@@ -39,6 +41,9 @@ pub struct Settings {
     pub block_popups: bool,
     pub block_redirects: bool,
     pub strip_tracking_parameters: bool,
+    /// Skip known tracking redirectors (`https://l.facebook.com/l.php?u=...`): go to the address
+    /// they point at.
+    pub debounce_redirects: bool,
     pub block_third_party_cookies: bool,
     /// Hosts (and their subdomains) that may always get cookies, even as a third party.
     pub sign_in_hosts: Vec<String>,
@@ -57,6 +62,7 @@ impl Default for Settings {
             block_popups: true,
             block_redirects: true,
             strip_tracking_parameters: true,
+            debounce_redirects: true,
             block_third_party_cookies: true,
             sign_in_hosts: Vec::new(),
             lists: Vec::new(),
@@ -342,20 +348,39 @@ impl Shields {
     /// Decides one network request from a page (any thread).
     pub fn check_request(&self, url: &str, page_url: &str, kind: ResourceKind) -> Verdict {
         let page_url = if page_url.is_empty() { url } else { page_url };
+        self.check_request_from(url, page_url, page_url, kind)
+    }
+
+    /// Like [`Shields::check_request`] for a request made by the frame at `frame_url` of the
+    /// tab showing `page_url`: the frame decides what is third-party, the page's site the level.
+    pub fn check_request_from(
+        &self,
+        url: &str,
+        frame_url: &str,
+        page_url: &str,
+        kind: ResourceKind,
+    ) -> Verdict {
+        let page_url = if page_url.is_empty() { url } else { page_url };
+        let frame_url = if frame_url.is_empty() { page_url } else { frame_url };
         let level = self.level(page_url);
         if level == Level::Off {
             return Verdict::Allow;
         }
         if kind == ResourceKind::Document {
-            // Whether to load the page at all is decided in `allow_navigation`.
-            return match read(&self.settings).strip_tracking_parameters {
-                true => {
-                    tracking::strip(url, level == Level::Aggressive).map_or(Verdict::Allow, Verdict::Rewrite)
-                }
-                false => Verdict::Allow,
+            // Whether to load the page at all is decided in `allow_navigation`. What is
+            // rewritten: a tracking redirector's target, then the tracking parameters.
+            let (debounce, strip) = {
+                let settings = read(&self.settings);
+                (settings.debounce_redirects, settings.strip_tracking_parameters)
             };
+            let debounced = if debounce { debounce::target(url) } else { None };
+            let base = debounced.as_deref().unwrap_or(url);
+            if strip && let Some(clean) = tracking::strip(base, level == Level::Aggressive) {
+                return Verdict::Rewrite(clean);
+            }
+            return debounced.map_or(Verdict::Allow, Verdict::Rewrite);
         }
-        let Ok(request) = adblock::request::Request::new(url, page_url, kind.as_str(), "GET") else {
+        let Ok(request) = adblock::request::Request::new(url, frame_url, kind.as_str(), "GET") else {
             return Verdict::Allow;
         };
         let result = self.engines().network.check_network_request(&request);
@@ -371,6 +396,17 @@ impl Shields {
             };
         }
         result.rewritten_url.map_or(Verdict::Allow, Verdict::Rewrite)
+    }
+
+    /// The address a tracking redirector at `url` points at (see [`debounce`]), `None` when
+    /// `url` is none, or Shields or `debounce_redirects` is off. `page_url` is the page the
+    /// link is on, whose site decides the level (empty: `url` itself).
+    pub fn debounce(&self, url: &str, page_url: &str) -> Option<String> {
+        let level_url = if page_url.is_empty() { url } else { page_url };
+        if self.level(level_url) == Level::Off || !read(&self.settings).debounce_redirects {
+            return None;
+        }
+        debounce::target(url)
     }
 
     /// Whether a top-level navigation may happen. Pages may navigate wherever the user
@@ -492,12 +528,18 @@ impl Shields {
             // Scriptlets share a global the uBlock Origin runtime provides; its own scope keeps
             // their helper functions from leaking into the page. Each scriptlet catches its own
             // errors, and so does the whole.
-            script.push_str("try{(function(){const scriptletGlobals={};");
-            script.push_str(&resources.injected_script);
-            script.push_str("\n})()}catch(e){}\n");
+            script.push_str(&wrap_scriptlets(&resources.injected_script));
         }
         Some(script)
     }
+}
+
+/// The scriptlets of `injected_script` in the scope the uBlock Origin runtime expects: it
+/// provides a global the scriptlets share, and its own function scope keeps their helper
+/// functions from leaking into the page. Each scriptlet catches its own errors, and so does the
+/// whole.
+pub(crate) fn wrap_scriptlets(injected_script: &str) -> String {
+    format!("try{{(function(){{const scriptletGlobals={{}};{injected_script}\n}})()}}catch(e){{}}\n")
 }
 
 fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
@@ -619,6 +661,20 @@ mod tests {
         shields.update_now();
         // It returned early: no second job set the status.
         assert_eq!(shields.update_status(), UpdateStatus::Idle);
+    }
+
+    #[test]
+    fn tracking_redirectors_are_skipped_then_cleaned() {
+        let s = shields();
+        let link = "https://l.facebook.com/l.php?u=https%3A%2F%2Fnews.example%2Fa%3Ffbclid%3Dx%26q%3D1";
+        assert_eq!(
+            s.check_request(link, "https://www.facebook.com/", ResourceKind::Document),
+            Verdict::Rewrite("https://news.example/a?q=1".into())
+        );
+        assert_eq!(s.debounce(link, "").as_deref(), Some("https://news.example/a?fbclid=x&q=1"));
+        s.set_settings(Settings { debounce_redirects: false, ..Settings::default() });
+        assert_eq!(s.debounce(link, ""), None);
+        assert_eq!(s.check_request(link, link, ResourceKind::Document), Verdict::Allow);
     }
 
     #[test]

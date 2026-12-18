@@ -18,6 +18,11 @@
 //!   adblock-rust converter cannot express are not part of the export.
 //! - **Third-party cookies** are a tiny `cookies` list (`block-cookies` for third-party loads,
 //!   with sign-in hosts excepted).
+//! - **First-party protection** (Brave's standard-mode rule): every chunk of the third-party
+//!   `net` family ends with an `ignore-previous-rules` rule for first-party loads, so a rule that
+//!   slipped through without a party restriction can never block a site's own resources.
+//! - **Mixed content** is a tiny, always attached `mixed-content` list: `make-https` for the
+//!   `http://` subresources of `https://` pages (local addresses excepted).
 //!
 //! The lists are compiled by the app and named by a hash of their content, so a list WebKit has
 //! compiled already is found again by name and never rebuilt. Converting the (large) filter
@@ -29,14 +34,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use adblock::content_blocking::{CbLoadType, CbRule, CbType};
+use adblock::content_blocking::{CbAction, CbLoadType, CbResourceType, CbRule, CbTrigger, CbType};
 use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
 
 use crate::lists::{self, Engines};
 use crate::{ResourceKind, Settings, Shields, Verdict};
 
 /// Bumped whenever the generated rules change for the same input.
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 /// The directory (below the shields directory) of the export.
 const DIR: &str = "webkit";
 const ENGINE_FILE: &str = "engine";
@@ -68,6 +73,8 @@ pub enum Family {
     Cosmetic,
     /// Third-party cookies blocked (`shields.block_third_party_cookies`).
     Cookies,
+    /// `http://` subresources of `https://` pages upgraded (always attached, at every level).
+    MixedContent,
 }
 
 impl Family {
@@ -77,11 +84,12 @@ impl Family {
             Self::NetworkFirstParty => "net-first-party",
             Self::Cosmetic => "cosmetic",
             Self::Cookies => "cookies",
+            Self::MixedContent => "mixed-content",
         }
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        [Self::Network, Self::NetworkFirstParty, Self::Cosmetic, Self::Cookies]
+        [Self::Network, Self::NetworkFirstParty, Self::Cosmetic, Self::Cookies, Self::MixedContent]
             .into_iter()
             .find(|f| f.name() == name)
     }
@@ -140,6 +148,27 @@ pub fn lists_to_download(
         .collect()
 }
 
+/// The extra redirect resources and scriptlets (`shields.resources_url`, Brave's set by
+/// default) to download when missing or older than `max_age` (always with `force`): their
+/// address and the file to write the text to. Empty when no address is set.
+pub fn resources_to_download(
+    shields_dir: &Path,
+    url: &str,
+    max_age: Duration,
+    force: bool,
+) -> Option<(String, PathBuf)> {
+    if url.trim().is_empty() {
+        return None;
+    }
+    let path = crate::resources::extra_path(shields_dir);
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age <= max_age);
+    (force || !fresh).then(|| (url.to_owned(), path))
+}
+
 /// Hash of the cached list texts (what the converted rules and the matcher are built from), and
 /// the texts.
 fn source_hash(shields_dir: &Path, urls: &[String]) -> (u64, Vec<String>) {
@@ -177,12 +206,15 @@ pub fn convert(texts: &[String], max_rules: usize) -> Result<Vec<(Family, Vec<Cb
         }
     }
     let mut out = Vec::new();
-    for (family, rules, exceptions) in [
-        (Family::Network, third, &exceptions),
+    // The standard list's last rule protects first-party loads (see the module docs).
+    let mut third_tail = exceptions.clone();
+    third_tail.push(first_party_protection());
+    for (family, rules, tail) in [
+        (Family::Network, third, &third_tail),
         (Family::NetworkFirstParty, first, &exceptions),
         (Family::Cosmetic, cosmetic, &cosmetic_exceptions),
     ] {
-        for chunk in chunks(&rules, exceptions, max_rules)? {
+        for chunk in chunks(&rules, tail, max_rules)? {
             out.push((family, chunk));
         }
     }
@@ -198,6 +230,59 @@ fn convert_kind(texts: &[String], rule_types: RuleTypes) -> Result<(Vec<CbRule>,
     }
     let (rules, _used) = set.into_content_blocking().map_err(|()| WebkitError::Convert)?;
     Ok(rules.into_iter().partition(|r| r.action.typ != CbType::IgnorePreviousRules))
+}
+
+/// The rule that ends the standard list: first-party loads ignore everything before it.
+pub fn first_party_protection() -> CbRule {
+    CbRule {
+        action: CbAction { typ: CbType::IgnorePreviousRules, selector: None },
+        trigger: CbTrigger {
+            url_filter: ".*".into(),
+            load_type: vec![CbLoadType::FirstParty],
+            ..Default::default()
+        },
+    }
+}
+
+/// The mixed-content list: `http://` subresources of `https://` pages are loaded over `https://`.
+/// One rule per resource type (a set of types would serialize in a random order and change the
+/// list's name), local addresses excepted. Documents are not part of it: a navigation is
+/// upgraded by the app, which can fall back.
+pub fn mixed_content_rules() -> Vec<CbRule> {
+    let mut rules: Vec<CbRule> = [
+        CbResourceType::Image,
+        CbResourceType::StyleSheet,
+        CbResourceType::Script,
+        CbResourceType::Font,
+        CbResourceType::Raw,
+        CbResourceType::SvgDocument,
+        CbResourceType::Media,
+    ]
+    .into_iter()
+    .map(|kind| CbRule {
+        action: CbAction { typ: CbType::MakeHttps, selector: None },
+        trigger: CbTrigger {
+            url_filter: "^http://".into(),
+            resource_type: Some(HashSet::from([kind])),
+            if_top_url: Some(vec!["^https://".into()]),
+            ..Default::default()
+        },
+    })
+    .collect();
+    // WebKit's url-filter has no alternation: one exception per kind of local address.
+    for local in [
+        "^http://localhost[:/]",
+        "^http://127\\.0\\.0\\.1[:/]",
+        "^http://\\[::1\\][:/]",
+        "^http://[^/:]*\\.localhost[:/]",
+        "^http://[^/:]*\\.local[:/]",
+    ] {
+        rules.push(CbRule {
+            action: CbAction { typ: CbType::IgnorePreviousRules, selector: None },
+            trigger: CbTrigger { url_filter: local.into(), ..Default::default() },
+        });
+    }
+    rules
 }
 
 /// `rules` in lists of at most `max` rules, each ending with all `exceptions`.
@@ -297,6 +382,7 @@ pub fn build_rule_lists(
     if settings.block_third_party_cookies {
         lists.push(write_list(&dir, Family::Cookies, 0, &cookie_rules(&settings.sign_in_hosts))?);
     }
+    lists.push(write_list(&dir, Family::MixedContent, 0, &mixed_content_rules())?);
     // Files of older builds (other list texts, other sign-in hosts) are not needed any more.
     let keep: HashSet<String> =
         lists.iter().map(|l| format!("{}.json", l.identifier)).chain(["manifest.txt".to_owned()]).collect();
@@ -365,7 +451,8 @@ impl Shields {
             );
             engines
         });
-        engines.use_resources(None);
+        // The embedded uBlock Origin set plus the extra set the app downloaded (Brave's).
+        engines.use_resources(Some(shields_dir));
         let shields = Shields::with_engines(engines, settings, shields_dir.to_path_buf());
         shields.ready.store(!texts.is_empty(), Ordering::Relaxed);
         shields
@@ -383,6 +470,15 @@ impl Shields {
     /// and the app wants to know whether Shields is the reason).
     pub fn would_block(&self, url: &str, page_url: &str, kind: ResourceKind) -> bool {
         matches!(self.check_request(url, page_url, kind), Verdict::Block | Verdict::Substitute(_))
+    }
+
+    /// Like [`Shields::would_block`] for a request of the frame at `frame_url` (which decides
+    /// what is third-party) of the tab showing `page_url` (which decides the level).
+    pub fn would_block_from(&self, url: &str, frame_url: &str, page_url: &str, kind: ResourceKind) -> bool {
+        matches!(
+            self.check_request_from(url, frame_url, page_url, kind),
+            Verdict::Block | Verdict::Substitute(_)
+        )
     }
 }
 
@@ -475,6 +571,84 @@ mod tests {
                 .any(|r| r.action.typ == CbType::IgnorePreviousRules
                     && r.trigger.url_filter.contains("allowed"))
         );
+    }
+
+    #[test]
+    fn the_standard_list_ends_with_the_first_party_protection() {
+        let out = convert(&[FIXTURE.to_owned()], WEBKIT_MAX_RULES).expect("converts");
+        let lists: Vec<_> = out.iter().filter(|(f, _)| *f == Family::Network).collect();
+        assert!(!lists.is_empty());
+        for (_, rules) in lists {
+            let last = rules.last().expect("rules");
+            assert_eq!(last.action.typ, CbType::IgnorePreviousRules);
+            assert_eq!(last.trigger.url_filter, ".*");
+            assert_eq!(last.trigger.load_type, vec![CbLoadType::FirstParty]);
+        }
+    }
+
+    #[test]
+    fn mixed_content_is_upgraded_on_secure_pages_only() {
+        let rules = mixed_content_rules();
+        let upgrades: Vec<_> = rules.iter().filter(|r| r.action.typ == CbType::MakeHttps).collect();
+        assert!(upgrades.len() >= 6);
+        for rule in &upgrades {
+            assert_eq!(rule.trigger.if_top_url.as_deref(), Some(&["^https://".to_owned()][..]));
+            let kinds = rule.trigger.resource_type.as_ref().expect("a type");
+            assert_eq!(kinds.len(), 1, "one type per rule keeps the list's name stable");
+            assert!(!kinds.contains(&CbResourceType::Document));
+        }
+        // Local addresses keep http, and the exceptions come after the upgrades.
+        let first_exception =
+            rules.iter().position(|r| r.action.typ == CbType::IgnorePreviousRules).expect("exceptions");
+        assert!(rules[first_exception..].iter().all(|r| r.action.typ == CbType::IgnorePreviousRules));
+        assert!(rules.iter().any(|r| r.trigger.url_filter.contains("localhost")));
+        assert_eq!(
+            serde_json::to_string(&mixed_content_rules()).expect("json"),
+            serde_json::to_string(&mixed_content_rules()).expect("json"),
+            "deterministic"
+        );
+    }
+
+    #[test]
+    fn the_mixed_content_list_is_always_part_of_the_export() {
+        let dir = temp("mixed");
+        // Not even a filter list: the always-on list is there.
+        let none = build_rule_lists(&dir, &[], &ExportSettings::default()).expect("builds");
+        assert!(none.iter().any(|l| l.family == Family::MixedContent));
+        let off = ExportSettings { block_third_party_cookies: false, ..ExportSettings::default() };
+        let without_cookies = build_rule_lists(&dir, &[], &off).expect("builds");
+        assert!(without_cookies.iter().any(|l| l.family == Family::MixedContent));
+        assert_eq!(Family::from_name("mixed-content"), Some(Family::MixedContent));
+    }
+
+    #[test]
+    fn the_extra_resources_are_downloaded_when_stale() {
+        let dir = temp("resources");
+        let day = Duration::from_secs(86_400);
+        assert_eq!(resources_to_download(&dir, "", day, true), None);
+        let (url, path) = resources_to_download(&dir, "https://x.example/r.json", day, false).expect("due");
+        assert_eq!(url, "https://x.example/r.json");
+        std::fs::write(&path, "[]").expect("write");
+        assert_eq!(resources_to_download(&dir, &url, day, false), None, "fresh");
+        assert!(resources_to_download(&dir, &url, day, true).is_some(), "forced");
+    }
+
+    #[test]
+    fn the_frame_decides_what_is_third_party() {
+        let dir = temp("frame");
+        let url = "https://lists.example/list.txt".to_owned();
+        std::fs::write(list_path(&dir, &url), FIXTURE).expect("write list");
+        let shields = Shields::from_cached_lists(&dir, Settings { lists: vec![url], ..Settings::default() });
+        let page = "https://news.site/story";
+        // From the page itself a request to ads.example is third-party; from an ads.example frame
+        // it is the frame's own resource and Standard leaves it alone.
+        assert!(shields.would_block_from("https://ads.example/x.js", page, page, ResourceKind::Script));
+        assert!(!shields.would_block_from(
+            "https://ads.example/x.js",
+            "https://ads.example/frame",
+            page,
+            ResourceKind::Script
+        ));
     }
 
     #[test]

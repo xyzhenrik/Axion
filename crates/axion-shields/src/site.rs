@@ -43,9 +43,50 @@ pub fn is_cross_site(a: &str, b: &str) -> bool {
     }
 }
 
+/// `url` on `https://` when it is a plain `http://` address of a public site: the address HTTPS
+/// first tries. `None` for other schemes, addresses with their own port, local and private
+/// hosts (`localhost`, `*.local`, IP addresses, single-label names), where HTTPS usually does
+/// not exist and the upgrade would only delay the page.
+pub fn https_upgrade(url: &str) -> Option<String> {
+    let mut parsed = Url::parse(url).ok()?;
+    if parsed.scheme() != "http" || parsed.port().is_some() {
+        return None;
+    }
+    let url::Host::Domain(host) = parsed.host()? else { return None };
+    let host = host.to_ascii_lowercase();
+    let local = !host.contains('.')
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa");
+    if local {
+        return None;
+    }
+    parsed.set_scheme("https").ok()?;
+    Some(parsed.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_http_of_public_sites_is_upgraded() {
+        assert_eq!(
+            https_upgrade("http://news.example/a?b=1#c").as_deref(),
+            Some("https://news.example/a?b=1#c")
+        );
+        assert_eq!(https_upgrade("https://news.example/"), None);
+        assert_eq!(https_upgrade("http://news.example:8080/"), None);
+        assert_eq!(https_upgrade("http://localhost/"), None);
+        assert_eq!(https_upgrade("http://printer.local/"), None);
+        assert_eq!(https_upgrade("http://nas/"), None);
+        assert_eq!(https_upgrade("http://192.168.0.2/"), None);
+        assert_eq!(https_upgrade("http://[::1]/"), None);
+        assert_eq!(https_upgrade("ftp://news.example/"), None);
+    }
 
     #[test]
     fn host_lists_cover_subdomains_only() {

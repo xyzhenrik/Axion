@@ -22,6 +22,9 @@ use axion_shields::{Level, Navigation, ResourceKind, Settings, Shields};
 
 use crate::{FfiError, Profile, lock};
 
+/// How many classes (and ids) one generic-hiding query looks at.
+pub const MAX_CLASS_ID_QUERY: usize = 5_000;
+
 /// The per-site setting key and the counter's meta key (the desktop's).
 const SITE_KEY: &str = "shields";
 const TOTAL_KEY: &str = "shields.blocked_total";
@@ -88,6 +91,8 @@ pub struct ShieldsConfigRecord {
     pub block_popups: bool,
     pub block_redirects: bool,
     pub strip_tracking_parameters: bool,
+    /// `shields.debounce_redirects`.
+    pub debounce_redirects: bool,
     pub block_third_party_cookies: bool,
     pub lists: Vec<String>,
     pub update_interval_hours: f32,
@@ -95,6 +100,48 @@ pub struct ShieldsConfigRecord {
     pub page_list_max: u32,
     /// `home.show_stats`.
     pub show_stats: bool,
+    /// `security.https_mode`: whether top-level `http://` navigations go to `https://` first.
+    pub https_mode: HttpsModeRecord,
+    /// `security.https_fallback_s`: how long `https://` may take before `http://` is tried.
+    pub https_fallback_s: u32,
+    /// `security.https_fallback_minutes`: a site that fell back stays on `http://` this long.
+    pub https_fallback_minutes: u32,
+}
+
+/// HTTPS-first (`security.https_mode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum HttpsModeRecord {
+    /// `http://` addresses load as they are.
+    Off,
+    /// `https://` first; `http://` when the site has none.
+    First,
+    /// `https://` only: no fallback.
+    Only,
+}
+
+impl From<axion_config::HttpsMode> for HttpsModeRecord {
+    fn from(m: axion_config::HttpsMode) -> Self {
+        match m {
+            axion_config::HttpsMode::Off => Self::Off,
+            axion_config::HttpsMode::First => Self::First,
+            axion_config::HttpsMode::Only => Self::Only,
+        }
+    }
+}
+
+/// What the cosmetic filters say about one frame (see `axion_shields::cosmetic`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FrameResourcesRecord {
+    /// CSS selectors to hide.
+    pub hide_selectors: Vec<String>,
+    /// JSON-encoded procedural filters (`{"selector": [{"type", "arg"}], "action"?}`).
+    pub procedural_actions: Vec<String>,
+    /// Selectors generic hiding must not hide: pass them to `generic_selectors`.
+    pub exceptions: Vec<String>,
+    /// Scriptlets for the page's own world, in their wrapper (empty: none).
+    pub injected_script: String,
+    /// Generic hiding is off for this frame.
+    pub generichide: bool,
 }
 
 /// A filter list the app should download: write the text to `path`.
@@ -115,6 +162,8 @@ pub enum RuleFamily {
     Cosmetic,
     /// Third-party cookies blocked (`shields.block_third_party_cookies`).
     Cookies,
+    /// `http://` subresources of `https://` pages upgraded (always attached).
+    MixedContent,
 }
 
 impl From<Family> for RuleFamily {
@@ -124,6 +173,7 @@ impl From<Family> for RuleFamily {
             Family::NetworkFirstParty => Self::NetworkFirstParty,
             Family::Cosmetic => Self::Cosmetic,
             Family::Cookies => Self::Cookies,
+            Family::MixedContent => Self::MixedContent,
         }
     }
 }
@@ -187,6 +237,7 @@ fn settings_of(config: &axion_config::Config) -> Settings {
         block_popups: s.block_popups,
         block_redirects: s.block_redirects,
         strip_tracking_parameters: s.strip_tracking_parameters,
+        debounce_redirects: s.debounce_redirects,
         block_third_party_cookies: s.block_third_party_cookies,
         sign_in_hosts: s.sign_in_hosts.clone(),
         lists: s.lists.clone(),
@@ -218,11 +269,15 @@ impl ShieldsEngine {
             block_popups: s.block_popups,
             block_redirects: s.block_redirects,
             strip_tracking_parameters: s.strip_tracking_parameters,
+            debounce_redirects: s.debounce_redirects,
             block_third_party_cookies: s.block_third_party_cookies,
             lists: s.lists.clone(),
             update_interval_hours: s.update_interval_hours,
             page_list_max: s.page_list_max,
             show_stats: config.home.show_stats,
+            https_mode: config.security.https_mode.into(),
+            https_fallback_s: config.security.https_fallback_s,
+            https_fallback_minutes: config.security.https_fallback_minutes,
         }
     }
 
@@ -235,18 +290,24 @@ impl ShieldsEngine {
         Ok(())
     }
 
-    /// The filter lists to download now: the missing and the older than
-    /// `shields.update_interval_hours` ones, or every list with `force`. The app writes each
+    /// The files to download now: the filter lists, and the extra scriptlet and redirect
+    /// resources (`shields.resources_url`), that are missing or older than
+    /// `shields.update_interval_hours`, or all of them with `force`. The app writes each
     /// downloaded text to its `path` (atomically, e.g. through a temp file) and calls
     /// [`Self::prepare`].
     pub fn lists_to_download(&self, force: bool) -> Vec<ListDownloadRecord> {
-        let (urls, hours) = {
+        let (urls, resources_url, hours) = {
             let config = lock(&self.profile.config);
-            (config.shields.lists.clone(), config.shields.update_interval_hours)
+            (
+                config.shields.lists.clone(),
+                config.shields.resources_url.clone(),
+                config.shields.update_interval_hours,
+            )
         };
         let max_age = Duration::from_secs_f32(hours.max(1.0) * 3600.0);
         webkit::lists_to_download(&self.dir, &urls, max_age, force)
             .into_iter()
+            .chain(webkit::resources_to_download(&self.dir, &resources_url, max_age, force))
             .map(|(url, path)| ListDownloadRecord { url, path: path.to_string_lossy().into_owned() })
             .collect()
     }
@@ -370,20 +431,87 @@ impl ShieldsEngine {
         self.current().would_block(&url, &page_url, ResourceKind::from_name(&kind))
     }
 
-    /// Of the requests a page saw fail, those Shields is the reason for (the lists would block
-    /// them at the page's level). Each address once.
-    pub fn classify_blocked(&self, page_url: String, requests: Vec<ReportedRequest>) -> Vec<BlockedRequest> {
+    /// Whether Shields would block a request of the frame at `frame_url` (which decides what
+    /// is third-party) of the tab showing `page_url` (whose site decides the level): what the
+    /// page's request-blocking script asks before `fetch`, `XMLHttpRequest` and the like.
+    pub fn would_block_in_frame(
+        &self,
+        url: String,
+        frame_url: String,
+        page_url: String,
+        kind: String,
+    ) -> bool {
+        self.current().would_block_from(&url, &frame_url, &page_url, ResourceKind::from_name(&kind))
+    }
+
+    /// Of the requests a frame saw fail or load, those Shields is the reason for (the lists
+    /// would block them at the page's level). Each address once. `frame_url` is the frame that
+    /// made the requests (`None`: the page itself).
+    pub fn classify_blocked(
+        &self,
+        page_url: String,
+        frame_url: Option<String>,
+        requests: Vec<ReportedRequest>,
+    ) -> Vec<BlockedRequest> {
         let shields = self.current();
+        let frame = frame_url.unwrap_or_default();
         let mut seen = std::collections::HashSet::new();
         requests
             .into_iter()
             .filter(|r| seen.insert(r.url.clone()))
-            .filter(|r| shields.would_block(&r.url, &page_url, ResourceKind::from_name(&r.kind)))
+            .filter(|r| shields.would_block_from(&r.url, &frame, &page_url, ResourceKind::from_name(&r.kind)))
             .map(|r| {
                 let host = axion_shields::site::raw_host(&r.url).unwrap_or_default();
                 BlockedRequest { url: r.url, host }
             })
             .collect()
+    }
+
+    /// The cosmetic resources of the frame at `frame_url` of the tab showing `page_url`: what to
+    /// hide, procedural filters, scriptlets. `None` when Shields or `shields.hide_ad_elements`
+    /// is off for the page.
+    pub fn frame_resources(&self, frame_url: String, page_url: String) -> Option<FrameResourcesRecord> {
+        let found = self.current().frame_resources(&frame_url, &page_url)?;
+        Some(FrameResourcesRecord {
+            hide_selectors: found.hide_selectors,
+            procedural_actions: found.procedural_actions,
+            exceptions: found.exceptions,
+            injected_script: found.injected_script,
+            generichide: found.generichide,
+        })
+    }
+
+    /// The generic hide selectors for the classes and ids a page uses (lazy generic hiding),
+    /// minus the frame's `exceptions`. At most [`MAX_CLASS_ID_QUERY`] of each are looked at.
+    pub fn generic_selectors(
+        &self,
+        page_url: String,
+        classes: Vec<String>,
+        ids: Vec<String>,
+        exceptions: Vec<String>,
+    ) -> Vec<String> {
+        let cap = |v: Vec<String>| v.into_iter().take(MAX_CLASS_ID_QUERY).collect::<Vec<_>>();
+        self.current().generic_selectors(&page_url, &cap(classes), &cap(ids), &exceptions)
+    }
+
+    /// The address a tracking redirector (`l.facebook.com/l.php?u=...`) points at, `None` when
+    /// `url` is none, the site does not change, or `shields.debounce_redirects` or the page's
+    /// level says to leave it. `page_url` is the page the link is on (empty: `url` itself).
+    pub fn debounce(&self, url: String, page_url: String) -> Option<String> {
+        self.current().debounce(&url, &page_url)
+    }
+
+    /// The `https://` address HTTPS-first tries for an `http://` address, `None` when
+    /// `security.https_mode` is off, or for local hosts, ports and other schemes.
+    pub fn upgrade_https(&self, url: String) -> Option<String> {
+        let mode = lock(&self.profile.config).security.https_mode;
+        (mode != axion_config::HttpsMode::Off).then(|| axion_shields::site::https_upgrade(&url)).flatten()
+    }
+
+    /// The site (registrable domain, eTLD+1) of an address, `None` for addresses without a
+    /// host (`about:blank`, `data:`).
+    pub fn registrable_domain(&self, url: String) -> Option<String> {
+        axion_shields::site::site(&url)
     }
 
     /// Adds `count` blocked requests to the lifetime counter and returns the new totals.
@@ -464,7 +592,7 @@ mod tests {
         let engine = ShieldsEngine::new(profile(&dir));
         assert!(!engine.has_lists());
         let due = engine.lists_to_download(false);
-        assert_eq!(due.len(), engine.config().lists.len());
+        assert_eq!(due.len(), engine.config().lists.len() + 1, "the lists and the resources");
         assert!(due[0].path.contains("shields"));
     }
 
@@ -482,14 +610,14 @@ mod tests {
             ReportedRequest { url: "https://news.site/y.js".into(), kind: "script".into() },
             ReportedRequest { url: "https://fine.example/z.png".into(), kind: "image".into() },
         ];
-        let blocked = engine.classify_blocked(page.clone(), reported.clone());
+        let blocked = engine.classify_blocked(page.clone(), None, reported.clone());
         assert_eq!(
             blocked,
             vec![BlockedRequest { url: "https://ads.example/x.js".into(), host: "ads.example".into() }]
         );
         engine.set_level(page.clone(), Some(ShieldsLevel::Off)).expect("level");
         assert!(
-            engine.classify_blocked(page, reported).is_empty(),
+            engine.classify_blocked(page, None, reported).is_empty(),
             "nothing is Shields' doing when it is off"
         );
     }
@@ -511,6 +639,67 @@ mod tests {
         assert_eq!(again.level("https://news.site/b".into()), ShieldsLevel::Aggressive);
         again.set_level(page.clone(), None).expect("level");
         assert_eq!(again.own_level(page), None);
+    }
+
+    #[test]
+    fn frame_requests_cosmetics_and_urls_go_through_the_engine() {
+        let (engine, _dir) = engine_with_list(
+            "||ads.example^\nnews.site##.ad-slot\n##.banner-ad\nnews.site##+js(set-constant, adsOn, false)\n",
+        );
+        engine.prepare().expect("prepare");
+        let page = "https://news.site/a".to_owned();
+        // The frame decides what is third-party.
+        assert!(engine.would_block_in_frame(
+            "https://ads.example/x.js".into(),
+            page.clone(),
+            page.clone(),
+            "xmlhttprequest".into()
+        ));
+        assert!(!engine.would_block_in_frame(
+            "https://ads.example/x.js".into(),
+            "https://ads.example/f".into(),
+            page.clone(),
+            "script".into()
+        ));
+        let found = engine.frame_resources(page.clone(), page.clone()).expect("on");
+        assert!(found.hide_selectors.contains(&".ad-slot".to_owned()));
+        assert!(found.injected_script.contains("adsOn"));
+        let generic = engine.generic_selectors(
+            page.clone(),
+            vec!["banner-ad".into(), "x".into()],
+            Vec::new(),
+            found.exceptions,
+        );
+        assert_eq!(generic, vec![".banner-ad".to_owned()]);
+        engine.set_level(page.clone(), Some(ShieldsLevel::Off)).expect("level");
+        assert_eq!(engine.frame_resources(page.clone(), page.clone()), None);
+        assert!(engine.generic_selectors(page, vec!["banner-ad".into()], Vec::new(), Vec::new()).is_empty());
+        // Debouncing, HTTPS-first and sites.
+        let fb = "https://l.facebook.com/l.php?u=https%3A%2F%2Fnews.example%2Fa".to_owned();
+        assert_eq!(engine.debounce(fb.clone(), String::new()).as_deref(), Some("https://news.example/a"));
+        engine.set_level(fb.clone(), Some(ShieldsLevel::Off)).expect("level");
+        assert_eq!(engine.debounce(fb.clone(), String::new()), None);
+        assert_eq!(
+            engine.debounce(fb, "https://other.org/".into()).as_deref(),
+            Some("https://news.example/a")
+        );
+        assert_eq!(
+            engine.upgrade_https("http://news.example/a".into()).as_deref(),
+            Some("https://news.example/a")
+        );
+        assert_eq!(engine.upgrade_https("http://localhost/".into()), None);
+        assert_eq!(engine.config().https_mode, HttpsModeRecord::First);
+        assert_eq!(engine.registrable_domain("https://a.bbc.co.uk/".into()).as_deref(), Some("bbc.co.uk"));
+        assert_eq!(engine.registrable_domain("about:blank".into()), None);
+    }
+
+    #[test]
+    fn the_resources_file_is_part_of_the_downloads() {
+        let dir = temp();
+        let engine = ShieldsEngine::new(profile(&dir));
+        let due = engine.lists_to_download(false);
+        assert_eq!(due.len(), engine.config().lists.len() + 1);
+        assert!(due.last().expect("one").path.ends_with("resources-extra.json"));
     }
 
     #[test]

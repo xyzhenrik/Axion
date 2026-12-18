@@ -724,6 +724,7 @@ fn build() -> Vec<KeyLabel> {
             .desktop_only(),
         config_only("shields.hide_ad_elements", tr_mark("Hide ad placeholders")),
         config_only("shields.block_redirects", tr_mark("Block redirects to blocked sites")),
+        config_only("shields.debounce_redirects", tr_mark("Skip tracking redirects in links")),
         config_only("shields.sign_in_hosts", tr_mark("Sign-in services that keep their cookies")),
         config_only("shields.update_interval_hours", tr_mark("Refresh filter lists every (hours)")),
         config_only("privacy.prompt_unlock_on_open", tr_mark("Ask for the password when private tabs open")),
