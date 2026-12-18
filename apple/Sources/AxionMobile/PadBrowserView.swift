@@ -39,8 +39,10 @@
                             SuggestionsPanel(model: browser)
                                 .padding(.top, 4)
                                 .padding(.horizontal, 24)
+                                .axionPopoverTransition()
                         }
                     }
+                    .axionAnimation(.popover, value: browser.isEditingAddress && !browser.suggestions.isEmpty)
                     .overlay(alignment: .bottom) {
                         if let message = browser.errorMessage {
                             ErrorBanner(message: message) { browser.errorMessage = nil }

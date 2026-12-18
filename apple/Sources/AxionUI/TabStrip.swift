@@ -100,8 +100,8 @@ public struct TabStrip: View {
         } action: { newWidth in
             width = newWidth
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.selectedTabID)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: tabs.map(\.id))
+        .axionAnimation(.selection, value: model.selectedTabID)
+        .axionAnimation(.swap, value: tabs.map(\.id))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
     }

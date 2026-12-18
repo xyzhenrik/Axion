@@ -19,6 +19,8 @@
         @Environment(\.localizer) private var t
         @State private var namingGroup = false
         @State private var groupName = ""
+        @State private var query = ""
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         private let columns = [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)]
 
@@ -29,10 +31,11 @@
         }
 
         var body: some View {
+            let shown = browser.visibleTabs(matching: query)
             NavigationStack {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(browser.visibleTabs) { tab in
+                        ForEach(shown) { tab in
                             TabCard(
                                 tab: tab,
                                 browser: browser,
@@ -43,15 +46,38 @@
                                     browser.select(tab.id)
                                     dismiss()
                                 },
-                                close: { browser.close(tab.id) })
+                                close: {
+                                    withAnimation(AxionMotion.swap.animation(reduceMotion: reduceMotion)) {
+                                        browser.close(tab.id)
+                                    }
+                                })
+                            // Cards pop in (a new tab) and shrink away (a closed one).
+                            .transition(
+                                reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
                         }
                     }
                     .padding(16)
+                    // The other cards flow into the gap with the desktop's reorder spring.
+                    .axionAnimation(.reorder, value: shown.map(\.id))
+                    .overlay {
+                        if !query.isEmpty && shown.isEmpty {
+                            ContentUnavailableView.search(text: query)
+                        }
+                    }
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .background(Color(uiColor: .systemGroupedBackground))
                 .navigationTitle(title(of: browser.shownSet))
                 .navigationBarTitleDisplayMode(.inline)
+                // Safari's tab search: the system search field in the bottom bar.
+                .searchable(text: $query, prompt: Text(t("Search Tabs")))
                 .toolbar {
+                    // Done is always one tap away at the top, never inside a menu.
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(t("Done"), action: dismiss)
+                            .fontWeight(.semibold)
+                            .buttonStyle(.glassProminent)
+                    }
                     ToolbarItem(placement: .bottomBar) {
                         Button {
                             browser.newTab()
@@ -61,13 +87,10 @@
                         }
                     }
                     ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        setMenu
-                    }
+                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) {
-                        Button(t("Done"), action: dismiss)
-                            .fontWeight(.semibold)
+                        setMenu
                     }
                 }
                 .alert(t("New Tab Group"), isPresented: $namingGroup) {

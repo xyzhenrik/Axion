@@ -6,7 +6,7 @@ public enum AddressInput: Equatable, Sendable {
     case search(String)
 
     /// The default of `general.search_url`; `{}` (or `%s`) is replaced by the encoded query.
-    public static let defaultSearchTemplate = "https://duckduckgo.com/?q={}"
+    public static let defaultSearchTemplate = "https://www.google.com/search?q={}"
 
     /// Classifies `text`: an address with a scheme, a bare host name (`example.org`,
     /// `localhost:8080`), or else a search.
@@ -43,5 +43,12 @@ public enum AddressInput: Equatable, Sendable {
                 .replacingOccurrences(of: "%s", with: encoded)
             return URL(string: filled)
         }
+    }
+
+    /// The host without `www.` as the collapsed address field shows it (empty without a page, so
+    /// the field shows its prompt).
+    public static func displayHost(of url: URL?) -> String {
+        guard let host = url?.host() else { return "" }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }

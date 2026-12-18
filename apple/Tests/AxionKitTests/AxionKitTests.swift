@@ -366,7 +366,20 @@ final class AddressInputTests: XCTestCase {
 
     func testSearchDestinationEncodesTheQuery() {
         let url = AddressInput.search("a&b c").destination()
-        XCTAssertEqual(url?.absoluteString, "https://duckduckgo.com/?q=a%26b%20c")
+        XCTAssertEqual(url?.absoluteString, "https://www.google.com/search?q=a%26b%20c")
+    }
+}
+
+final class AddressDisplayHostTests: XCTestCase {
+    func testDisplayHostDropsWww() {
+        XCTAssertEqual(AddressInput.displayHost(of: URL(string: "https://www.example.org/a?b=1")), "example.org")
+        XCTAssertEqual(AddressInput.displayHost(of: URL(string: "https://news.example.org/")), "news.example.org")
+        XCTAssertEqual(AddressInput.displayHost(of: nil), "")
+    }
+
+    func testDefaultSearchIsGoogle() {
+        let url = AddressInput.search("swift").destination()
+        XCTAssertEqual(url?.absoluteString, "https://www.google.com/search?q=swift")
     }
 }
 

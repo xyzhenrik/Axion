@@ -1,0 +1,84 @@
+#if os(iOS)
+    import AxionKit
+    import AxionUI
+    import SwiftUI
+
+    /// The iPhone's More sheet: Settings at the very top, then the page actions, then the desktop
+    /// sidebar's Quick Access rows. A sheet instead of a pop-up menu, so every entry is visible at
+    /// once (a menu above the bottom bar scrolled and hid the first rows). A page action runs and
+    /// closes the sheet; a Quick Access row or Settings swaps the sheet's content.
+    struct MobileMoreSheet: View {
+        let browser: BrowserModel
+        @Binding var sheet: MobileSheet?
+        @Environment(\.localizer) private var t
+
+        var body: some View {
+            NavigationStack {
+                List {
+                    Section {
+                        row(t("Settings"), "gearshape") { sheet = .settings }
+                    }
+                    Section {
+                        row(t("Forward"), "chevron.forward", enabled: browser.canGoForward) {
+                            browser.goForward()
+                            sheet = nil
+                        }
+                        row(
+                            browser.isLoading ? t("Stop") : t("Reload"),
+                            browser.isLoading ? "xmark" : "arrow.clockwise", enabled: browser.canReload
+                        ) {
+                            browser.reloadOrStop()
+                            sheet = nil
+                        }
+                        row(
+                            browser.isSelectedPageBookmarked ? t("Remove Bookmark") : t("Add Bookmark"),
+                            browser.isSelectedPageBookmarked ? "book.fill" : "book",
+                            enabled: browser.selectedTab?.isStartPage == false
+                        ) {
+                            browser.toggleBookmark()
+                            sheet = nil
+                        }
+                        row(t("Add to Reading List"), "eyeglasses", enabled: browser.canAddSelectedToReadingList) {
+                            browser.addSelectedToReadingList()
+                            sheet = nil
+                        }
+                        row(t("Start Page"), "star") {
+                            browser.showStartPage()
+                            sheet = nil
+                        }
+                    }
+                    Section(t("Quick Access")) {
+                        panel(t("Bookmarks"), "book", .bookmarks)
+                        panel(t("Reading List"), "eyeglasses", .readingList)
+                        panel(t("History"), "clock", .history)
+                        panel(t("Playlist"), "list.and.film", .playlist)
+                        panel(t("Downloads"), "arrow.down.circle", .downloads)
+                        panel(t("Passwords"), "key", .passwords)
+                    }
+                }
+                .listSectionSpacing(.compact)
+                .environment(\.defaultMinListRowHeight, 40)
+                .navigationTitle(t("More"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(t("Done")) { sheet = nil }
+                    }
+                }
+            }
+        }
+
+        private func row(
+            _ title: String, _ systemImage: String, enabled: Bool = true, action: @escaping () -> Void
+        ) -> some View {
+            Button(action: action) {
+                Label(title, systemImage: systemImage)
+            }
+            .disabled(!enabled)
+        }
+
+        private func panel(_ title: String, _ systemImage: String, _ kind: QuickAccessPanel) -> some View {
+            row(title, systemImage) { sheet = .quickAccess(kind) }
+        }
+    }
+#endif

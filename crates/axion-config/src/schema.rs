@@ -319,7 +319,7 @@ impl Default for General {
     fn default() -> Self {
         Self {
             homepage: START_PAGE_URL.into(),
-            search_url: "https://duckduckgo.com/?q={}".into(),
+            search_url: "https://www.google.com/search?q={}".into(),
             language: UiLanguage::System,
             onboarding_done: false,
             desktop_integration: true,

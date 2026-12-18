@@ -170,6 +170,11 @@
                 QuickAccessView(kind: panel, model: browser) { sheet = nil }
             case .settings:
                 MobileSettingsView(session: session) { sheet = nil }
+            case .more:
+                // All entries fit without scrolling: one tall detent.
+                MobileMoreSheet(browser: browser, sheet: $sheet)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
         }
     }

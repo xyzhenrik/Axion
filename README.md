@@ -296,7 +296,7 @@ it. A few examples:
 # ~/.config/axion/accounts/<id>/config.toml
 [general]
 language = "en"              # "system" | "en" | "de"
-search_url = "https://duckduckgo.com/?q={}"
+search_url = "https://www.google.com/search?q={}"
 
 [appearance]
 theme = "dark"               # "light" | "dark" | "auto"

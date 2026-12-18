@@ -290,9 +290,12 @@
         case quickAccess(QuickAccessPanel)
         /// Axion's own Settings screen (the rest is in the system Settings app).
         case settings
+        /// The iPhone's More sheet (Settings first, page actions, Quick Access).
+        case more
 
         var id: String {
             switch self {
+            case .more: "more"
             case .quickAccess(let panel): "quick-access-" + panel.rawValue
             case .settings: "settings"
             }

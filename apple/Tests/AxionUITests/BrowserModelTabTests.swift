@@ -278,4 +278,56 @@ final class BrowserModelReadingListTests: XCTestCase {
         XCTAssertTrue(model.readingList.isEmpty)
         XCTAssertNil(model.errorMessage)
     }
+
+    // MARK: Tab search and bar swipe
+
+    func testTabSearchMatchesTitleAndAddress() {
+        let model = modelWithFourTabs()
+        XCTAssertEqual(model.visibleTabs(matching: "").count, 4)
+        XCTAssertEqual(model.visibleTabs(matching: "  ").count, 4)
+        XCTAssertEqual(model.visibleTabs(matching: "B.EXAMPLE").compactMap(\.page.url?.host), ["b.example"])
+        XCTAssertTrue(model.visibleTabs(matching: "nothing like this").isEmpty)
+
+        let tabs = [
+            BrowserTab(page: PageState(url: URL(string: "https://x.example/"), title: "Café Menü")),
+            BrowserTab(page: PageState(url: URL(string: "https://y.example/"), title: "Other")),
+        ]
+        XCTAssertEqual(BrowserModel.filter(tabs, matching: "cafe menu").count, 1)
+        XCTAssertEqual(BrowserModel.filter(tabs, matching: "example other").count, 1)
+    }
+
+    func testNeighbourTabDoesNotWrap() {
+        let model = modelWithFourTabs()
+        let ids = model.visibleTabs.map(\.id)
+        model.select(ids[0])
+        XCTAssertFalse(model.selectNeighbourTab(step: -1))
+        XCTAssertEqual(model.selectedTabID, ids[0])
+        XCTAssertTrue(model.selectNeighbourTab(step: 1))
+        XCTAssertEqual(model.selectedTabID, ids[1])
+        model.select(ids[3])
+        XCTAssertFalse(model.selectNeighbourTab(step: 1))
+        XCTAssertTrue(model.selectNeighbourTab(step: -1))
+        XCTAssertEqual(model.selectedTabID, ids[2])
+    }
+
+    func testBarSwipeDecision() {
+        XCTAssertEqual(BarSwipe.decide(translation: CGSize(width: 90, height: 5), velocityX: 0), .previousTab)
+        XCTAssertEqual(BarSwipe.decide(translation: CGSize(width: -90, height: 5), velocityX: 0), .nextTab)
+        // A flick is enough.
+        XCTAssertEqual(BarSwipe.decide(translation: CGSize(width: -30, height: 2), velocityX: -900), .nextTab)
+        // Too short and slow, or mostly vertical.
+        XCTAssertNil(BarSwipe.decide(translation: CGSize(width: 30, height: 0), velocityX: 100))
+        XCTAssertNil(BarSwipe.decide(translation: CGSize(width: 80, height: 70), velocityX: 0))
+        XCTAssertEqual(BarSwipe.previousTab.step, -1)
+        XCTAssertEqual(BarSwipe.nextTab.step, 1)
+    }
+
+    func testMotionFollowsReduceMotion() {
+        for motion in AxionMotion.allCases {
+            XCTAssertGreaterThan(motion.spec.duration, 0)
+            XCTAssertGreaterThanOrEqual(motion.spec.bounce, 0)
+        }
+        XCTAssertEqual(AxionMotion.overview.spec.duration, 0.30)
+        XCTAssertEqual(AxionMotion.overview.animation(reduceMotion: true), .easeInOut(duration: AxionMotion.reducedFade))
+    }
 }

@@ -2,6 +2,7 @@
     import AxionKit
     import AxionUI
     import SwiftUI
+    import UIKit
 
     /// Safari's iPhone layout on iOS 26, built from the system's own adaptive components: the page
     /// fills the screen above a bottom toolbar (Back, the system search field as the Smart Search
@@ -22,6 +23,9 @@
         @Environment(\.localizer) private var t
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var searching = false
+        /// The page sliding in after a bar swipe: starts at +-1 (the side it comes from), settles
+        /// at 0. Reduce Motion only fades.
+        @State private var switchPhase: CGFloat = 0
 
         // Written out: a private `@State` would make the memberwise initializer private.
         init(browser: BrowserModel, sheet: Binding<MobileSheet?>, showsOverview: Binding<Bool>, zoom: Namespace.ID) {
@@ -32,8 +36,14 @@
         }
 
         var body: some View {
+            // Read here, so the body (not only the search field's lazy binding) depends on the
+            // page address and the field updates when a page navigates.
+            let shownAddress = AddressInput.displayHost(of: browser.selectedTab?.page.url)
+            let typedAddress = browser.addressText
             NavigationStack {
                 BrowserPageView(model: browser)
+                    .offset(x: reduceMotion ? 0 : switchPhase * 60)
+                    .opacity(1 - abs(switchPhase) * 0.5)
                     .matchedTransitionSource(id: TabOverview.zoomSource, in: zoom)
                     .overlay(alignment: .top) {
                         if let message = browser.errorMessage {
@@ -48,7 +58,7 @@
                         if minimized { minimizedBar }
                     }
                     .searchable(
-                        text: addressBinding, isPresented: $searching,
+                        text: addressBinding(shown: shownAddress, typed: typedAddress), isPresented: $searching,
                         prompt: Text(t("Search or enter website name"))
                     )
                     .searchSuggestions { suggestions }
@@ -75,7 +85,34 @@
                     .onChange(of: browser.addressFocusRequest) {
                         searching = true
                     }
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: minimized)
+                    .axionAnimation(.addressFocus, value: minimized)
+                    .onChange(of: browser.selectedTabID) {
+                        // A new or otherwise chosen tab (a bar swipe has set its own phase).
+                        if switchPhase == 0 { settle(from: 0.5) }
+                    }
+                    .background {
+                        BarSwipeCatcher(enabled: !searching && sheet == nil && !showsOverview) { swipe in
+                            switchTab(swipe)
+                        }
+                    }
+            }
+        }
+
+        /// Safari's bar swipe: the neighbour tab slides in from the swipe's far side.
+        private func switchTab(_ swipe: BarSwipe) {
+            browser.endEditing()
+            guard browser.selectNeighbourTab(step: swipe.step) else { return }
+            settle(from: CGFloat(swipe.step))
+        }
+
+        /// The page starts displaced and faded (`phase` of +-1, or 0.5 for a new tab) and
+        /// springs into place.
+        private func settle(from phase: CGFloat) {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { switchPhase = phase }
+            Task { @MainActor in
+                withAnimation(AxionMotion.selection.animation(reduceMotion: reduceMotion)) { switchPhase = 0 }
             }
         }
 
@@ -84,16 +121,16 @@
         }
 
         /// The search field shows the site's name until it is tapped, then the whole address.
-        private var addressBinding: Binding<String> {
+        /// `shown` and `typed` are read in `body`, so a navigation re-renders the field.
+        private func addressBinding(shown: String, typed: String) -> Binding<String> {
             Binding(
-                get: { searching ? browser.addressText : displayAddress },
+                get: { searching ? typed : shown },
                 set: { browser.addressText = $0 })
         }
 
         /// The host without `www.` (empty on the start page, so the field shows its prompt).
         private var displayAddress: String {
-            guard let host = browser.selectedTab?.page.url?.host() else { return "" }
-            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            AddressInput.displayHost(of: browser.selectedTab?.page.url)
         }
 
         @ToolbarContentBuilder
@@ -136,75 +173,12 @@
                     browser.prepareOverview()
                     showsOverview = true
                 }
-                moreMenu
-            }
-        }
-
-        /// Page actions, then the desktop sidebar's Quick Access rows.
-        private var moreMenu: some View {
-            Menu {
-                Section {
-                    Button {
-                        browser.goForward()
-                    } label: {
-                        Label(t("Forward"), systemImage: "chevron.forward")
-                    }
-                    .disabled(!browser.canGoForward)
-                    Button {
-                        browser.reloadOrStop()
-                    } label: {
-                        if browser.isLoading {
-                            Label(t("Stop"), systemImage: "xmark")
-                        } else {
-                            Label(t("Reload"), systemImage: "arrow.clockwise")
-                        }
-                    }
-                    .disabled(!browser.canReload)
-                    Button {
-                        browser.toggleBookmark()
-                    } label: {
-                        if browser.isSelectedPageBookmarked {
-                            Label(t("Remove Bookmark"), systemImage: "book.fill")
-                        } else {
-                            Label(t("Add Bookmark"), systemImage: "book")
-                        }
-                    }
-                    .disabled(browser.selectedTab?.isStartPage != false)
-                    Button {
-                        browser.addSelectedToReadingList()
-                    } label: {
-                        Label(t("Add to Reading List"), systemImage: "eyeglasses")
-                    }
-                    .disabled(!browser.canAddSelectedToReadingList)
-                    Button {
-                        browser.showStartPage()
-                    } label: {
-                        Label(t("Start Page"), systemImage: "star")
-                    }
+                // A sheet, not a pop-up menu: every entry is visible, Settings first.
+                Button {
+                    sheet = .more
+                } label: {
+                    Label(t("More"), systemImage: "ellipsis")
                 }
-                Section(t("Quick Access")) {
-                    quickAccess(t("Bookmarks"), "book", .bookmarks)
-                    quickAccess(t("Reading List"), "eyeglasses", .readingList)
-                    quickAccess(t("History"), "clock", .history)
-                    quickAccess(t("Playlist"), "list.and.film", .playlist)
-                    quickAccess(t("Downloads"), "arrow.down.circle", .downloads)
-                    quickAccess(t("Passwords"), "key", .passwords)
-                    Button {
-                        sheet = .settings
-                    } label: {
-                        Label(t("Settings"), systemImage: "gearshape")
-                    }
-                }
-            } label: {
-                Label(t("More"), systemImage: "ellipsis")
-            }
-        }
-
-        private func quickAccess(_ title: String, _ systemImage: String, _ panel: QuickAccessPanel) -> some View {
-            Button {
-                sheet = .quickAccess(panel)
-            } label: {
-                Label(title, systemImage: systemImage)
             }
         }
 
@@ -254,6 +228,102 @@
             .frame(maxWidth: .infinity)
             .padding(.bottom, 4)
             .accessibilityHint(t("Shows the toolbar"))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// Horizontal swipes on the bottom bar's strip switch tabs. The toolbar belongs to UIKit, so a
+    /// pan recognizer on the window watches for drags that start in the bar's strip (not at the
+    /// screen edges, which stay with the system's back/forward gestures) and does not take the
+    /// touches from the bar's buttons.
+    private struct BarSwipeCatcher: UIViewRepresentable {
+        let enabled: Bool
+        let onSwipe: (BarSwipe) -> Void
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
+        func makeUIView(context: Context) -> CatcherView {
+            let view = CatcherView()
+            view.isUserInteractionEnabled = false
+            view.coordinator = context.coordinator
+            return view
+        }
+
+        func updateUIView(_ view: CatcherView, context: Context) {
+            context.coordinator.enabled = enabled
+            context.coordinator.onSwipe = onSwipe
+        }
+
+        static func dismantleUIView(_ view: CatcherView, coordinator: Coordinator) {
+            coordinator.detach()
+        }
+
+        final class CatcherView: UIView {
+            weak var coordinator: Coordinator?
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                coordinator?.attach(to: window)
+            }
+        }
+
+        @MainActor
+        final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+            var enabled = true
+            var onSwipe: (BarSwipe) -> Void = { _ in }
+            private weak var window: UIWindow?
+            private lazy var pan: UIPanGestureRecognizer = {
+                let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+                pan.cancelsTouchesInView = false
+                pan.delaysTouchesBegan = false
+                pan.delaysTouchesEnded = false
+                pan.delegate = self
+                return pan
+            }()
+
+            /// The strip above the window's bottom edge that counts as the bar.
+            private let stripHeight: CGFloat = 76
+            /// Drags starting this close to a side edge belong to the system's edge swipes.
+            private let edgeInset: CGFloat = 28
+
+            func attach(to window: UIWindow?) {
+                guard window !== self.window else { return }
+                detach()
+                self.window = window
+                window?.addGestureRecognizer(pan)
+            }
+
+            func detach() {
+                window?.removeGestureRecognizer(pan)
+                window = nil
+            }
+
+            func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+                guard enabled, let window else { return false }
+                let point = recognizer.location(in: window)
+                let top = window.bounds.height - window.safeAreaInsets.bottom - stripHeight
+                guard point.y >= top, point.x > edgeInset, point.x < window.bounds.width - edgeInset
+                else { return false }
+                let velocity = pan.velocity(in: window)
+                return abs(velocity.x) > abs(velocity.y)
+            }
+
+            func gestureRecognizer(
+                _ recognizer: UIGestureRecognizer,
+                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+            ) -> Bool {
+                true
+            }
+
+            @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+                guard recognizer.state == .ended, let window else { return }
+                let translation = recognizer.translation(in: window)
+                let velocity = recognizer.velocity(in: window)
+                if let swipe = BarSwipe.decide(
+                    translation: CGSize(width: translation.x, height: translation.y), velocityX: velocity.x)
+                {
+                    onSwipe(swipe)
+                }
+            }
         }
     }
 #endif
