@@ -5488,7 +5488,8 @@ impl Browser {
                     }
                 }
                 EngineEvent::FaviconUrlsChanged { view, urls } => {
-                    if let Some(page) = find_tab(&self.tabs, &self.parked, view).map(|t| t.url.clone())
+                    if let Some(page) = find_tab(&self.tabs, &self.parked, view)
+                        .and_then(|t| t.icon_page().map(str::to_owned))
                         && let Some(icon) = self.favicons.icon_urls(&page, &urls)
                     {
                         tracing::debug!("fetching icon {icon}");
@@ -5506,7 +5507,8 @@ impl Browser {
                     if changed {
                         self.sync_view_force_dark(view);
                     }
-                    if let Some(page) = find_tab(&self.tabs, &self.parked, view).map(|t| t.url.clone())
+                    if let Some(page) = find_tab(&self.tabs, &self.parked, view)
+                        .and_then(|t| t.icon_page().map(str::to_owned))
                         && let Some(icon) = self.favicons.icon_links(&page, &meta.icons)
                     {
                         tracing::debug!("fetching icon {icon}");
@@ -5538,7 +5540,8 @@ impl Browser {
                     if self.playlist_thumbnail_ready(view, &url, (width, height), &rgba) => {}
                 EngineEvent::FaviconFailed { view, url } => {
                     tracing::debug!("no usable icon at {url}");
-                    if let Some(page) = find_tab(&self.tabs, &self.parked, view).map(|t| t.url.clone())
+                    if let Some(page) = find_tab(&self.tabs, &self.parked, view)
+                        .and_then(|t| t.icon_page().map(str::to_owned))
                         && let Some(icon) = self.favicons.failed(&page, &url)
                     {
                         tracing::debug!("fetching icon {icon}");
@@ -7142,7 +7145,7 @@ impl Browser {
                 .iter()
                 .chain(self.parked.all())
                 .filter(|t| !self.engine.is_discarded(t.view))
-                .map(|t| (t.view, t.url.clone()))
+                .filter_map(|t| t.icon_page().map(|u| (t.view, u.to_owned())))
                 .collect();
             for (view, page) in pages {
                 if let Some(icon) = self.favicons.resolve(&page) {

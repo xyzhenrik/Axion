@@ -75,6 +75,8 @@ pub(crate) struct Tab {
     pub index: usize,
     pub title: String,
     pub favicon: Option<u64>,
+    /// The glyph shown while the tab has no site icon (the crossed-out globe on the error page).
+    pub fallback: Icon,
     pub active: bool,
     pub pinned: bool,
     /// Plays sound (`Some(muted)`), when the indicator is wanted.
@@ -203,7 +205,8 @@ pub(crate) fn state(b: &Browser) -> State {
             view: tab.view,
             index: i,
             title: tab.label(),
-            favicon: b.kit_favicon(&tab.url),
+            favicon: tab.icon_page().and_then(|u| b.kit_favicon(u)),
+            fallback: tab.fallback_icon(),
             active: i == tabs.active_index(),
             pinned: tab.pinned,
             audio: (audio && (tab.playing_media || tab.muted)).then_some(tab.muted),
@@ -804,7 +807,7 @@ fn tab_widget(
                 let size = t.favicon_size;
                 ui.paint(
                     n,
-                    PaintOp::Icon { icon: Icon::Globe, weight: axion_kit::Weight::Regular, size, color },
+                    PaintOp::Icon { icon: tab.fallback, weight: axion_kit::Weight::Regular, size, color },
                 );
             }
             if titles && !tab.pinned {
@@ -1278,6 +1281,7 @@ mod tests {
                     index: i,
                     title: format!("Tab {}", i + 1),
                     favicon: None,
+                    fallback: Icon::Globe,
                     active: i == 0,
                     pinned: false,
                     audio: None,

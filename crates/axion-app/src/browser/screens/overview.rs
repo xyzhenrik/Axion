@@ -77,6 +77,8 @@ pub(crate) struct Card {
     pub title: String,
     /// The site icon's image id.
     pub icon: Option<u64>,
+    /// The glyph shown while the tab has no site icon (the crossed-out globe on the error page).
+    pub fallback: Icon,
     /// The thumbnail's image id (`None`: the placeholder).
     pub image: Option<u64>,
     /// The picture's size (px) when it is not the page's shape (a start page's wallpaper): it is
@@ -218,7 +220,8 @@ pub(crate) fn state(b: &Browser) -> State {
     let card = |t: &crate::tabs::Tab, active: bool| Card {
         view: t.view,
         title: t.label(),
-        icon: b.favicons.get(&t.url).map(|(view, _)| image_id("icon", &view)),
+        icon: t.icon_page().and_then(|u| b.favicons.get(u)).map(|(view, _)| image_id("icon", &view)),
+        fallback: t.fallback_icon(),
         image: o.thumbs.get(&t.view).copied(),
         cover: o.covers.get(&t.view).copied(),
         blank: is_blank(&t.url),
@@ -631,7 +634,7 @@ fn placeholder(ui: &mut Ui<ScreenMsg>, thumb: axion_kit::NodeId, c: &Card, t: &a
                 glyph.ui().paint(
                     n,
                     PaintOp::Icon {
-                        icon: Icon::Globe,
+                        icon: c.fallback,
                         weight: Weight::Regular,
                         size,
                         color: ColorRole::TertiaryLabel.into(),
@@ -959,6 +962,8 @@ impl Browser {
             // shows the snapshot of the page taken when the overview opened (else the wallpaper).
             let native = self.config.home.native;
             let tabs: Vec<(ViewId, String)> = self.tabs.every().map(|t| (t.view, t.url.clone())).collect();
+            let failed: HashSet<ViewId> =
+                self.tabs.every().filter(|t| t.error.is_some()).map(|t| t.view).collect();
             for (view, url) in tabs {
                 let start =
                     native && crate::home::is_home_url(&url) && !super::super::start::wants_html(&url);
@@ -980,7 +985,7 @@ impl Browser {
                     }
                     thumbs.insert(view, id);
                 }
-                if let Some((texture, _)) = self.favicons.get(&url) {
+                if let Some((texture, _)) = self.favicons.get(&url).filter(|_| !failed.contains(&view)) {
                     let id = image_id("icon", &texture);
                     if !self.overview.icons.contains(&id) && !icons.contains(&id) {
                         let srgb = texture.texture().format().is_srgb();
@@ -1186,6 +1191,7 @@ mod tests {
             view: ViewId(view),
             title: String::new(),
             icon: None,
+            fallback: Icon::Globe,
             image,
             cover: Some([1.0, 1.0]),
             blank: false,

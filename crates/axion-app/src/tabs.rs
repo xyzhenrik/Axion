@@ -296,6 +296,19 @@ impl Tab {
             && !self.url.starts_with("axion://network/")
     }
 
+    /// The address whose site icon the tab shows: none while the tab shows "Can't open page" (the
+    /// tab keeps the failed address, but that page has no icon of its own and the failed host's
+    /// or a previous page's icon would be wrong for it).
+    pub fn icon_page(&self) -> Option<&str> {
+        self.error.is_none().then_some(self.url.as_str())
+    }
+
+    /// The glyph that stands in for the site icon: the crossed-out globe of the error page while
+    /// the tab shows it, else the plain globe (an icon not yet known).
+    pub fn fallback_icon(&self) -> axion_compositor::Icon {
+        if self.error.is_some() { axion_compositor::Icon::GlobeSlash } else { axion_compositor::Icon::Globe }
+    }
+
     /// Title, or the host while the page has none.
     pub fn label(&self) -> String {
         if self.title.trim().is_empty() { crate::url::display_host(&self.url) } else { self.title.clone() }
@@ -978,6 +991,24 @@ mod tests {
         assert!(tab.records_history());
         tab.private = true;
         assert!(!tab.records_history());
+    }
+
+    /// The icon of a tab that shows the error page is the crossed-out globe, never a site icon;
+    /// it is the site's again once the error is gone.
+    #[test]
+    fn an_error_page_has_the_crossed_out_globe_not_a_site_icon() {
+        use crate::internal::error_page::PageError;
+        use axion_compositor::Icon;
+        let mut tab = Tab::new(ViewId(1), "https://gone.example/");
+        assert_eq!(tab.icon_page(), Some("https://gone.example/"));
+        assert_eq!(tab.fallback_icon(), Icon::Globe);
+        tab.error = PageError::failed("https://gone.example/", -105);
+        assert!(tab.error.is_some());
+        assert_eq!(tab.icon_page(), None, "no favicon lookup for the failed address");
+        assert_eq!(tab.fallback_icon(), Icon::GlobeSlash);
+        tab.error = None;
+        assert_eq!(tab.icon_page(), Some("https://gone.example/"));
+        assert_eq!(tab.fallback_icon(), Icon::Globe);
     }
 
     /// A group's fold belongs to the sidebar: the tab bar still shows every tab of the set.

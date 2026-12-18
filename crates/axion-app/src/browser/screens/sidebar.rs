@@ -130,6 +130,8 @@ pub(crate) struct TabRow {
     pub title: String,
     /// The site icon's image id (see [`register_images`]).
     pub icon: Option<u64>,
+    /// The glyph shown while the tab has no site icon (the crossed-out globe on the error page).
+    pub fallback: Icon,
     pub active: bool,
     pub pinned: bool,
     pub playing: bool,
@@ -299,7 +301,8 @@ fn tab_row_of(b: &Browser, t: &crate::tabs::Tab, set: Option<u32>, live: bool, a
         live,
         view: t.view,
         title: t.label(),
-        icon: b.favicons.get(&t.url).map(|(view, _)| image_id(&view)),
+        icon: t.icon_page().and_then(|u| b.favicons.get(u)).map(|(view, _)| image_id(&view)),
+        fallback: t.fallback_icon(),
         active,
         pinned: t.pinned,
         playing: t.playing_media,
@@ -601,7 +604,7 @@ enum Lead<'a> {
     /// A glyph in the label colour (accent on the shown row), like Safari's group rows.
     Tinted(Icon),
     /// A site icon (a globe until it is known).
-    Site(Option<u64>),
+    Site(Option<u64>, Icon),
     /// The account's avatar.
     Avatar(&'a AccountRow),
 }
@@ -741,7 +744,7 @@ fn tab_row(ui: &mut Ui<ScreenMsg>, tab: &TabRow, s: &State, width: f32) {
     let hovered = row_hovered(ui, id, "close");
     let view = tab.view;
     let spec = RowSpec {
-        lead: Lead::Site(tab.icon),
+        lead: Lead::Site(tab.icon, tab.fallback),
         label: &tab.title,
         indent: tokens.child_indent,
         selected: tab.active,
@@ -951,7 +954,7 @@ fn row_with_sense(
                         let ink = if spec.accent { accent } else { Ink::from(ColorRole::Label) };
                         glyph_ink(ui, "icon", icon, ink);
                     }
-                    (None, Lead::Site(Some(image))) => {
+                    (None, Lead::Site(Some(image), _)) => {
                         let size = tokens.favicon_size;
                         let radius = ui.theme().theme.controls.tab_bar.favicon_radius;
                         // The site icon centred in the glyph column (both ways).
@@ -970,7 +973,7 @@ fn row_with_sense(
                             img.ui().paint(n, PaintOp::Image { id: image, opacity: 1.0 });
                         });
                     }
-                    (None, Lead::Site(None)) => glyph(ui, "icon", Icon::Globe, None),
+                    (None, Lead::Site(None, fallback)) => glyph(ui, "icon", fallback, None),
                     (None, Lead::Avatar(a)) => avatar(ui, a),
                 }
                 // One line: a long title is cut at the row's end (the kit wraps text).
@@ -1152,7 +1155,7 @@ pub(crate) fn register_images(b: &mut Browser) -> bool {
     let sets = std::iter::once(None).chain(normal.groups().iter().map(|g| Some(g.id)));
     let others = sets.filter(|_| !private_shown && !b.private_window).flat_map(|set| normal.set_tabs(set));
     for t in tabs.all().iter().chain(others) {
-        if let Some((view, _)) = b.favicons.get(&t.url) {
+        if let Some((view, _)) = t.icon_page().and_then(|u| b.favicons.get(u)) {
             wanted.push((image_id(&view), view));
         }
     }
@@ -1339,6 +1342,7 @@ mod tests {
             view: ViewId(view as _),
             title: title.into(),
             icon: None,
+            fallback: Icon::Globe,
             active,
             pinned: false,
             playing: false,

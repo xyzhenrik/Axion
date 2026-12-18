@@ -1482,6 +1482,7 @@ mod tests {
                 view: axion_engine::ViewId(i as u32 + 1),
                 title: format!("Tab {} - a page with a fairly long title", i + 1),
                 icon: None,
+                fallback: axion_kit::Icon::Globe,
                 image: (i % 3 != 2).then_some(THUMB),
                 cover: None,
                 color: None,
