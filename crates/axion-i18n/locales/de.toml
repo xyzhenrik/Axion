@@ -2721,3 +2721,6 @@
 "Voice search stops after silence of" = "Sprachsuche endet nach Stille von"
 "Voice search waits for speech for" = "Sprachsuche wartet auf Sprache für"
 "iPhone toolbar" = "iPhone-Symbolleiste"
+"iPhone toolbar shrinks after scrolling down" = "iPhone-Symbolleiste schrumpft nach Herunterscrollen um"
+"iPhone toolbar expands after scrolling up" = "iPhone-Symbolleiste erscheint nach Hochscrollen um"
+"iPhone toolbar stays expanded near the top" = "iPhone-Symbolleiste bleibt voll nahe dem Seitenanfang bis"

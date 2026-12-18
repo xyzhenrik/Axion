@@ -263,18 +263,29 @@ form of the same content.
   (`MobileCommands`, with a hardware keyboard or pointer) has New Tab, New Private Tab, New
   Window, Close Tab, History, Bookmarks and Tabs with the keymap's shortcuts (the Mac form, as on
   macOS), acting on the focused window (`focusedSceneValue`).
-- **iPhone** (compact width): Safari on iOS 26. The bottom bar is a Liquid Glass `safeAreaBar`
-  (so the page lays out above it and above the keyboard; the start page scrolls under it with
-  the system's scroll edge effect) in one of two styles, `layout.phone_bar_style` (Settings >
-  Tabs > iPhone toolbar, applied live): **compact** (default): Back, the Smart Search field
-  (`AddressField`, the site's name while idle, the whole address while editing), the tab
-  overview button (long press: New Tab, New Private Tab, Close Tab) and More (a sheet: Settings
-  first, page actions, the sidebar's Quick Access rows); **large**: the field in a capsule of its
-  own with a row below it: Back, Forward, Share, Bookmarks, the tab overview and More. While the
-  field is edited the buttons give way to Cancel. The horizontal bar swipe (`BarSwipe`) works in
-  both (the large bar's catcher strip is taller). Scrolling a page down minimizes the bar
-  to a small glass capsule with the site's name (`BrowserModel.barsMinimized`, fed by the start
-  page's and WKWebView's scroll offsets); scrolling up, the page's top or a tap brings it back.
+- **iPhone** (compact width): Safari on iOS 26. The bottom bar is Liquid Glass bubbles **floating
+  over the page** (no `safeAreaBar`, no plate behind them): the web view extends under the bar to
+  the screen's bottom (its scroll view keeps a bottom inset the height of the bar, so the last
+  lines scroll clear of it; `BrowserModel.setBottomObscuredInset`), the start page scrolls under it
+  and keeps its Edit button above it. One `GlassEffectContainer` with a `glassEffectID` per bubble
+  morphs everything as one piece (Motion tokens `swap` and `addressFocus`). Two styles,
+  `layout.phone_bar_style` (Settings > Tabs > iPhone toolbar, applied live): **compact** (default):
+  Back, the Smart Search field (`AddressField`, the site's name while idle, the whole address while
+  editing) and one bubble with More (left, a sheet: Settings first, page actions, the sidebar's
+  Quick Access rows) and the tab overview (right; long press: New Tab, New Private Tab, Close
+  Tab); **large**: the field in a capsule of its own with three bubbles below it: Back | Forward,
+  Share | Bookmarks, Tabs | More. While the field is edited the buttons give way to Cancel and the
+  suggestion list covers the whole screen, behind the keyboard too, with the field above the
+  keyboard. The horizontal bar swipe (`BarSwipe`) works in both styles (the large bar's catcher
+  strip is taller) and on the minimized capsule (only on the capsule, not on the page beside it).
+  **Scrolling** as in Safari: a page scrolled down minimizes the bar to a small capsule with the
+  site's name near the bottom edge (the field's glass morphs into it); scrolling up, the top of the
+  page, a new page or tab, or a tap brings it back. The rule is `BarScrollTracker` (hysteresis,
+  tunables `layout.phone_bar_minimize_distance`, `layout.phone_bar_restore_distance`,
+  `layout.phone_bar_top_zone`, Settings > Advanced). `WebKitPageHost` feeds it from the scroll
+  view's `contentOffset` (KVO), clamped to the scrollable range (rubber banding is not a direction)
+  and only while the finger or its momentum drives the scroll (a page's own scripted scrolls are
+  ignored; reaching the top always counts).
   The tab overview is a full-screen grid that zooms out of the page (`navigationTransition(.zoom)`);
   its bottom bar has New Tab, the tab sets as the sidebar lists them ("N Tabs", Private, the Tab
   Groups, New Tab Group) and Done.
@@ -408,7 +419,12 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   lists "Recent Searches" (magnifier, arrow to put one into the field, "Clear All") and "Recently
   Visited" sites; typing lists "Search for ...", the matching recent searches, then the core's
   hits (Top Hit, Bookmarks, History). Site rows show the real icon (`FaviconView`); only search
-  rows have a magnifier. On the iPhone it fills the area above the keyboard, on the Mac and iPad
+  rows have a magnifier. Visited sites (Recently Visited, History hits) are one row per site:
+  `mangoclient.com` and `mangoclient.com/blog` collapse into one row (`SuggestionPlan.collapsingSites`:
+  the site's front page when it was visited, else its most recent page; the row shows the site's
+  name under the title, and the Top Hit's site is not repeated); recent searches are not collapsed.
+  On the iPhone it covers the whole screen (opaque, behind the keyboard too) with its rows above the
+  field's bar, on the Mac and iPad
   it is a glass card under the field (`axionAnimation(.popover)`).
 - **Recent searches** live in the profile (`meta.recent_searches` in `axion.sqlite`, core
   `recent_searches`, `add_recent_search`, `remove_recent_search`, `clear_recent_searches` in

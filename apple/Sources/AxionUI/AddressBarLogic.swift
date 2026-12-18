@@ -31,6 +31,8 @@ public struct AddressBarOptions: Equatable, Sendable {
     public var voiceStartTimeout: TimeInterval = 6
     /// `layout.phone_bar_style`.
     public var phoneBarStyle = PhoneBarStyle.compact
+    /// `layout.phone_bar_*`: when the iPhone's bottom bar shrinks and expands while scrolling.
+    public var barScroll = BarScrollOptions()
 
     public init() {}
 
@@ -48,6 +50,7 @@ public struct AddressBarOptions: Equatable, Sendable {
             voiceStartTimeout = seconds
         }
         phoneBarStyle = PhoneBarStyle(setting: value("layout.phone_bar_style")?.stringValue)
+        barScroll = BarScrollOptions(value: value)
     }
 }
 
@@ -112,11 +115,11 @@ public struct SuggestionPlan: Equatable, Sendable {
             if options.recentSearches {
                 add(.recentSearches, recents.prefix(max(options.recentSearchesMax, 0)).map(Row.recentSearch))
             }
-            add(
-                .recentlyVisited,
-                history.prefix(perSection).map {
-                    Row.site(SearchResult(kind: .history, title: $0.title, url: $0.url, detail: "", score: 0))
-                })
+            // One row per site: a site's pages collapse into its most recent one.
+            let visited = history.map {
+                SearchResult(kind: .history, title: $0.title, url: $0.url, detail: "", score: 0)
+            }
+            add(.recentlyVisited, collapsingSites(visited).prefix(perSection).map(Row.site))
         } else {
             if case .search(let search)? = AddressInput.parse(text) { add(.searchFor, [.search(search)]) }
             if options.recentSearches {
@@ -128,9 +131,64 @@ public struct SuggestionPlan: Equatable, Sendable {
             if let top = hits.first { add(.topHit, [.site(top)]) }
             let rest = hits.dropFirst()
             add(.bookmarks, rest.filter { $0.kind == .bookmark }.map(Row.site))
-            add(.history, rest.filter { $0.kind == .history }.map(Row.site))
+            // Visited pages of one site are one row, and not again what the Top Hit already is.
+            let topSite = hits.first.flatMap { SiteKey.key(of: $0.url) }
+            let pages = collapsingSites(rest.filter { $0.kind == .history })
+                .filter { topSite == nil || SiteKey.key(of: $0.url) != topSite }
+            add(.history, pages.map(Row.site))
         }
         return SuggestionPlan(sections: sections)
+    }
+}
+
+extension SuggestionPlan {
+    /// One entry per site, in the order of the first page of each site (the most recent, or the
+    /// best match, comes first). The entry kept is the site's own front page when the list has
+    /// it, else the first (most recent) page of the site, so `mangoclient.com` and
+    /// `mangoclient.com/blog/post` become a single row. Addresses without a host (files, the
+    /// start page) are never merged.
+    public static func collapsingSites(_ hits: [SearchResult]) -> [SearchResult] {
+        var order: [String] = []
+        var chosen: [String: SearchResult] = [:]
+        for hit in hits {
+            let key = SiteKey.key(of: hit.url) ?? "url|\(hit.url)"
+            if let current = chosen[key] {
+                if !SiteKey.isFrontPage(current.url), SiteKey.isFrontPage(hit.url) { chosen[key] = hit }
+            } else {
+                order.append(key)
+                chosen[key] = hit
+            }
+        }
+        return order.compactMap { chosen[$0] }
+    }
+}
+
+/// What makes two addresses the same site in the suggestion list.
+public enum SiteKey {
+    /// The host without `www.`, lower case, plus a port that is not the scheme's default; nil for
+    /// an address without a host.
+    public static func key(of address: String) -> String? {
+        guard let components = URLComponents(string: address),
+            let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            var host = components.host?.lowercased(), !host.isEmpty
+        else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        if let port = components.port, port != (scheme == "https" ? 443 : 80) { host += ":\(port)" }
+        return host
+    }
+
+    /// The address is the site's front page (no path, query or fragment).
+    public static func isFrontPage(_ address: String) -> Bool {
+        guard let components = URLComponents(string: address) else { return false }
+        return (components.path.isEmpty || components.path == "/") && components.query == nil
+            && components.fragment == nil
+    }
+
+    /// What a site row shows under its title: the site's name (`mangoclient.com`), or the whole
+    /// address when it has no host.
+    public static func label(of address: String) -> String {
+        guard let key = key(of: address) else { return address }
+        return key
     }
 }
 
