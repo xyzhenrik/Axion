@@ -272,9 +272,14 @@ own Liquid Glass replaces our glass engine, and Apple's adaptive components give
 form of the same content.
 
 - **iPad** (regular width): the Mac window. `NavigationSplitView` with `LibrarySidebar`, toolbar
-  items in system glass groups (Back/Forward, the Smart Search field in its own glass capsule with
-  Reload at its end, Bookmark and New Tab, Settings), `TabStrip` as a `safeAreaBar` at the top of
-  the detail column (a web page lays out below it, the start page scrolls under it). Several
+  items in system glass groups (sidebar toggle, Home, Back/Forward; the Smart Search field centred
+  in its own glass capsule, showing only the site's host until tapped, then the whole address
+  selected, with the microphone and Reload; one bubble with Share, New Tab and the tab overview;
+  `PadToolbarLayout`), `TabStrip(flat: true)` (neutral, no accent) as a `safeAreaBar` at the top of
+  the detail column. Toolbar and tab bar sit on one solid chrome surface (`PadBrowserView.chrome`).
+  Context menus (long press, right click): `TabMenuItems` / `GroupMenuItems` / `LinkMenuExtras`
+  (rows decided by `TabMenuPlan`, `AddressMenuPlan`, `LinkMenuPlan`), the address field's menu,
+  bookmark, history, reading list, playlist and start page tile menus. Several
   windows (explicit Info.plist from project.yml with UIApplicationSupportsMultipleScenes, checked in CI; `WindowGroup`, each window with its own tabs over the shared profile and settings),
   resizable in iPadOS windowing; a narrow window gets the iPhone layout. The menu bar
   (`MobileCommands`, with a hardware keyboard or pointer) has New Tab, New Private Tab, New

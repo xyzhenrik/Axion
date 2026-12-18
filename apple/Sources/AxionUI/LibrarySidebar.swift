@@ -16,7 +16,8 @@ public enum SidebarItem: Hashable, Sendable {
 ///   chevron folds and unfolds its tabs (on hover, and always while folded). Tabs are indented
 ///   under their set; the selected one is the list's selection; a close button takes the site
 ///   icon's place on hover (not on pinned tabs, which show a pin); a speaker (mute / unmute)
-///   while the tab plays audio or is muted; the context menu has Mute, Pin and Close Tab.
+///   while the tab plays audio or is muted; the tab's context menu is `TabMenuItems` (Move to Tab
+///   Group, Close Other Tabs, ...), a group row's is `GroupMenuItems` (Rename, Colour, Ungroup).
 /// - "Quick Access": Bookmarks, Reading List, History, Playlist, Downloads, Passwords and
 ///   Settings, each with its coloured glyph; all but Settings open a panel (`QuickAccessView`).
 public struct LibrarySidebar: View {
@@ -27,6 +28,9 @@ public struct LibrarySidebar: View {
     @State private var panel: QuickAccessPanel?
     @State private var namingGroup = false
     @State private var groupName = ""
+    /// The group whose name is being edited (the group menu's Rename Group).
+    @State private var renamingGroup: UUID?
+    @State private var newName = ""
 
     public init(model: BrowserModel, openSettings: @escaping () -> Void) {
         self.model = model
@@ -53,7 +57,14 @@ public struct LibrarySidebar: View {
                     ForEach(model.groups) { group in
                         setRow(
                             .group(group.id), title: group.name.isEmpty ? t("Untitled Group") : group.name,
-                            systemImage: "square.grid.2x2", glyphColor: nil, accent: group.color.swatch)
+                            systemImage: "square.grid.2x2", glyphColor: nil, accent: group.color.swatch
+                        )
+                        .contextMenu {
+                            GroupMenuItems(model: model, group: group) {
+                                newName = group.name
+                                renamingGroup = group.id
+                            }
+                        }
                         tabRows(.group(group.id))
                     }
                 }
@@ -94,6 +105,17 @@ public struct LibrarySidebar: View {
             TextField(t("Group Name"), text: $groupName)
             Button(t("Create")) { model.newGroup(name: groupName) }
             Button(t("Cancel"), role: .cancel) {}
+        }
+        .alert(
+            t("Rename Group"),
+            isPresented: Binding(get: { renamingGroup != nil }, set: { if !$0 { renamingGroup = nil } })
+        ) {
+            TextField(t("Group Name"), text: $newName)
+            Button(t("Rename")) {
+                if let id = renamingGroup { model.renameGroup(id, to: newName) }
+                renamingGroup = nil
+            }
+            Button(t("Cancel"), role: .cancel) { renamingGroup = nil }
         }
         .sheet(item: $panel) { kind in
             QuickAccessView(kind: kind, model: model) { panel = nil }

@@ -209,7 +209,8 @@ struct StartPageSections: View {
                         title: t("Favourites"),
                         sites: store.topSites.map { SiteTile(url: $0.url, title: $0.title) },
                         limit: config.topSitesCount, expandedLimit: StartPageStore.expandedTopSites,
-                        rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $topSitesExpanded
+                        rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $topSitesExpanded,
+                        model: model, remove: nil
                     ) { open($0) }
                 case .favorites:
                     SiteTiles(
@@ -217,7 +218,14 @@ struct StartPageSections: View {
                         // The bookmarks outside every folder (the Favourites folder of the Bookmarks panel).
                         sites: model.favourites.map { SiteTile(url: $0.url, title: $0.displayTitle) },
                         limit: config.bookmarkCount, expandedLimit: 24,
-                        rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $bookmarksExpanded
+                        rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $bookmarksExpanded,
+                        model: model,
+                        // A bookmark tile can leave the Favourites (the bookmark is deleted).
+                        remove: { address in
+                            if let bookmark = model.favourites.first(where: { $0.url == address }) {
+                                model.removeBookmark(bookmark)
+                            }
+                        }
                     ) { open($0) }
                 case .readingList:
                     ReadingListRows(title: t("Reading List"), items: unread) { open($0) }
@@ -253,6 +261,9 @@ private struct SiteTiles: View {
     let cell: CGFloat
     let spacing: CGFloat
     @Binding var expanded: Bool
+    let model: BrowserModel
+    /// Remove from Favourites (nil: the tiles cannot be removed, as the visited sites').
+    let remove: ((String) -> Void)?
     let open: (String) -> Void
     @Environment(\.localizer) private var t
 
@@ -277,7 +288,7 @@ private struct SiteTiles: View {
                     alignment: .leading, spacing: 18
                 ) {
                     ForEach(sites.prefix(shown)) { site in
-                        SiteTileButton(site: site) { open(site.url) }
+                        SiteTileButton(site: site, model: model, remove: remove) { open(site.url) }
                     }
                 }
             }
@@ -300,7 +311,10 @@ private struct SiteTiles: View {
 /// favicon sits in its middle, as in Safari), the name under it.
 private struct SiteTileButton: View {
     let site: SiteTile
+    let model: BrowserModel
+    let remove: ((String) -> Void)?
     let action: () -> Void
+    @Environment(\.localizer) private var t
 
     private let side: CGFloat = 64
 
@@ -320,6 +334,27 @@ private struct SiteTileButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(site.title)
         .help(site.url)
+        .contextMenu {
+            Button {
+                if let url = URL(string: site.url) { model.newTab(url: url) }
+            } label: {
+                Label(t("Open in New Tab"), systemImage: "plus.square.on.square")
+            }
+            LinkMenuExtras(model: model, address: site.url)
+            Button {
+                copyTextToPasteboard(site.url)
+            } label: {
+                Label(t("Copy Link"), systemImage: "link")
+            }
+            if let remove {
+                Divider()
+                Button(role: .destructive) {
+                    remove(site.url)
+                } label: {
+                    Label(t("Remove from Favourites"), systemImage: "trash")
+                }
+            }
+        }
     }
 
     private var icon: some View {

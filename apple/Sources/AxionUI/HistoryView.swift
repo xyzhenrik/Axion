@@ -126,6 +126,7 @@ struct HistoryView: View {
         .contextMenu {
             Button(t("Open")) { open(item) { model.open($0) } }
             Button(t("Open in New Tab")) { open(item) { model.newTab(url: $0) } }
+            LinkMenuExtras(model: model, address: item.url) { dismiss() }
             Button(t("Copy Link")) { copyTextToPasteboard(item.url) }
             Divider()
             Button(t("Delete"), role: .destructive) { model.deleteHistory(item) }

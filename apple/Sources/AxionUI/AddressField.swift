@@ -1,6 +1,12 @@
 import AxionKit
 import SwiftUI
 
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
+
 /// Safari's Smart Search field: one capsule for addresses and searches. Typing runs the core's
 /// "search everything" (`SuggestionsPanel` shows the hits).
 public struct AddressField: View {
@@ -66,15 +72,28 @@ public struct AddressField: View {
             if let speaker = icons.speaker { speakerButton(speaker) }
             leadingIcon
             ZStack(alignment: .leading) {
+                // While not editing, the address is drawn by `elidedAddress` over the editor,
+                // which stays hit-testable (a tap on the text field itself focuses it; UIKit
+                // does not hit-test a view with no opacity).
                 editor
-                    // While not editing, the address is drawn by `elidedAddress`.
-                    .opacity(showsElidedAddress ? 0 : 1)
+                    .foregroundStyle(showsElidedAddress ? Color.clear : Color.primary)
                 if showsElidedAddress {
                     elidedAddress
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .layoutPriority(-1)
+            .contentShape(.rect)
+            // A tap anywhere in the text area focuses the field, also when the text field itself
+            // did not get the touch (a toolbar or glass layer in between).
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    if !focused { focused = true }
+                })
+            .contextMenu {
+                // The field's own text menu serves while it is edited.
+                if !focused { contextMenuItems }
+            }
             if showsMicrophone {
                 VoiceMicButton(voice: voice) {
                     // The field keeps its focus while listening, so the list stays.
@@ -133,7 +152,11 @@ public struct AddressField: View {
             if !model.isEditingAddress && focused { focused = false }
         }
         .onChange(of: focused) {
-            if !focused { appliedCompletion = nil }
+            if !focused {
+                appliedCompletion = nil
+            } else {
+                selectWholeAddress()
+            }
         }
         .onAppear { configureVoice() }
         .onChange(of: model.addressBar) { configureVoice() }
@@ -201,9 +224,61 @@ public struct AddressField: View {
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: collapsesToHost ? .center : .leading)
-            .contentShape(.rect)
-            .onTapGesture { focused = true }
+            // The touch goes through to the text field below.
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+
+    /// The address field's menu (long press, right click) while it is not edited: Paste and Go,
+    /// Copy Address, and what the desktop's address menu has for the page (Bookmark, Reading
+    /// List, Playlist).
+    @ViewBuilder
+    private var contextMenuItems: some View {
+        let plan = AddressMenuPlan.make(pasteboardText: pasteboardString(), pageURL: model.selectedTab?.page.url)
+        Button {
+            if let text = pasteboardString() { model.search(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        } label: {
+            Label(t("Paste and Go"), systemImage: "doc.on.clipboard")
+        }
+        .disabled(!plan.canPaste)
+        if let link = plan.link {
+            Button {
+                copyTextToPasteboard(link.absoluteString)
+            } label: {
+                Label(t("Copy Address"), systemImage: "link")
+            }
+            ShareLink(item: link) {
+                Label(t("Share"), systemImage: "square.and.arrow.up")
+            }
+            Divider()
+            Button {
+                model.beginAddBookmark()
+            } label: {
+                Label(t("Add Bookmark"), systemImage: "book")
+            }
+            .disabled(!model.canAddBookmark)
+            Button {
+                model.addSelectedToReadingList()
+            } label: {
+                Label(t("Add to Reading List"), systemImage: "eyeglasses")
+            }
+            .disabled(!model.canAddSelectedToReadingList)
+            if model.canAddSelectedToPlaylist {
+                Button {
+                    model.addSelectedToPlaylist()
+                } label: {
+                    Label(t("Add to Playlist"), systemImage: "text.badge.plus")
+                }
+            }
+        }
+    }
+
+    private func pasteboardString() -> String? {
+        #if os(macOS)
+            NSPasteboard.general.string(forType: .string)
+        #else
+            UIPasteboard.general.string
+        #endif
     }
 
     /// The size of the field's buttons: the field's text size (17 pt on touch screens).
@@ -263,6 +338,17 @@ public struct AddressField: View {
         .accessibilityLabel(t("Add to Playlist"))
     }
 
+    /// On focus the whole address is shown and selected (Safari): typing replaces it, copying
+    /// takes it. Done on the next turn, after the field placed its caret for the tap.
+    private func selectWholeAddress() {
+        Task { @MainActor in
+            guard focused, !model.addressTyped else { return }
+            let text = model.addressText
+            guard !text.isEmpty else { return }
+            selection = TextSelection(range: text.startIndex..<text.endIndex)
+        }
+    }
+
     /// Puts the model's inline completion into the field, its added part selected, so the next
     /// key replaces it and Backspace removes it.
     private func applyCompletion() {
@@ -281,6 +367,8 @@ public struct AddressField: View {
     private var editor: some View {
         TextField(t("Search or enter website name"), text: $model.addressText, selection: $selection)
             .textFieldStyle(.plain)
+            // Collapsed (not edited): the placeholder is centred like the host; edited: leading.
+            .multilineTextAlignment(collapsesToHost && !focused ? .center : .leading)
             .focused($focused)
             #if os(iOS)
                 .keyboardType(.webSearch)

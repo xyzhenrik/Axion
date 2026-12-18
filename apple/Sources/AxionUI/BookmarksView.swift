@@ -50,6 +50,7 @@ func copyTextToPasteboard(_ text: String) {
 struct BookmarkListActions {
     var open: (Bookmark) -> Void
     var openInNewTab: (Bookmark) -> Void
+    var openInPrivateTab: (Bookmark) -> Void
     var edit: (Bookmark) -> Void
     var move: (Bookmark) -> Void
     var delete: (Bookmark) -> Void
@@ -257,6 +258,10 @@ struct BookmarksView: View {
             },
             openInNewTab: { bookmark in
                 if let url = URL(string: bookmark.url) { model.newTab(url: url) }
+                dismiss()
+            },
+            openInPrivateTab: { bookmark in
+                if let url = URL(string: bookmark.url) { model.newPrivateTab(url: url) }
                 dismiss()
             },
             edit: { bookmark in
@@ -498,7 +503,13 @@ private struct BookmarkRow: View {
         .contextMenu {
             Button(t("Open")) { actions.open(bookmark) }
             Button(t("Open in New Tab")) { actions.openInNewTab(bookmark) }
+            if LinkMenuPlan.make(address: bookmark.url).canOpenPrivately {
+                Button(t("Open in Private Tab")) { actions.openInPrivateTab(bookmark) }
+            }
             Button(t("Copy Link")) { copyTextToPasteboard(bookmark.url) }
+            if let url = LinkMenuPlan.make(address: bookmark.url).url {
+                ShareLink(item: url) { Text(t("Share")) }
+            }
             Divider()
             Button(t("Edit…")) { actions.edit(bookmark) }
             Button(t("Move to…")) { actions.move(bookmark) }
