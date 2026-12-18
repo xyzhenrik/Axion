@@ -2426,9 +2426,17 @@ impl Default for Sidebar {
             reading_list_show_read: true,
             reading_list_mark_read_on_open: true,
             reading_list_rows: 500,
-            quick_access: ["bookmarks", "reading_list", "history", "playlist", "downloads", "passwords", "settings"]
-                .map(String::from)
-                .to_vec(),
+            quick_access: [
+                "bookmarks",
+                "reading_list",
+                "history",
+                "playlist",
+                "downloads",
+                "passwords",
+                "settings",
+            ]
+            .map(String::from)
+            .to_vec(),
         }
     }
 }
