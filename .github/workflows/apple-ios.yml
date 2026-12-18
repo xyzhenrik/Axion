@@ -122,6 +122,15 @@ jobs:
             exit 1
           fi
           xcrun assetutil --info "$APP/Assets.car" | grep -c AppIcon || true
+          # Which appearances of the app icon were compiled (Any / Dark / Tinted): the dark
+          # Home Screen needs a rendition with "Appearance": "...Dark".
+          xcrun assetutil --info "$APP/Assets.car" > build-logs/assets-car.json || true
+          python3 - build-logs/assets-car.json <<'PY' || true
+          import json, sys
+          for e in json.load(open(sys.argv[1])):
+              if isinstance(e, dict) and "AppIcon" in str(e.get("Name", "")):
+                  print("AppIcon rendition:", e.get("RenditionName"), e.get("Appearance"), e.get("PixelWidth"), e.get("Idiom"))
+          PY
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" | tee build-logs/app-icons.log
           ls "$APP"/*.lproj/InfoPlist.strings || echo "::warning::no localized InfoPlist.strings in the app"
           # The Live Activity's widget extension must be embedded in PlugIns (the app has
