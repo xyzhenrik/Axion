@@ -92,6 +92,41 @@ public final class TabStateArchive {
         try? data.write(to: url, options: .atomic)
     }
 
+    private static let homeMarksName = "home.json"
+    /// The tabs' start page links (`home.json`), read on first use.
+    private var homeMarkCache: [UUID: HomeMark]?
+
+    /// The start page link of a tab (nil: none; the tab's history did not begin on the start page).
+    public func homeMark(of id: UUID) -> HomeMark? {
+        homeMarks()[id]
+    }
+
+    /// Every saved start page link, by tab id.
+    public func homeMarks() -> [UUID: HomeMark] {
+        if let homeMarkCache { return homeMarkCache }
+        let url = directory.appendingPathComponent(Self.homeMarksName, isDirectory: false)
+        var marks: [UUID: HomeMark] = [:]
+        if let data = try? Data(contentsOf: url),
+            let decoded = try? JSONDecoder().decode([String: HomeMark].self, from: data)
+        {
+            for (key, mark) in decoded {
+                if let id = UUID(uuidString: key) { marks[id] = mark }
+            }
+        }
+        homeMarkCache = marks
+        return marks
+    }
+
+    /// Replaces the saved start page links (tabs not in `marks` have none).
+    public func writeHomeMarks(_ marks: [UUID: HomeMark]) {
+        guard marks != homeMarks() else { return }
+        let url = directory.appendingPathComponent(Self.homeMarksName, isDirectory: false)
+        let keyed = Dictionary(uniqueKeysWithValues: marks.map { ($0.key.uuidString, $0.value) })
+        guard let data = try? JSONEncoder().encode(keyed) else { return }
+        try? data.write(to: url, options: .atomic)
+        homeMarkCache = marks
+    }
+
     /// Removes the states of tabs that are not in `ids` (closed tabs, private ones).
     public func prune(keeping ids: Set<UUID>) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []

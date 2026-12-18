@@ -8,15 +8,23 @@
     /// unmutes a tab that plays audio; the context menu has Mute, Pin and Close Tab). The top bar holds the search (a magnifier that grows into a field) and the tab sets as the
     /// desktop sidebar lists them ("N Tabs" in the middle: Private, the Tab Groups, New Tab Group);
     /// the bottom bar holds New Tab and Done. It opens
-    /// with a zoom out of the page (`zoomSource`). Each card shows the page's picture
+    /// with the page shrinking into its own card and closes with the chosen card zooming up to the
+    /// full page (`OverviewPresenter`; the cards report where their pictures are). Each card shows the page's picture
     /// (`BrowserModel.thumbnails`, top aligned and filled), the start page tab the live start page
     /// scaled down; a page not pictured yet shows its own background colour, blank.
     struct TabOverview: View {
-        /// The zoom transition's source: the page view of the iPhone layout.
-        static let zoomSource = "page"
+        /// A card's header and picture heights (the zoom lands on the picture).
+        static let headerHeight: CGFloat = 32
+        static let pictureHeight: CGFloat = 180
+        /// A card's corner radius.
+        static let cardRadius: CGFloat = 14
 
         let browser: BrowserModel
         let dismiss: () -> Void
+        /// Where the cards' pictures are on screen (`OverviewPresenter` zooms into them).
+        let frames: OverviewCardFrames
+        /// The card the zoom is drawing instead (it shows after the zoom).
+        let hiddenTab: UUID?
         @Environment(\.localizer) private var t
         @State private var namingGroup = false
         @State private var groupName = ""
@@ -29,13 +37,18 @@
         private let columns = [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)]
 
         // Written out: a private `@State` would make the memberwise initializer private.
-        init(browser: BrowserModel, dismiss: @escaping () -> Void) {
+        init(
+            browser: BrowserModel, frames: OverviewCardFrames, hiddenTab: UUID?, dismiss: @escaping () -> Void
+        ) {
             self.browser = browser
+            self.frames = frames
+            self.hiddenTab = hiddenTab
             self.dismiss = dismiss
         }
 
         var body: some View {
             let shown = browser.visibleTabs(matching: query)
+            ScrollViewReader { reader in
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(shown) { tab in
@@ -45,6 +58,8 @@
                             title: tab.displayTitle(t),
                             isSelected: tab.id == browser.selectedTabID,
                             closeLabel: t("Close Tab"),
+                            isHidden: tab.id == hiddenTab,
+                            frames: frames,
                             select: {
                                 browser.select(tab.id)
                                 dismiss()
@@ -70,6 +85,13 @@
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            // The shown tab's card is in view when the overview opens (the zoom needs its place).
+            .onAppear {
+                if let id = browser.selectedTabID, shown.contains(where: { $0.id == id }) {
+                    reader.scrollTo(id, anchor: .center)
+                }
+            }
+            }
             // Searching blurs the grid (Safari); closing the search brings it back with a spring.
             .blur(radius: searching ? 14 : 0)
             .animation(AxionMotion.overview.animation(reduceMotion: reduceMotion), value: searching)
@@ -308,6 +330,9 @@
         let title: String
         let isSelected: Bool
         let closeLabel: String
+        /// The zoom draws this card's picture (and the card shows once it is done).
+        let isHidden: Bool
+        let frames: OverviewCardFrames
         let select: () -> Void
         let close: () -> Void
 
@@ -352,11 +377,16 @@
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 2)
-                .frame(height: 32)
-                picture
-                    .frame(height: 180)
+                .frame(height: TabOverview.headerHeight)
+                TabPicture(tab: tab, browser: browser)
+                    .frame(height: TabOverview.pictureHeight)
                     .frame(maxWidth: .infinity)
                     .clipped()
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        frames.pictures[tab.id] = frame
+                    }
+                    .onDisappear { frames.pictures[tab.id] = nil }
+                    .opacity(isHidden ? 0 : 1)
             }
             .background(Color(uiColor: .tertiarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -373,18 +403,25 @@
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         }
+    }
 
-        /// The page's picture, top aligned and filling the card; the start page live and scaled
-        /// down; before the first picture, the page's own background colour (blank, no stand-in).
-        @ViewBuilder
-        private var picture: some View {
+    /// A tab's picture: the page's picture, top aligned and filling its frame; the start page
+    /// live and scaled down; before the first picture, the page's own background colour (blank,
+    /// no stand-in). The cards and the zoom (`OverviewPresenter`) draw the same view.
+    struct TabPicture: View {
+        let tab: BrowserTab
+        let browser: BrowserModel
+        /// A sharper picture than the card's (the zoom's, taken at the screen's width).
+        var image: PlatformImage?
+
+        var body: some View {
             if tab.isStartPage {
                 StartPagePreview(browser: browser)
             } else {
                 Rectangle()
                     .fill(pageBackground)
                     .overlay(alignment: .top) {
-                        if let image = browser.thumbnail(of: tab.id) {
+                        if let image = image ?? browser.thumbnail(of: tab.id) {
                             Image(platformImage: image)
                                 .resizable()
                                 .interpolation(.high)
@@ -400,9 +437,16 @@
         }
     }
 
+    /// Where the cards' pictures are on screen (global coordinates), by tab. A plain reference
+    /// type, not state: the places change with every scrolled point.
+    @MainActor
+    final class OverviewCardFrames {
+        var pictures: [UUID: CGRect] = [:]
+    }
+
     /// The start page as it is (the same view, live), laid out at a phone's width and scaled to
     /// the card; it does not take taps (the card does).
-    private struct StartPagePreview: View {
+    struct StartPagePreview: View {
         let browser: BrowserModel
         /// The width the start page is laid out at before it is scaled down.
         private let layoutWidth: CGFloat = 400

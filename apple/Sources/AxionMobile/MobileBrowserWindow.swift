@@ -15,9 +15,8 @@
         @State private var browser: BrowserModel?
         @State private var sheet: MobileSheet?
         @State private var showsOverview = false
-        /// True while the tab overview cover is on screen (set by its onAppear/onDisappear).
+        /// True while the tab overview is fully shown (`OverviewPresenter` reports it).
         @State private var overviewOnScreen = false
-        @Namespace private var zoom
         @Environment(\.horizontalSizeClass) private var sizeClass
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.openWindow) private var openWindow
@@ -47,7 +46,7 @@
                 if sizeClass == .regular {
                     PadBrowserView(browser: browser, sheet: $sheet, showsSidebar: !session.options.hideSidebar)
                 } else {
-                    PhoneBrowserView(browser: browser, sheet: $sheet, showsOverview: $showsOverview, zoom: zoom)
+                    PhoneBrowserView(browser: browser, sheet: $sheet, showsOverview: $showsOverview)
                 }
             }
             .focusedSceneValue(\.browserModel, browser)
@@ -56,20 +55,14 @@
                     .environment(\.localizer, session.localizer)
                     .preferredColorScheme(session.colorScheme)
             }
-            .fullScreenCover(isPresented: $showsOverview) {
-                TabOverview(browser: browser) { showsOverview = false }
-                    // Zooms out of the page and back into the chosen tab.
-                    .navigationTransition(.zoom(sourceID: TabOverview.zoomSource, in: zoom))
-                    .environment(\.localizer, session.localizer)
-                    .preferredColorScheme(session.colorScheme)
-                    .onAppear {
-                        overviewOnScreen = true
-                        mobileLog("tab overview on screen")
-                    }
-                    .onDisappear {
-                        overviewOnScreen = false
-                        mobileLog("tab overview closed")
-                    }
+            // The overview zooms out of the page into its card and back (`OverviewPresenter`).
+            .overlay {
+                OverviewPresenter(browser: browser, isPresented: $showsOverview) { onScreen in
+                    overviewOnScreen = onScreen
+                    mobileLog(onScreen ? "tab overview on screen" : "tab overview closed")
+                }
+                .environment(\.localizer, session.localizer)
+                .preferredColorScheme(session.colorScheme)
             }
             .onChange(of: scenePhase) {
                 switch scenePhase {

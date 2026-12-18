@@ -287,8 +287,13 @@ form of the same content.
   view's `contentOffset` (KVO), clamped to the scrollable range (rubber banding is not a direction)
   and only while the finger or its momentum drives the scroll (a page's own scripted scrolls are
   ignored; reaching the top always counts).
-  The tab overview is a full-screen grid that zooms out of the page (`navigationTransition(.zoom)`);
-  its bottom bar has New Tab, the tab sets as the sidebar lists them ("N Tabs", Private, the Tab
+  The tab overview is a full-screen grid that the page shrinks into its own card (opening) and
+  that zooms the chosen card up to the full page (closing): `OverviewPresenter` is an overlay, not
+  a `fullScreenCover`, because the system's zoom transition scales the whole presented view and
+  cannot land on one card. The zoom draws a snapshot (`BrowserModel.captureHero`, never the live
+  web view) in a frame that animates between the page's rect and the card picture's rect (the
+  cards report theirs in `OverviewCardFrames`); Reduce Motion, a new tab or a card out of view
+  only fade. Its bottom bar has New Tab, the tab sets as the sidebar lists them ("N Tabs", Private, the Tab
   Groups, New Tab Group) and Done.
 - **Tab pictures** (iPhone layout only; the iPad's regular layout and the Mac have no tab
   overview, so they take none): each card shows a picture of its page (`PageHost.takeSnapshot`,
@@ -563,3 +568,17 @@ Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow`
   extend under the sidebar.
 - Only arm64 slices: `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (no Intel
   Mac, no Intel simulator).
+
+## Back to the start page
+
+A tab whose first page was opened from the start page (a tile, the address field, a suggestion;
+`BrowserTab.startsAtHome`) can go Back to it: `BrowserModel.goBack()` shows the start page over the
+loaded page (`showsHome`; the web view and its back/forward list stay alive) and Forward shows the
+page again; `canGoBack`/`canGoForward` include that step. Tabs made for an address (`newTab(url:)`)
+have no start page behind them, and opening a site from the start page again starts a new history.
+`BrowserPageView` slides the page off to the right (and back) with `AxionMotion.selection`; on the
+iPhone a left-edge pan (`EdgeBackCatcher`, a `UIScreenEdgePanGestureRecognizer` on the window,
+only active while WebKit has nothing to go back to) pulls the page along with the finger
+(`homeSwipeOffset`) and commits by distance or speed (`HomeSwipe.commits`). Session restore: the
+core's tables know nothing of this, so the two flags are saved per tab id in the tab state archive
+(`home.json`, `TabStateArchive.homeMarks`).

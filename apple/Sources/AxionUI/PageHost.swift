@@ -33,6 +33,14 @@ public struct BrowserPageView: View {
     /// stays put when the keyboard rises) and keeps its own controls above `bottomBarHeight`
     /// points. nil: the page ends where the bar or the toolbar starts (the iPad, the Mac).
     let bottomBarHeight: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The page's width, for the slide between the start page and the page.
+    @State private var width: CGFloat = 0
+    /// How far the page is pushed to the right while it slides to or from the start page.
+    @State private var slide: CGFloat = 0
+    /// The page is still drawn because it slides (it is hidden behind the start page, or about
+    /// to be shown, otherwise).
+    @State private var sliding = false
 
     public init(model: BrowserModel, bottomBarHeight: CGFloat? = nil) {
         self.model = model
@@ -49,24 +57,69 @@ public struct BrowserPageView: View {
     }
 
     private func pages(bottomBarHeight: CGFloat?) -> some View {
-        ZStack {
+        let tab = model.selectedTab
+        let hasPage = tab?.page.url != nil && tab?.showsHome == false
+        // The edge swipe pulls the page aside from the start page, which waits behind it.
+        let pageOffset = slide + model.homeSwipeOffset
+        let showsStart = tab?.isStartPage != false || sliding || model.homeSwipeOffset > 0
+        let fraction = width > 0 ? min(max(pageOffset / width, 0), 1) : 0
+        return ZStack {
             if let host = model.backgroundRenderHost {
                 PageHostView(host: host)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
-                if bottomBarHeight == nil {
-                    PageHostView(host: host)
-                } else {
-                    // Under the bar: its scroll view keeps the last lines clear of it.
-                    PageHostView(host: host)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                }
-            } else {
-                // The start page scrolls under the bar; its Edit button stays above it.
+            if showsStart {
+                // The start page scrolls under the bar; its Edit button stays above it. While the
+                // page slides over it, it moves a little the other way (as a navigation push).
                 StartPage(model: model)
                     .safeAreaPadding(.bottom, bottomBarHeight ?? 0)
+                    .offset(x: pageOffset > 0 && !reduceMotion ? -(1 - fraction) * width * 0.25 : 0)
+            }
+            if hasPage || sliding, let host = model.selectedHost {
+                Group {
+                    if bottomBarHeight == nil {
+                        PageHostView(host: host)
+                    } else {
+                        // Under the bar: its scroll view keeps the last lines clear of it.
+                        PageHostView(host: host)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                    }
+                }
+                .offset(x: pageOffset)
+                .shadow(color: .black.opacity(pageOffset > 0 ? 0.25 : 0), radius: 12, x: -2)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: tab?.showsHome) { old, new in
+            guard let old, let new, old != new else { return }
+            slideBetweenStartPageAndPage(toStartPage: new)
+        }
+    }
+
+    /// Back to the start page: the page slides off to the right (from where the finger left it);
+    /// Forward: it slides in again. Without the animation request (a tab switch, a restore), or
+    /// with Reduce Motion, the views just swap.
+    private func slideBetweenStartPageAndPage(toStartPage: Bool) {
+        let animate = model.homeSwitchAnimated
+        model.homeSwitchAnimated = false
+        let dragged = model.homeSwipeOffset
+        model.homeSwipeOffset = 0
+        guard animate, !reduceMotion, width > 0 else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            slide = toStartPage ? dragged : width
+            sliding = true
+        }
+        let target = toStartPage ? width : 0
+        let motion = AxionMotion.selection.animation(reduceMotion: false)
+        Task { @MainActor in
+            withAnimation(motion, completionCriteria: .logicallyComplete) {
+                slide = target
+            } completion: {
+                sliding = false
+                slide = 0
             }
         }
     }

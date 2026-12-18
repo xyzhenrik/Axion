@@ -153,11 +153,24 @@ public final class SessionKeeper {
             manifest.append(zip(ids, waiting.window.tabs).map { TabStateArchive.Entry(id: $0, url: $1.url) })
             kept.formUnion(ids)
         }
-        guard windows != lastSaved else { return }
+        // The start page links of the tabs (a tab still waiting in a saved window keeps its own).
+        var marks: [UUID: HomeMark] = [:]
+        for model in models { marks.merge(model.homeMarks()) { current, _ in current } }
+        for waiting in pending {
+            for case let id? in waiting.ids {
+                if let mark = archive?.homeMark(of: id) { marks[id] = mark }
+            }
+        }
+        if windows == lastSaved {
+            // Only a tab's start page state changed (the core's tables do not hold it).
+            archive?.writeHomeMarks(marks)
+            return
+        }
         do {
             if try profile.saveSession(windows) {
                 lastSaved = windows
                 archive?.writeManifest(manifest)
+                archive?.writeHomeMarks(marks)
                 archive?.prune(keeping: kept)
                 logLine("session saved: \(windows.count) windows, \(kept.count) tabs")
             } else {

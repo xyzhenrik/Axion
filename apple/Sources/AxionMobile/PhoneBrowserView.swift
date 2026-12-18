@@ -25,7 +25,6 @@
         @Bindable var browser: BrowserModel
         @Binding var sheet: MobileSheet?
         @Binding var showsOverview: Bool
-        let zoom: Namespace.ID
         @Environment(\.localizer) private var t
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         /// The page sliding in after a bar swipe: starts at +-1 (the side it comes from), settles
@@ -38,11 +37,10 @@
         private static let fieldGlass = "field"
 
         // Written out: a private `@State` would make the memberwise initializer private.
-        init(browser: BrowserModel, sheet: Binding<MobileSheet?>, showsOverview: Binding<Bool>, zoom: Namespace.ID) {
+        init(browser: BrowserModel, sheet: Binding<MobileSheet?>, showsOverview: Binding<Bool>) {
             self.browser = browser
             _sheet = sheet
             _showsOverview = showsOverview
-            self.zoom = zoom
         }
 
         private var style: PhoneBarStyle { browser.addressBar.phoneBarStyle }
@@ -69,7 +67,6 @@
                     BrowserPageView(model: browser, bottomBarHeight: barClearance)
                         .offset(x: reduceMotion ? 0 : switchPhase * 60)
                         .opacity(1 - abs(switchPhase) * 0.5)
-                        .matchedTransitionSource(id: TabOverview.zoomSource, in: zoom)
                     // The list covers the whole screen (behind the keyboard too) and ends above
                     // the field's bar.
                     if browser.showsSuggestions {
@@ -96,6 +93,16 @@
                     if switchPhase == 0 { settle(from: 0.5) }
                 }
                 .background {
+                    // WebKit's own edge swipe has nothing to go back to on the first page of a
+                    // tab that began on the start page: this one returns to the start page.
+                    EdgeBackCatcher(
+                        enabled: browser.canSwipeBackToHome && !browser.isEditingAddress && sheet == nil
+                            && !showsOverview
+                    ) { event in
+                        handleEdgeBack(event)
+                    }
+                }
+                .background {
                     BarSwipeCatcher(
                         enabled: !browser.isEditingAddress && sheet == nil && !showsOverview,
                         stripHeight: minimized ? 48 : (style == .large ? 132 : 76),
@@ -105,6 +112,28 @@
                         switchTab(swipe)
                     }
                 }
+            }
+        }
+
+        /// The page follows the finger; letting go far or fast enough shows the start page (the
+        /// page view finishes the slide from where the finger left it), else the page springs back.
+        private func handleEdgeBack(_ event: EdgeBackEvent) {
+            switch event {
+            case .changed(let translation):
+                browser.homeSwipeOffset = max(0, translation)
+            case .ended(let translation, let velocity, let width):
+                if HomeSwipe.commits(translation: translation, velocityX: velocity, width: width) {
+                    browser.goHome(animated: true)
+                }
+                if browser.selectedTab?.showsHome != true { cancelEdgeBack() }
+            case .cancelled:
+                cancelEdgeBack()
+            }
+        }
+
+        private func cancelEdgeBack() {
+            withAnimation(AxionMotion.selection.animation(reduceMotion: reduceMotion)) {
+                browser.homeSwipeOffset = 0
             }
         }
 
@@ -366,6 +395,104 @@
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { minimizedWidth = $0 }
             .frame(maxWidth: .infinity)
             .accessibilityHint(t("Shows the toolbar"))
+        }
+    }
+
+    /// What the left-edge swipe reports: the finger's distance from the edge, then how it ended
+    /// (with its speed and the window's width).
+    enum EdgeBackEvent {
+        case changed(CGFloat)
+        case ended(translation: CGFloat, velocity: CGFloat, width: CGFloat)
+        case cancelled
+    }
+
+    /// A screen-edge pan recognizer on the window (the page view is UIKit's, and the recognizer
+    /// must see touches that start at the edge before the page does). It does not take the
+    /// touches from the page and only recognizes while `enabled`.
+    private struct EdgeBackCatcher: UIViewRepresentable {
+        let enabled: Bool
+        let onEvent: (EdgeBackEvent) -> Void
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
+        func makeUIView(context: Context) -> CatcherView {
+            let view = CatcherView()
+            view.isUserInteractionEnabled = false
+            view.coordinator = context.coordinator
+            return view
+        }
+
+        func updateUIView(_ view: CatcherView, context: Context) {
+            context.coordinator.enabled = enabled
+            context.coordinator.onEvent = onEvent
+        }
+
+        static func dismantleUIView(_ view: CatcherView, coordinator: Coordinator) {
+            coordinator.detach()
+        }
+
+        final class CatcherView: UIView {
+            weak var coordinator: Coordinator?
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                coordinator?.attach(to: window)
+            }
+        }
+
+        @MainActor
+        final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+            var enabled = false
+            var onEvent: (EdgeBackEvent) -> Void = { _ in }
+            private weak var window: UIWindow?
+            private lazy var pan: UIScreenEdgePanGestureRecognizer = {
+                let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(panned(_:)))
+                pan.edges = .left
+                pan.cancelsTouchesInView = false
+                pan.delaysTouchesBegan = false
+                pan.delaysTouchesEnded = false
+                pan.delegate = self
+                return pan
+            }()
+
+            func attach(to window: UIWindow?) {
+                guard window !== self.window else { return }
+                detach()
+                self.window = window
+                window?.addGestureRecognizer(pan)
+            }
+
+            func detach() {
+                window?.removeGestureRecognizer(pan)
+                window = nil
+            }
+
+            func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+                enabled
+            }
+
+            func gestureRecognizer(
+                _ recognizer: UIGestureRecognizer,
+                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+            ) -> Bool {
+                true
+            }
+
+            @objc private func panned(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+                guard let window else { return }
+                switch recognizer.state {
+                case .changed:
+                    onEvent(.changed(recognizer.translation(in: window).x))
+                case .ended:
+                    onEvent(
+                        .ended(
+                            translation: recognizer.translation(in: window).x,
+                            velocity: recognizer.velocity(in: window).x, width: window.bounds.width))
+                case .cancelled:
+                    onEvent(.cancelled)
+                default:
+                    break
+                }
+            }
         }
     }
 
