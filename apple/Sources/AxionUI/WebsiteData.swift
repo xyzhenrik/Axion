@@ -63,13 +63,13 @@ public final class WebsiteDataManager {
 
     /// Every site that stores something (cookies, storage, caches), by name.
     public func fetchSites() async -> [WebsiteDataSite] {
-        let records = await normalStore.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+        let records = await normalStore.axionRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
         return WebsiteDataSite.merge(records.map { (name: $0.displayName, types: $0.dataTypes) })
     }
 
     /// Removes everything the site stores.
     public func remove(site: WebsiteDataSite) async {
-        let records = await normalStore.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+        let records = await normalStore.axionRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
         let matching = records.filter { $0.displayName == site.name }
         guard !matching.isEmpty else { return }
         await normalStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: matching)
@@ -99,7 +99,7 @@ private final class DoneFlag: @unchecked Sendable {
 extension WKWebsiteDataStore {
     /// The records of `types` as an async call (the `fetchDataRecords` of WebKit, named here
     /// for the manager's two uses).
-    fileprivate func dataRecords(ofTypes types: Set<String>) async -> [WKWebsiteDataRecord] {
+    fileprivate func axionRecords(ofTypes types: Set<String>) async -> [WKWebsiteDataRecord] {
         await withCheckedContinuation { continuation in
             fetchDataRecords(ofTypes: types) { continuation.resume(returning: $0) }
         }
