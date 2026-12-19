@@ -11,6 +11,8 @@
     2  navigator.clipboard.write([new ClipboardItem(...)]) text/plain + text/html
     3  a copy event handler that fills clipboardData, then execCommand('copy')
     4  writeText inside a cross-origin iframe (allow="clipboard-write"), at y=380
+    6  the `copy-to-clipboard` package's way: a selected <span> whose own copy listener stops the
+       event (a window listener never sees it), then execCommand('copy'), at y=525
     5  writeText from a timer with no user gesture (must NOT reach the clipboard), at y=330 area
 -->
 <style>
@@ -28,6 +30,7 @@
 <button id="b2" style="top:160px">ClipboardItem</button>
 <button id="b3" style="top:230px">copy event</button>
 <button id="b5" style="top:300px">writeText, no gesture</button>
+<button id="b6" style="top:500px">stopPropagation copy</button>
 <textarea id="hidden">axion-execCommand</textarea>
 <iframe allow="clipboard-write" src="http://127.0.0.1:8102/clipboard-frame.html"></iframe>
 <script>
@@ -48,6 +51,22 @@
     const on = (e) => { e.clipboardData.setData('text/plain', 'axion-copyEvent'); e.preventDefault(); };
     document.addEventListener('copy', on, { once: true });
     if (!document.execCommand('copy')) throw new Error('execCommand returned false');
+  });
+  b6.onclick = run('stopPropagation', () => {
+    const mark = document.createElement('span');
+    mark.textContent = 'axion-stopPropagation';
+    mark.style.cssText = 'position:fixed;top:0;clip:rect(0,0,0,0);white-space:pre;user-select:text';
+    mark.addEventListener('copy', (e) => e.stopPropagation());
+    document.body.appendChild(mark);
+    const range = document.createRange();
+    range.selectNodeContents(mark);
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const ok = document.execCommand('copy');
+    sel.removeAllRanges();
+    document.body.removeChild(mark);
+    if (!ok) throw new Error('execCommand returned false');
   });
   b5.onclick = () => setTimeout(run('noGesture', () => navigator.clipboard.writeText('axion-noGesture')), 6000);
   report('page', 'loaded; secure=' + isSecureContext + ' focus=' + document.hasFocus());
