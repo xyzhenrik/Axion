@@ -34,14 +34,22 @@ struct StartPageEditor: View {
                         ForEach(StartWallpaper.all) { wallpaper in
                             tile(.builtIn(wallpaper), title: StartWallpaperTitle.text(wallpaper, t))
                         }
-                        ForEach(Array(store.customFiles.enumerated()), id: \.element) { index, name in
-                            tile(.custom(name), title: t("Background {n}").replacingOccurrences(of: "{n}", with: String(index + 1)))
+                        // Keyed by the file (not the position): removing one animates only that tile
+                        // out while the others slide into the gap.
+                        ForEach(store.customFiles, id: \.self) { name in
+                            tile(.custom(name), title: customTitle(name))
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                                 .contextMenu {
-                                    Button(t("Remove background"), role: .destructive) { store.removeCustom(name) }
+                                    Button(t("Remove background"), role: .destructive) {
+                                        withAnimation(.smooth(duration: 0.3)) { store.removeCustom(name) }
+                                    }
                                 }
                         }
                     }
                     .padding(.vertical, 4)
+                    // The grid's own size follows its rows instead of the Form row jumping
+                    // around it: only the tiles move.
+                    .animation(.smooth(duration: 0.3), value: store.customFiles)
                     importButton
                 }
                 Section(t("Start Page")) {
@@ -66,6 +74,7 @@ struct StartPageEditor: View {
                 }
             }
             .formStyle(.grouped)
+            .controlAccent()
             .navigationTitle(t("Customize Start Page"))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -107,6 +116,12 @@ struct StartPageEditor: View {
     /// The row's label from the core's schema (English there, translated here).
     private func label(_ key: String) -> String {
         schema?.entries.first(where: { $0.key == key }).map { t($0.label) } ?? key
+    }
+
+    /// "Background 2": the file's place in the list.
+    private func customTitle(_ name: String) -> String {
+        let index = store.customFiles.firstIndex(of: name) ?? 0
+        return t("Background {n}").replacingOccurrences(of: "{n}", with: String(index + 1))
     }
 
     private var selected: WallpaperChoice? {

@@ -394,6 +394,7 @@
                 }
             }
             .pickerStyle(.segmented)
+            .controlAccent()
             .labelsHidden()
             .fixedSize()
         }

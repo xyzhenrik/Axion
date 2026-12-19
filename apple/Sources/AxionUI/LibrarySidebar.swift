@@ -428,7 +428,7 @@ private struct TabRow: View {
                     .help(closeLabel)
                     .accessibilityLabel(closeLabel)
                 } else if isLoading {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().controlSize(.mini).controlAccent()
                 } else if isStartPage {
                     Image(systemName: "star")
                         .font(.system(size: 13))

@@ -26,6 +26,7 @@ public struct FindBar: View {
                 Image(systemName: "textformat")
             }
             .toggleStyle(.button)
+            .controlAccent()
             .buttonStyle(.plain)
             .help(t("Match Case"))
             .onChange(of: tools.caseSensitive) { tools.findTextChanged() }

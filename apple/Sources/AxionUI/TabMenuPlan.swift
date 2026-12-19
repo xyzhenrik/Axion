@@ -78,8 +78,15 @@ public struct AddressMenuPlan: Equatable, Sendable {
 
     public static func make(pasteboardText: String?, pageURL: URL?) -> AddressMenuPlan {
         let text = pasteboardText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return make(hasPasteboardText: !text.isEmpty, pageURL: pageURL)
+    }
+
+    /// The same without reading the pasteboard: on iOS reading it shows the system's "Allow
+    /// Paste" prompt, so the menu only asks whether it holds text (`UIPasteboard.hasStrings`
+    /// does not prompt) and the text is read when the user taps Paste and Go.
+    public static func make(hasPasteboardText: Bool, pageURL: URL?) -> AddressMenuPlan {
         let isWeb = pageURL.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
-        return AddressMenuPlan(canPaste: !text.isEmpty, link: isWeb ? pageURL : nil)
+        return AddressMenuPlan(canPaste: hasPasteboardText, link: isWeb ? pageURL : nil)
     }
 }
 

@@ -124,6 +124,9 @@ final class TabMenuPlanTests: XCTestCase {
         XCTAssertTrue(AddressMenuPlan.make(pasteboardText: "swift", pageURL: page).canPaste)
         XCTAssertFalse(AddressMenuPlan.make(pasteboardText: "  \n", pageURL: page).canPaste)
         XCTAssertFalse(AddressMenuPlan.make(pasteboardText: nil, pageURL: page).canPaste)
+        // Without reading the pasteboard (no paste prompt): only whether it holds text.
+        XCTAssertTrue(AddressMenuPlan.make(hasPasteboardText: true, pageURL: page).canPaste)
+        XCTAssertFalse(AddressMenuPlan.make(hasPasteboardText: false, pageURL: page).canPaste)
         XCTAssertEqual(AddressMenuPlan.make(pasteboardText: nil, pageURL: page).link, page)
         XCTAssertNil(AddressMenuPlan.make(pasteboardText: nil, pageURL: nil).link)
         XCTAssertNil(AddressMenuPlan.make(pasteboardText: nil, pageURL: URL(string: "about:blank")).link)

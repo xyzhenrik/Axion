@@ -61,7 +61,7 @@ private struct SyncControls: View {
         let line = SyncStatusText.line(controller.status, now: Date(), t: { t($0) })
         if !line.isEmpty {
             HStack(spacing: 8) {
-                if controller.isRunning { ProgressView().controlSize(.small) }
+                if controller.isRunning { ProgressView().controlSize(.small).controlAccent() }
                 Text(line)
                     .foregroundStyle(controller.status.isProblem ? Color.red : Color.secondary)
             }
