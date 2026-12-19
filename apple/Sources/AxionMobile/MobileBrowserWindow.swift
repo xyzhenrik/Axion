@@ -193,7 +193,6 @@
             }
         }
 
-        @ViewBuilder
         /// Settings (toggles, selections, links) carry the accent; the other sheets stay neutral.
         private func sheetTint(_ which: MobileSheet) -> Color {
             switch which {
@@ -202,6 +201,7 @@
             }
         }
 
+        @ViewBuilder
         private func sheetContent(_ which: MobileSheet, browser: BrowserModel) -> some View {
             switch which {
             case .quickAccess(let panel):
