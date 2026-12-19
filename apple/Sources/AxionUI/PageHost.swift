@@ -135,13 +135,19 @@ private struct PageDialogsOverlay: View {
                 PageDialogsView(center: center)
             }
         }
+        // Fills the page's area: with nothing to show the ZStack has no size, and the overlays
+        // below would sit in the middle of the page instead of at its edges.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Saved logins and "Save Password?": above the keyboard on iOS, at the top on the Mac.
         .overlay(alignment: Self.autofillAlignment) {
             AutofillBar(model: model)
         }
         // The offer to translate a page in another language, and its result.
+        // Only for a page that is shown (not over the start page it was left for).
         .overlay(alignment: .top) {
-            PageTranslationBar(controller: model.translation)
+            if model.selectedTab?.isStartPage == false {
+                PageTranslationBar(controller: model.translation)
+            }
         }
         // The Translation framework's session (it also shows the language data download).
         .pageTranslationSession(model.translation)

@@ -564,7 +564,7 @@ public struct AddressFieldIcons: Equatable, Sendable {
     /// The speaker left of the lock: shown while the tab plays sound or is muted (the
     /// desktop's `tabs.show_audio_indicator` rule, `TabItem.showsSpeaker`).
     public enum Speaker: Equatable, Sendable {
-        /// Sound plays: `speaker.wave.2.fill`, waves animated.
+        /// Sound plays: `speaker.wave.2.fill`, plain (no moving waves).
         case playing
         /// Muted (playing or not): `speaker.slash.fill`.
         case muted
@@ -593,5 +593,21 @@ public struct AddressFieldIcons: Equatable, Sendable {
         return AddressFieldIcons(
             speaker: speaker, showsPlaylistAdd: playlist, playlistAdded: playlist && inPlaylist,
             showsReload: !editing && reloadAvailable)
+    }
+}
+
+/// Where the collapsed field's site name (icon and host) goes: centred in the whole field, and
+/// only moved sideways, or narrowed, as far as the buttons at the ends need.
+public enum AddressLabelPlacement {
+    /// `fieldWidth`: the whole field; `labelWidth`: the label's natural width; `leading` and
+    /// `trailing`: what the ends keep free. Returns the label's left edge and its width.
+    public static func make(
+        fieldWidth: CGFloat, labelWidth: CGFloat, leading: CGFloat, trailing: CGFloat
+    ) -> (x: CGFloat, width: CGFloat) {
+        let available = max(0, fieldWidth - leading - trailing)
+        let width = min(max(0, labelWidth), available)
+        let centred = (fieldWidth - width) / 2
+        let x = min(max(centred, leading), fieldWidth - trailing - width)
+        return (x, width)
     }
 }

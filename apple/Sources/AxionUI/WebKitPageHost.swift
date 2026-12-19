@@ -163,6 +163,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         /// Scrolls the app asked for (`scrollDown()`) count as the user's for a moment.
         private var programmaticScrollUntil = Date.distantPast
         public var onBottomEdgeColor: ((EdgeRGB?) -> Void)?
+        public var onTopEdgeColor: ((EdgeRGB?) -> Void)?
         public var onViewportResize: ((CGFloat) -> Void)?
         public var edgeSampleInterval: TimeInterval = 0.3 {
             didSet { edgeThrottle = UpdateThrottle(interval: edgeSampleInterval) }
@@ -1541,22 +1542,31 @@ extension WebKitPageHost {
             if edgeThrottle.isPlanned == false { edgeTask = nil }
             guard webView.url != nil else {
                 onBottomEdgeColor?(nil)
+                onTopEdgeColor?(nil)
                 return
             }
             webView.evaluateJavaScript(PhoneSurface.sampleScript) { [weak self] result, _ in
                 let raw = result as? String ?? ""
-                MainActor.assumeIsolated { self?.edgeSampled(raw) }
+                MainActor.assumeIsolated { self?.edgeSampled(raw, top: false) }
+            }
+            webView.evaluateJavaScript(PhoneSurface.topSampleScript) { [weak self] result, _ in
+                let raw = result as? String ?? ""
+                MainActor.assumeIsolated { self?.edgeSampled(raw, top: true) }
             }
         }
 
-        private func edgeSampled(_ raw: String) {
+        private func edgeSampled(_ raw: String, top: Bool) {
             let traits = webView.traitCollection
             let sampled = PageEdgeSamples.choose(PageEdgeSamples.parse(raw))
             let color = PageEdgeSamples.resolve(
                 sampled: sampled,
                 underPage: webView.underPageBackgroundColor.flatMap { EdgeRGB(uiColor: $0, traits: traits) },
                 theme: webView.themeColor.flatMap { EdgeRGB(uiColor: $0, traits: traits) })
-            onBottomEdgeColor?(color)
+            if top {
+                onTopEdgeColor?(color)
+            } else {
+                onBottomEdgeColor?(color)
+            }
         }
     }
 

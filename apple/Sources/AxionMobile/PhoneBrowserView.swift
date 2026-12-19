@@ -79,6 +79,7 @@
         var body: some View {
             NavigationStack {
                 ZStack(alignment: .bottom) {
+                    topSurface
                     BrowserPageView(model: browser, bottomBarHeight: barClearance, pageBottomInset: pageInset)
                         // The page's area grows and shrinks with the bar, on its spring.
                         .axionAnimation(.swap, value: pageInset)
@@ -204,6 +205,31 @@
             case .color(let rgb):
                 Color(red: Double(rgb.red) / 255, green: Double(rgb.green) / 255, blue: Double(rgb.blue) / 255)
             }
+        }
+
+        /// The strip behind the status bar: the page's top edge colour (the web view itself starts
+        /// below the status bar), nothing on the start page. Fades like the bottom surface.
+        private var topSurface: some View {
+            let fill = browser.phoneTopFill
+            let color: Color
+            switch fill {
+            case .clear: color = Color.clear
+            case .system: color = Color(uiColor: .systemBackground)
+            case .color(let rgb):
+                color = Color(red: Double(rgb.red) / 255, green: Double(rgb.green) / 255, blue: Double(rgb.blue) / 255)
+            }
+            return Color.clear
+                .frame(height: 1)
+                .background {
+                    Rectangle()
+                        .fill(color)
+                        .ignoresSafeArea(.container, edges: .top)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: browser.addressBar.barScroll.surfaceFade),
+                            value: fill)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .allowsHitTesting(false)
         }
 
         /// Behind the bar, down to the screen's bottom (under the home indicator). A new colour

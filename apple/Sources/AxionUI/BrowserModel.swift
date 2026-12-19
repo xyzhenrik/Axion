@@ -263,6 +263,8 @@ public final class BrowserModel {
     /// The colour at the bottom edge of each tab's page (iPhone): the surface behind the bottom
     /// bar continues it. A tab has none until its page was sampled.
     public private(set) var bottomEdgeColors: [UUID: EdgeRGB] = [:]
+    /// The colour at each page's top edge (the iPhone's strip behind the status bar).
+    public private(set) var topEdgeColors: [UUID: EdgeRGB] = [:]
     /// The scroll rule behind `barsMinimized` (`layout.phone_bar_*`).
     @ObservationIgnored private var scrollTracker = BarScrollTracker()
     /// `tabs.show_audio_indicator` (the desktop's key): tabs show a speaker while they play
@@ -541,6 +543,7 @@ public final class BrowserModel {
         (host as? any PageUIHost)?.tearDown()
         hosts[id] = nil
         bottomEdgeColors[id] = nil
+        topEdgeColors[id] = nil
         if host is any PageToolsHost { tools.forget(tab: id) }
         if host is any PageTranslationHost { translation.forget(tab: id) }
     }
@@ -888,6 +891,7 @@ public final class BrowserModel {
         if let edge = created as? any PageEdgeHost {
             edge.edgeSampleInterval = addressBar.barScroll.surfaceSampleInterval
             edge.onBottomEdgeColor = { [weak self] color in self?.setBottomEdgeColor(color, of: id) }
+            edge.onTopEdgeColor = { [weak self] color in self?.setTopEdgeColor(color, of: id) }
             edge.onViewportResize = { [weak self] offset in
                 // The page's area grew or shrank (the bar minimized): its offset moved by itself.
                 guard let self, self.selectedTabID == id else { return }
@@ -1266,6 +1270,21 @@ public final class BrowserModel {
         bottomEdgeColors[id] = color
     }
 
+    /// A page's top edge was sampled (nil: nothing known any more).
+    func setTopEdgeColor(_ color: EdgeRGB?, of id: UUID) {
+        guard topEdgeColors[id] != color else { return }
+        topEdgeColors[id] = color
+    }
+
+    /// What the strip behind the iPhone's status bar is made of for the shown tab: the page's
+    /// top colour, nothing on the start page (the wallpaper continues).
+    public var phoneTopFill: PhoneSurface.Fill {
+        let tab = selectedTab
+        let hasPage = tab?.page.url != nil && tab?.showsHome == false
+        let color = selectedTabID.flatMap { topEdgeColors[$0] }
+        return PhoneSurface.fill(hasPage: hasPage, color: color)
+    }
+
     /// What the surface behind the iPhone's bottom bar is made of for the shown tab.
     public var phoneSurfaceFill: PhoneSurface.Fill {
         let tab = selectedTab
@@ -1318,6 +1337,7 @@ public final class BrowserModel {
                 hosts[id]?.stopLoading()
                 hosts[id] = nil
                 bottomEdgeColors[id] = nil
+                topEdgeColors[id] = nil
                 dropThumbnail(of: id)
                 demoAudibleTabs.remove(id)
                 tabs[index].page = PageState(isMuted: tabs[index].page.isMuted)

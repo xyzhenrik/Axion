@@ -742,3 +742,36 @@ final class AccentChoiceTests: XCTestCase {
         XCTAssertNil(AccentChoice.color(hex: "#GGGGGG"))
     }
 }
+
+final class AddressLabelPlacementTests: XCTestCase {
+    func testALabelWithRoomStaysCentred() {
+        let place = AddressLabelPlacement.make(fieldWidth: 300, labelWidth: 100, leading: 40, trailing: 70)
+        XCTAssertEqual(place.x, 100)
+        XCTAssertEqual(place.width, 100)
+    }
+
+    func testALabelThatWouldTouchTheRightButtonsMovesLeftByTheOverlapOnly() {
+        // Centred it would span 60...240, the buttons start at 230: 10 points aside.
+        let place = AddressLabelPlacement.make(fieldWidth: 300, labelWidth: 180, leading: 40, trailing: 70)
+        XCTAssertEqual(place.x, 50)
+        XCTAssertEqual(place.width, 180)
+        XCTAssertEqual(place.x + place.width, 230)
+    }
+
+    func testALabelThatWouldTouchTheLockMovesRight() {
+        let place = AddressLabelPlacement.make(fieldWidth: 300, labelWidth: 230, leading: 70, trailing: 20)
+        XCTAssertEqual(place.x, 70)
+        XCTAssertEqual(place.width, 210)
+    }
+
+    func testALabelWiderThanTheRoomIsNarrowed() {
+        let place = AddressLabelPlacement.make(fieldWidth: 200, labelWidth: 500, leading: 40, trailing: 70)
+        XCTAssertEqual(place.x, 40)
+        XCTAssertEqual(place.width, 90)
+    }
+
+    func testNoRoomAtAllGivesAnEmptyLabel() {
+        let place = AddressLabelPlacement.make(fieldWidth: 50, labelWidth: 100, leading: 40, trailing: 70)
+        XCTAssertEqual(place.width, 0)
+    }
+}

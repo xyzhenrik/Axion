@@ -241,7 +241,9 @@
                 instantly { showsHero = true }
                 // One frame with the picture exactly over the page, then it moves.
                 try? await Task.sleep(for: Self.waitStep)
-                withAnimation(.spring(duration: OverviewZoom.openDuration, bounce: 0), completionCriteria: .removed) {
+                // Logically complete: the card (and its selection ring) shows the moment the zoom lands,
+                // not after the spring's imperceptible tail.
+                withAnimation(.spring(duration: OverviewZoom.openDuration, bounce: 0), completionCriteria: .logicallyComplete) {
                     progress = 1
                 } completion: {
                     instantly {

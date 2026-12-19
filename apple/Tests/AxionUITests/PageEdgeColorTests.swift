@@ -96,6 +96,12 @@ final class PageEdgeSamplesTests: XCTestCase {
         XCTAssertTrue(PhoneSurface.sampleScript.contains("elementsFromPoint"))
         XCTAssertTrue(PhoneSurface.sampleScript.contains("[0.1, 0.5, 0.9]"))
     }
+
+    func testTheTopScriptSamplesNearTheTop() {
+        XCTAssertTrue(PhoneSurface.topSampleScript.contains("const y = 1;"))
+        XCTAssertFalse(PhoneSurface.topSampleScript.contains("h - 2"))
+        XCTAssertTrue(PhoneSurface.topSampleScript.contains("elementsFromPoint"))
+    }
 }
 
 final class PhoneSurfaceFillTests: XCTestCase {

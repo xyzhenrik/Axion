@@ -73,8 +73,14 @@ public struct AddressField: View {
     /// The field itself (icons, editor, buttons) and its capsule; `body` adds the events.
     private var chrome: some View {
         HStack(spacing: 6) {
-            if let speaker = icons.speaker { speakerButton(speaker) }
-            leadingIcon
+            if collapsesToHost {
+                // The lock sits far left; the site's icon and name are centred (`centredHost`).
+                leadingIcon
+                if let speaker = icons.speaker { speakerButton(speaker) }
+            } else {
+                if let speaker = icons.speaker { speakerButton(speaker) }
+                leadingIcon
+            }
             ZStack(alignment: .leading) {
                 // While not editing, the address is drawn by `elidedAddress` over the editor,
                 // which stays hit-testable (a tap on the text field itself focuses it; UIKit
@@ -91,7 +97,7 @@ public struct AddressField: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                if showsElidedAddress {
+                if showsElidedAddress && !collapsesToHost {
                     elidedAddress
                 }
             }
@@ -108,7 +114,9 @@ public struct AddressField: View {
                 // The field's own text menu serves while it is edited.
                 if !focused { contextMenuItems }
             }
-            if showsMicrophone {
+            if showsClear {
+                clearButton
+            } else if showsMicrophone {
                 VoiceMicButton(voice: voice) {
                     // The field keeps its focus while listening, so the list stays.
                     focused = true
@@ -134,6 +142,9 @@ public struct AddressField: View {
         }
         .padding(.horizontal, 12)
         .frame(height: height)
+        .overlay {
+            if showsElidedAddress && collapsesToHost { centredHost }
+        }
         .background {
             if style == .filled {
                 Capsule().fill(Color.primary.opacity(0.07))
@@ -231,6 +242,64 @@ public struct AddressField: View {
     /// The microphone: while the field is edited, or while listening.
     private var showsMicrophone: Bool {
         model.addressBar.voiceInput && (focused || voice.state != .idle)
+    }
+
+    /// While the field has text it is edited: the clear button replaces the microphone.
+    private var showsClear: Bool {
+        focused && !model.addressText.isEmpty && voice.state == .idle
+    }
+
+    /// Empties the field and keeps its focus (and the keyboard).
+    private var clearButton: some View {
+        Button {
+            appliedCompletion = nil
+            model.addressText = ""
+            model.addressEdited()
+            focused = true
+        } label: {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: iconSize, weight: iconWeight))
+                .frame(width: 22, height: 22)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .help(t("Clear"))
+        .accessibilityLabel(t("Clear"))
+    }
+
+    /// What the lock, the speaker and the buttons at the right take of the field's width (with
+    /// the field's side padding and a gap), so the centred host never runs under them.
+    private var leadingReserve: CGFloat {
+        let speaker: CGFloat = icons.speaker == nil ? 0 : 30
+        return 12 + 22 + 6 + speaker
+    }
+
+    private var trailingReserve: CGFloat {
+        var width: CGFloat = 12
+        if icons.showsPlaylistAdd { width += 30 }
+        if icons.showsReload { width += 28 }
+        return width
+    }
+
+    /// The site's icon and name, centred in the whole field; it moves aside only as far as the
+    /// buttons at an end need (`AddressLabelPlacement`).
+    private var centredHost: some View {
+        let url = model.selectedTab?.page.url
+        return CentredAddressLayout(leadingReserve: leadingReserve, trailingReserve: trailingReserve) {
+            HStack(spacing: 6) {
+                if url != nil {
+                    FaviconView(url: url, size: 16, isPrivate: model.selectedTab?.isPrivate == true)
+                }
+                Text(collapsedText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        // The touch goes through to the text field below.
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Hands the settings and the language to the voice controller and routes its text.
@@ -387,8 +456,8 @@ public struct AddressField: View {
             reloadAvailable: showsReload && model.canReload)
     }
 
-    /// The speaker of a tab that plays sound: tap to mute or unmute it. The waves run while it
-    /// plays; the symbol swaps with a replace effect between playing and muted.
+    /// The speaker of a tab that plays sound: tap to mute or unmute it. The symbol swaps with a
+    /// replace effect between playing and muted; while it plays it stays plain (no moving waves).
     private func speakerButton(_ speaker: AddressFieldIcons.Speaker) -> some View {
         Button {
             if let id = model.selectedTabID { model.toggleMute(id) }
@@ -396,7 +465,6 @@ public struct AddressField: View {
             Image(systemName: speaker.symbol)
                 .font(.system(size: iconSize, weight: iconWeight))
                 .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers, isActive: speaker == .playing)
                 .frame(width: 24, height: 24)
                 .contentShape(.rect)
         }
@@ -535,6 +603,27 @@ public struct AddressField: View {
     }
 }
 
+/// Centres its one subview in the whole field, moved aside only as far as the reserved ends need.
+struct CentredAddressLayout: Layout {
+    let leadingReserve: CGFloat
+    let trailingReserve: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.first?.sizeThatFits(.unspecified).height ?? 0
+        return CGSize(width: proposal.width ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let label = subviews.first else { return }
+        let natural = label.sizeThatFits(.unspecified).width
+        let place = AddressLabelPlacement.make(
+            fieldWidth: bounds.width, labelWidth: natural, leading: leadingReserve, trailing: trailingReserve)
+        label.place(
+            at: CGPoint(x: bounds.minX + place.x, y: bounds.midY), anchor: .leading,
+            proposal: ProposedViewSize(width: place.width, height: bounds.height))
+    }
+}
+
 /// The microphone button of a text field: tap to speak, tap again to stop. Reusable for any
 /// field (the address field, a start page search field): give it a controller whose `onText`
 /// and `onSubmit` fill and submit that field, and call `voice.toggle()` from `action`.
@@ -618,6 +707,13 @@ public struct SuggestionsPanel: View {
         }
     }
 
+    /// The full-screen list (the iPhone) has big rows for a finger: taller, larger icons and text.
+    private var roomy: Bool { style == .fullScreen }
+    private var rowIcon: CGFloat { roomy ? 28 : 16 }
+    private var rowPadding: CGFloat { roomy ? 13 : 4 }
+    private var rowFont: Font { roomy ? .title3 : .body }
+    private var rowDetailFont: Font { roomy ? .subheadline : .caption }
+
     @ViewBuilder
     private func sections(_ plan: SuggestionPlan) -> some View {
         ForEach(plan.sections) { section in
@@ -691,7 +787,7 @@ public struct SuggestionsPanel: View {
                 Image(systemName: "arrow.up.left")
                     .imageScale(.small)
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 32)
+                    .frame(width: roomy ? 52 : 36, height: roomy ? 48 : 32)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -705,11 +801,11 @@ public struct SuggestionsPanel: View {
             model.switchToTab(tab.id)
         } label: {
             HStack(spacing: 8) {
-                FaviconView(url: URL(string: tab.url), size: 16, isPrivate: model.selectedTab?.isPrivate == true)
+                FaviconView(url: URL(string: tab.url), size: rowIcon, isPrivate: model.selectedTab?.isPrivate == true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(tab.displayTitle).lineLimit(1)
+                    Text(tab.displayTitle).font(rowFont).lineLimit(1)
                     Text(SiteKey.label(of: tab.url))
-                        .font(.caption)
+                        .font(rowDetailFont)
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
@@ -721,7 +817,7 @@ public struct SuggestionsPanel: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.vertical, rowPadding)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -733,12 +829,12 @@ public struct SuggestionsPanel: View {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
                     .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                Text(title).lineLimit(1)
+                    .frame(width: rowIcon, height: rowIcon)
+                Text(title).font(rowFont).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, roomy ? 13 : 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -748,7 +844,7 @@ public struct SuggestionsPanel: View {
     /// the popover it is filled with the accent colour.
     private func siteRow(_ hit: SearchResult, isTopHit: Bool) -> some View {
         let highlighted = isTopHit && style == .popover
-        let iconSize: CGFloat = isTopHit ? 28 : 16
+        let iconSize: CGFloat = isTopHit ? (roomy ? 36 : 28) : rowIcon
         // A visited site is one row: its name, not the address of one of its pages.
         let detail = hit.kind == .history || isTopHit ? SiteKey.label(of: hit.url) : hit.url
         let detailColor = highlighted ? Color.white.opacity(0.8) : Color.secondary
@@ -759,10 +855,10 @@ public struct SuggestionsPanel: View {
                 FaviconView(address: hit.url, size: iconSize)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hit.displayTitle)
-                        .font(isTopHit ? .body.weight(.semibold) : .body)
+                        .font(isTopHit ? rowFont.weight(.semibold) : rowFont)
                         .lineLimit(1)
                     Text(detail)
-                        .font(.caption)
+                        .font(rowDetailFont)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(detailColor)
@@ -770,7 +866,7 @@ public struct SuggestionsPanel: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, isTopHit ? 8 : 4)
+            .padding(.vertical, isTopHit ? (roomy ? 14 : 8) : rowPadding)
             .foregroundStyle(highlighted ? Color.white : Color.primary)
             .background(topHitBackground(highlighted))
             .contentShape(Rectangle())

@@ -82,6 +82,7 @@ public struct PageTranslationBar: View {
             }
             .compactMenu()
             .accessibilityLabel(t("Translate"))
+            closeButton
         }
     }
 

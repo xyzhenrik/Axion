@@ -148,6 +148,12 @@ public enum PhoneSurface {
           return out.join("|");
         })()
         """
+
+    /// The same for the viewport's top edge (one point below it): the colour behind the status
+    /// bar.
+    public static var topSampleScript: String {
+        sampleScript.replacingOccurrences(of: "Math.max(h - 2, 0)", with: "1")
+    }
 }
 
 /// A page host that reports the colour of its bottom edge (the iPhone's surface behind the
@@ -158,6 +164,9 @@ public protocol PageEdgeHost: PageHost {
     var onBottomEdgeColor: ((EdgeRGB?) -> Void)? { get set }
     /// The page's area changed size; the argument is the scroll offset after the change.
     var onViewportResize: ((CGFloat) -> Void)? { get set }
+    /// The page's top edge colour (the iPhone's strip behind the status bar), sampled together
+    /// with the bottom edge (nil: unknown).
+    var onTopEdgeColor: ((EdgeRGB?) -> Void)? { get set }
     /// Seconds between two samples while the page scrolls (`layout.phone_surface_sample_ms`).
     var edgeSampleInterval: TimeInterval { get set }
     /// Samples now.
