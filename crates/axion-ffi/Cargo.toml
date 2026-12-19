@@ -18,6 +18,10 @@ path = "src/bin/uniffi-bindgen.rs"
 axion-config.workspace = true
 axion-i18n.workspace = true
 axion-import.workspace = true
+# Playlist downloads: plain files, HLS and DASH. No `ureq` feature: the apps bring the network
+# (URLSession, through `MediaFetcher`), so no TLS stack is built for the Apple targets.
+axion-media.workspace = true
+axion-mediadl.workspace = true
 # Reader view: the article script and its protocol (WebKit runs the same reader.js).
 axion-reader.workspace = true
 # Page translation: the page script and its protocol, and the language codes (no `net`: the apps

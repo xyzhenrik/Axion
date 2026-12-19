@@ -12,10 +12,16 @@ cbc = { version = "0.1", features = ["alloc", "block-padding"] }
 roxmltree = "0.20"
 thiserror.workspace = true
 tracing.workspace = true
-ureq = "3"
+ureq = { version = "3", optional = true }
 url = "2"
 axion-i18n.workspace = true
 axion-media.workspace = true
+
+[features]
+default = ["ureq"]
+# The built-in HTTP client (rustls, ring). The Apple apps turn it off and hand in a transport
+# that runs on URLSession (`Identity::transport`), so no TLS stack is built for them.
+ureq = ["dep:ureq"]
 
 [lints]
 workspace = true

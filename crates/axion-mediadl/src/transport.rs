@@ -8,6 +8,7 @@
 
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
+#[cfg(feature = "ureq")]
 use std::time::Duration;
 
 /// A response whose body is still to be read.
@@ -37,18 +38,35 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
     fn get(&self, url: &str, headers: &[(String, String)], cancel: &AtomicBool) -> Result<WireReply, String>;
 }
 
+/// What stands in when there is no transport and no built-in client: every request fails.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoTransport;
+
+impl Transport for NoTransport {
+    fn managed(&self) -> bool {
+        false
+    }
+
+    fn get(&self, _: &str, _: &[(String, String)], _: &AtomicBool) -> Result<WireReply, String> {
+        Err("no network transport".into())
+    }
+}
+
 /// The fallback: `ureq`.
+#[cfg(feature = "ureq")]
 #[derive(Clone)]
 pub struct UreqTransport {
     agent: ureq::Agent,
 }
 
+#[cfg(feature = "ureq")]
 impl std::fmt::Debug for UreqTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("UreqTransport")
     }
 }
 
+#[cfg(feature = "ureq")]
 impl Default for UreqTransport {
     fn default() -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -64,6 +82,7 @@ impl Default for UreqTransport {
     }
 }
 
+#[cfg(feature = "ureq")]
 impl Transport for UreqTransport {
     fn managed(&self) -> bool {
         false

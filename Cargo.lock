@@ -998,6 +998,8 @@ dependencies = [
  "axion-config",
  "axion-i18n",
  "axion-import",
+ "axion-media",
+ "axion-mediadl",
  "axion-reader",
  "axion-shields",
  "axion-store",

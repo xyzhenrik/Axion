@@ -23,6 +23,7 @@ mod autofill;
 mod bookmarks;
 mod import;
 mod library;
+mod mediadl;
 mod passwords;
 mod reader;
 mod session;
@@ -38,6 +39,10 @@ pub use autofill::{
 pub use bookmarks::BookmarkImportCounts;
 pub use import::{ImportFamily, ImportResultRecord, ImportSourceRecord, import_scan_sources};
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
+pub use mediadl::{
+    DownloadError, DownloadJob, DownloadOutput, DownloadProgress, FetchError, FetchHead, HeaderPair,
+    MediaCookie, MediaDownload, MediaFetcher, PlaylistDownloadPlan,
+};
 pub use passwords::{
     AddressFields, CardFields, NoteFields, PasswordEntryRecord, PasswordInput, PasswordIssueRecord,
     PasswordSecretRecord, PasswordVault, PasswordsError, VAULT_FILE, VaultItemKind, VaultItemRecord,

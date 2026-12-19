@@ -33,7 +33,7 @@ axion-i18n.workspace = true
 axion-import.workspace = true
 axion-kit = { workspace = true, features = ["accesskit"] }
 axion-media.workspace = true
-axion-mediadl.workspace = true
+axion-mediadl = { workspace = true, features = ["ureq"] }
 axion-net.workspace = true
 axion-reader.workspace = true
 axion-translate = { workspace = true, features = ["net"] }

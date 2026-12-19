@@ -841,6 +841,49 @@ settings, list policy, status lines), `DownloadNotifier.swift` (UserNotification
 - The demo downloads (`--seed-demo`) are CI-only and stay behind that flag; nothing seeds the list
   otherwise.
 
+## Playlist downloads (macOS, iPadOS, iOS)
+
+Playlist videos can be saved for offline use like on the desktop. Code: core `crates/axion-ffi/src/mediadl.rs`
+(over `axion-mediadl`), `AxionKit/MediaDownloads.swift`, `URLSessionMediaFetcher.swift`,
+`PlaylistDownloadLogic.swift` (pure rules), `AxionUI/PlaylistDownloads.swift` (the controller),
+`BrowserModel+PlaylistDownloads.swift`, `QuickAccessView.swift` (the row).
+
+- **Where**: the Playlist row's context menu (long-press) has Download, Cancel Download, Retry Download
+  (a failed one continues from the pieces on disk) and Delete Download (the video stays on the Playlist).
+  The row shows Queued, Preparing, "Downloading 40 %" with a bar, Merging, "Downloaded - 12 MB" or why it
+  failed; a stream that can never be saved (DRM, live, assembled by the page) says so and offers nothing.
+  `playlist.auto_download` (Settings > Media > Playlist, "Download playlist items") downloads a video as soon
+  as it is added.
+- **Storage**: `playlist.directory` (config key), default `<profile>/playlist` inside the app (never the
+  Downloads folder, as on the desktop; no folder grant or picker is involved). The state is the core's
+  `playlist.dl_*` columns (`none`, `queued`, `downloading`, `merging`, `done`, `failed`, `streaming`), the same
+  the desktop writes. A download that was running when the app ended is reset to "not downloaded" at the next
+  launch (downloading again continues). `playlist.keep_downloads_days` and `playlist.remove_watched_downloads`
+  delete old or watched files (the items stay); removing an item deletes its file while
+  `playlist.delete_files_on_remove` is on (default). The absolute path in the database can change when iOS
+  moves the app's container, so a stored path that is gone is looked up by file name in the current folder.
+- **Playing**: a downloaded item plays from its file in the system's player (offline). A `.ts` join is tried
+  first as a probe and falls back to the page when AVFoundation refuses it.
+- **Network**: the core builds no TLS stack for Apple (`axion-mediadl` without its `ureq` feature). Every
+  request goes through the app's `URLSessionMediaFetcher` (a UniFFI foreign trait `MediaFetcher`: `open`,
+  `read`, `close`), one GET per call, redirects not followed (the core follows them so each hop carries the
+  cookies of its own host), body streamed in chunks with back-pressure. Cookies (the web view's store), the
+  page as `Referer` (and the page's own address as the retry after a 401/403), the page's WebKit user agent
+  and `Accept-Language` come from the app; the core builds the browser-like headers.
+- **What is saved**: plain files (mp4, mov, webm, mp3 ...) with resume of a `.part`; HLS (`.m3u8`) and
+  DASH (`.mpd`): best variant under `media.download_max_height`, segments in parallel with retries
+  (`media.download_parallel`, `download_retries`, `download_retry_seconds`), AES-128, init segments, byte
+  ranges. **Without ffmpeg** (an iOS app cannot start programs): fragmented MP4 (CMAF) with one track is saved
+  as `.mp4` and plays; MPEG-TS is saved as `.ts` (AVPlayer often cannot play a bare `.ts`, the page plays it
+  then); a separate audio track is not joined (video only, the row's note says so). DRM and live streams are
+  refused with a reason.
+- **Running**: `run` blocks a thread of its own (a dispatch queue, not the main thread or the Swift pool);
+  progress is polled twice a second (`MediaDownload.progress`), Cancel sets the core's flag and cancels the
+  URLSession tasks. iOS suspends a backgrounded app after a short grace period
+  (`beginBackgroundTask`); the download then stops and has to be started again. There is no Live
+  Activity or notification for Playlist downloads and the rows are not in the Downloads list (they are the
+  Playlist's, as on the desktop).
+
 ## Back to the start page
 
 A tab whose first page was opened from the start page (a tile, the address field, a suggestion;

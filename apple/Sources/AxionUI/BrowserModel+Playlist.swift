@@ -132,6 +132,11 @@ extension BrowserModel {
         if let index = playlist.firstIndex(where: { $0.id == item.id }) {
             playlist[index] = playlist[index].with(playedAt: Date())
         }
+        // A downloaded video plays from its file (offline, no cookies or Referer needed).
+        if let file = downloadedFile(of: item) {
+            playInPlayer(item, url: file, probe: !PlaylistDownloadLogic.playsNatively(file), presents: presents)
+            return false
+        }
         switch MediaRouting.route(mediaURL: item.mediaURL, pageURL: item.pageURL) {
         case .page(let url):
             playInPage(item, url: url)
@@ -323,6 +328,8 @@ extension BrowserModel {
                 playlist[index] = item.with(position: position, watched: watched)
             }
         }
+        // `playlist.remove_watched_downloads`: the file of a video that was watched goes.
+        if watched { playlistDownloads.pruneExpired() }
     }
 
     /// Marks an item watched (it starts over next time) or not watched (from the start).

@@ -330,9 +330,18 @@ impl Profile {
         Ok(lock(&self.store).set_playlist_thumbnail(id, &path.to_string_lossy())?)
     }
 
-    /// Removes a video from the Playlist (an unknown id is not an error).
+    /// Removes a video from the Playlist (an unknown id is not an error). Its downloaded file goes
+    /// too when `playlist.delete_files_on_remove` says so (never a file the user had before).
     pub fn remove_playlist_item(&self, id: i64) -> Result<(), FfiError> {
-        Ok(lock(&self.store).remove_playlist_item(id)?)
+        let delete_file = lock(&self.config).playlist.delete_files_on_remove;
+        let store = lock(&self.store);
+        if delete_file && let Some(item) = store.playlist_item(id)? {
+            let own = item.media_url.as_deref().is_some_and(|u| u.starts_with("file://"));
+            if !own && !item.dl_path.is_empty() {
+                let _ = std::fs::remove_file(&item.dl_path);
+            }
+        }
+        Ok(store.remove_playlist_item(id)?)
     }
 
     /// The Reading List, newest first, at most `limit` pages (only the unread with
