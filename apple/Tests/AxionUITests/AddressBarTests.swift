@@ -62,13 +62,13 @@ final class SuggestionPlanTests: XCTestCase {
         ]
         let plan = SuggestionPlan.make(
             query: "rust", recents: ["rust lang", "swift", "RUST"], hits: hits, history: [], options: options)
-        XCTAssertEqual(plan.sections.map(\.kind), [.topHit, .searchFor, .recentSearches, .bookmarks, .history])
+        XCTAssertEqual(plan.sections.map(\.kind), [.topHit, .searchFor, .recentSearches, .mixed])
         XCTAssertEqual(plan.sections[1].rows, [.search("rust")])
         // The exact repeat (any case) is not offered again; the unrelated one is dropped.
         XCTAssertEqual(plan.sections[2].rows, [.recentSearch("rust lang")])
         XCTAssertEqual(plan.sections[0].rows, [.site(hits[0])])
-        XCTAssertEqual(plan.sections[3].rows, [.site(hits[1])])
-        XCTAssertEqual(plan.sections[4].rows, [.site(hits[2])])
+        // One combined section: the bookmark before the history row on equal scores.
+        XCTAssertEqual(plan.sections[3].rows, [.site(hits[1]), .site(hits[2])])
     }
 
     func testAnAddressHasNoSearchRow() {
@@ -108,6 +108,7 @@ final class AddressBarOptionsTests: XCTestCase {
         XCTAssertEqual(options.searchSuggestionsMax, 5)
         XCTAssertEqual(options.searchSuggestionsDebounceMs, 150)
         XCTAssertTrue(options.suggestTabs)
+        XCTAssertEqual(options.suggestMixedMax, 5)
     }
 
     func testReadsTheKeys() {
@@ -115,6 +116,7 @@ final class AddressBarOptionsTests: XCTestCase {
             "address.recent_searches": .bool(false),
             "address.recent_searches_max": .int(5),
             "address.suggest_per_section": .int(2),
+            "address.suggest_mixed_max": .int(4),
             "address.voice_input": .bool(false),
             "address.search_suggestions": .bool(false),
             "address.search_suggestions_max": .int(2),
@@ -128,6 +130,7 @@ final class AddressBarOptionsTests: XCTestCase {
         XCTAssertFalse(options.recentSearches)
         XCTAssertEqual(options.recentSearchesMax, 5)
         XCTAssertEqual(options.suggestPerSection, 2)
+        XCTAssertEqual(options.suggestMixedMax, 4)
         XCTAssertFalse(options.voiceInput)
         XCTAssertFalse(options.searchSuggestions)
         XCTAssertEqual(options.searchSuggestionsMax, 2)
@@ -574,7 +577,7 @@ final class SiteCollapseTests: XCTestCase {
         ]
         let plan = SuggestionPlan.make(
             query: "mango", recents: [], hits: hits, history: [], options: AddressBarOptions())
-        XCTAssertEqual(plan.sections.map(\.kind), [.topHit, .searchFor, .history])
+        XCTAssertEqual(plan.sections.map(\.kind), [.topHit, .searchFor, .mixed])
         XCTAssertEqual(urls(plan.sections.last), ["https://mango.example/x"])
     }
 

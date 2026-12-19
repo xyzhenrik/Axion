@@ -229,11 +229,16 @@ final class SuggestionOrderTests: XCTestCase {
             query: "rust", recents: ["rust game"], hits: hits, history: [], options: AddressBarOptions(),
             engine: ["rustdesk", "rust"], tabs: [openTab(1)])
         let expected: [SuggestionPlan.Kind] = [
-            .topHit, .searchFor, .recentSearches, .searchSuggestions, .bookmarks, .history, .tabs,
+            .topHit, .searchFor, .recentSearches, .searchSuggestions, .mixed,
         ]
         XCTAssertEqual(plan.sections.map(\.kind), expected)
         // The text itself is "search for it", not a suggestion again.
         XCTAssertEqual(plan.sections[3].rows, [.engineSuggestion("rustdesk")])
+        // One combined section: the open tab first on equal scores, then bookmark, then history.
+        XCTAssertEqual(plan.sections[4].rows.count, 3)
+        XCTAssertEqual(plan.sections[4].rows[1], .site(hits[1]))
+        XCTAssertEqual(plan.sections[4].rows[2], .site(hits[2]))
+        if case .tab? = plan.sections[4].rows.first {} else { XCTFail("the open tab leads on a tie") }
     }
 
     func testTheInlineCompletionsEntryIsTheTopHit() {
@@ -260,7 +265,7 @@ final class SuggestionOrderTests: XCTestCase {
 
     func testCaps() {
         var options = AddressBarOptions()
-        options.suggestPerSection = 2
+        options.suggestMixedMax = 3
         options.searchSuggestionsMax = 3
         let bookmarks = (1...5).map { hit(.bookmark, "https://b\($0).example/") }
         let tabs = (1...4).map { openTab($0) }
@@ -269,9 +274,8 @@ final class SuggestionOrderTests: XCTestCase {
             engine: ["x y 1", "x y 2", "x y 3", "x y 4", "x y 5"], tabs: tabs)
         func rows(_ kind: SuggestionPlan.Kind) -> Int { plan.sections.first { $0.kind == kind }?.rows.count ?? 0 }
         XCTAssertEqual(rows(.searchSuggestions), 3)
-        // The first bookmark is the Top Hit; the rest of the section is capped.
-        XCTAssertEqual(rows(.bookmarks), 2)
-        XCTAssertEqual(rows(.tabs), 2)
+        // The first bookmark is the Top Hit; the combined section (4 bookmarks, 4 tabs) is capped.
+        XCTAssertEqual(rows(.mixed), 3)
     }
 
     func testNoEngineRowsWithoutAnswers() {
@@ -418,9 +422,10 @@ final class SuggestionModelTests: XCTestCase {
         model.newTab(url: URL(string: "https://example.org/")!)
         model.newTab()
         type("serde", into: model)
-        let tabs = model.suggestionPlan.sections.first { $0.kind == .tabs }
-        XCTAssertEqual(tabs?.rows.count, 1)
-        if case .tab(let tab)? = tabs?.rows.first {
+        let mixed = model.suggestionPlan.sections.first { $0.kind == .mixed }
+        let tabRows = (mixed?.rows ?? []).filter { if case .tab = $0 { return true } else { return false } }
+        XCTAssertEqual(tabRows.count, 1)
+        if case .tab(let tab)? = tabRows.first {
             XCTAssertEqual(tab.id, docs)
             model.switchToTab(tab.id)
         } else {

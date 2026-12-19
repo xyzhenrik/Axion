@@ -951,6 +951,7 @@ pub const NOT_ON_MOBILE: &[&str] = &[
 /// Keys without a row of their own that the Apple apps apply (the "All keys" list of their
 /// Advanced pane shows these and no other raw key).
 pub const APPLE_RAW_KEYS: &[&str] = &[
+    "address.suggest_mixed_max",
     "downloads.list_limit",
     "home.background",
     "home.fetch_missing_site_icons",

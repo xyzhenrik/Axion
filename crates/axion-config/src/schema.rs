@@ -2154,6 +2154,9 @@ pub struct Address {
     pub search_suggestions: bool,
     /// The most search engine suggestions listed.
     pub search_suggestions_max: u32,
+    /// Rows of the one combined section of bookmarks, history and open tabs while typing
+    /// (the Apple apps; the desktop keeps `suggest_per_section`).
+    pub suggest_mixed_max: u32,
     /// A suggestion request starts this long after the last keystroke (ms).
     pub search_suggestions_debounce_ms: u32,
     /// Voice search ends after this many seconds of silence once words were heard.
@@ -2182,6 +2185,7 @@ impl Default for Address {
             voice_input: true,
             search_suggestions: true,
             search_suggestions_max: 5,
+            suggest_mixed_max: 5,
             search_suggestions_debounce_ms: 150,
             voice_silence_seconds: 1.5,
             voice_start_timeout_seconds: 6.0,

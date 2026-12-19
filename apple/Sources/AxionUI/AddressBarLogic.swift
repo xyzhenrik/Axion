@@ -23,6 +23,9 @@ public struct AddressBarOptions: Equatable, Sendable {
     /// `address.suggest_per_section`: rows of a suggestion section (the matching recent
     /// searches while typing, the recently visited sites on an empty field).
     public var suggestPerSection = 3
+    /// `address.suggest_mixed_max`: rows of the one combined section (bookmarks, history and
+    /// open tabs, ranked together) while typing.
+    public var suggestMixedMax = 5
     /// `address.suggest_history` and `address.suggest_bookmarks`: whether the list draws from
     /// the visited pages and the bookmarks.
     public var suggestHistory = true
@@ -58,6 +61,7 @@ public struct AddressBarOptions: Equatable, Sendable {
         if let on = value("address.recent_searches")?.boolValue { recentSearches = on }
         if let max = value("address.recent_searches_max")?.intValue { recentSearchesMax = Int(clamping: max) }
         if let rows = value("address.suggest_per_section")?.intValue { suggestPerSection = Int(clamping: rows) }
+        if let rows = value("address.suggest_mixed_max")?.intValue { suggestMixedMax = Int(clamping: rows) }
         if let on = value("address.voice_input")?.boolValue { voiceInput = on }
         if let on = value("address.inline_autocomplete")?.boolValue { inlineAutocomplete = on }
         if let on = value("address.private_suggest_history")?.boolValue { privateSuggestHistory = on }
@@ -87,8 +91,9 @@ public struct AddressBarOptions: Equatable, Sendable {
 ///
 /// An empty field lists the recent searches and the recently visited sites; typed text lists
 /// (as Safari does) the Top Hit (the entry the inline completion chose, else the best hit),
-/// "search for it", the matching recent searches, the search engine's own suggestions, then
-/// Bookmarks, History and the open tabs ("Switch to Tab").
+/// "search for it", the matching recent searches, the search engine's own suggestions, then one
+/// combined section of bookmarks, history and the open tabs ("Switch to Tab"), ranked by
+/// relevance (no separate headers, as in Safari).
 public struct SuggestionPlan: Equatable, Sendable {
     public enum Kind: Hashable, Sendable {
         case recentSearches
@@ -96,9 +101,8 @@ public struct SuggestionPlan: Equatable, Sendable {
         case topHit
         /// What the current search engine suggests for the typed text.
         case searchSuggestions
-        case bookmarks
-        case history
-        case tabs
+        /// Bookmarks, visited pages and open tabs in one list, best match first.
+        case mixed
         case recentlyVisited
     }
 
@@ -215,19 +219,53 @@ public struct SuggestionPlan: Equatable, Sendable {
             let engineCap = max(options.searchSuggestionsMax, 0)
             add(.searchSuggestions, suggested.prefix(engineCap).map(Row.engineSuggestion))
             let rest = hits.filter { $0 != top }
-            add(.bookmarks, rest.filter { $0.kind == .bookmark }.prefix(perSection).map(Row.site))
-            // Visited pages of one site are one row, and not again what the Top Hit already is.
             let topSite = top.flatMap { SiteKey.key(of: $0.url) }
-            let pages = collapsingSites(rest.filter { $0.kind == .history })
-                .filter { topSite == nil || SiteKey.key(of: $0.url) != topSite }
-            add(.history, pages.prefix(perSection).map(Row.site))
-            add(.tabs, tabs.prefix(perSection).map(Row.tab))
+            add(.mixed, mixedRows(rest: rest, tabs: tabs, topSite: topSite, cap: max(options.suggestMixedMax, 1)))
         }
         return SuggestionPlan(sections: sections)
     }
 }
 
 extension SuggestionPlan {
+    /// The combined section: bookmarks, visited pages (one row per site, and not again the Top
+    /// Hit's site) and open tabs, best score first; on a tie open tabs, then bookmarks, then
+    /// history. An open tab replaces the history rows of its site and takes the score of the
+    /// best hit of that site (a tab without a hit scores like the best hit).
+    static func mixedRows(rest: [SearchResult], tabs: [OpenTab], topSite: String?, cap: Int) -> [Row] {
+        struct Candidate {
+            let row: Row
+            let score: Float
+            let priority: Int
+            let order: Int
+        }
+        let tabSites = Set(tabs.compactMap { SiteKey.key(of: $0.url) })
+        let bookmarks = rest.filter { $0.kind == .bookmark }
+        let pages = collapsingSites(rest.filter { $0.kind == .history }).filter {
+            guard let site = SiteKey.key(of: $0.url) else { return true }
+            return site != topSite && !tabSites.contains(site)
+        }
+        let best = rest.map(\.score).max() ?? 0
+        var candidates: [Candidate] = []
+        for tab in tabs {
+            let site = SiteKey.key(of: tab.url)
+            let same = rest.filter { site != nil && SiteKey.key(of: $0.url) == site }
+            let score = same.map(\.score).max() ?? best
+            candidates.append(Candidate(row: .tab(tab), score: score, priority: 0, order: candidates.count))
+        }
+        for hit in bookmarks {
+            candidates.append(Candidate(row: .site(hit), score: hit.score, priority: 1, order: candidates.count))
+        }
+        for hit in pages {
+            candidates.append(Candidate(row: .site(hit), score: hit.score, priority: 2, order: candidates.count))
+        }
+        let ranked = candidates.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.priority != $1.priority { return $0.priority < $1.priority }
+            return $0.order < $1.order
+        }
+        return ranked.prefix(cap).map(\.row)
+    }
+
     /// One entry per site, in the order of the first page of each site (the most recent, or the
     /// best match, comes first). The entry kept is the site's own front page when the list has
     /// it, else the first (most recent) page of the site, so `mangoclient.com` and

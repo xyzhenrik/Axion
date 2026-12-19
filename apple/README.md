@@ -509,10 +509,11 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   lists "Recent Searches" (magnifier, arrow to put one into the field, "Clear All") and "Recently
   Visited" sites; typing lists, in Safari's order: the **Top Hit** (a big row, icon, title and
   site; it is the entry the inline completion chose, else the core's best hit), "Search for ...",
-  the matching recent searches, the **search engine's suggestions**, then Bookmarks, History and
-  **Open Tabs** ("Switch to Tab" rows that select that tab; a private tab lists private tabs only,
-  a normal one its own set). Bookmarks, History and Open Tabs show at most
-  `address.suggest_per_section` rows each (`address.suggest_tabs` turns the tabs off). Site rows
+  the matching recent searches, the **search engine's suggestions**, then ONE combined section
+  (no header, as in Safari) of bookmarks, history and open tabs ranked by the core's score (tabs,
+  then bookmarks first on ties; one row per site; "Switch to Tab" rows select that tab; a private
+  tab lists private tabs only, a normal one its own set), at most `address.suggest_mixed_max` (5)
+  rows (`address.suggest_tabs` turns the tabs off). Site rows
   show the real icon (`FaviconView`); only search rows have a magnifier.
 - **Search engine suggestions** (`SearchSuggestions.swift`; the Linux desktop has none, so the
   keys are new): `address.search_suggestions` (default on), `address.search_suggestions_max`

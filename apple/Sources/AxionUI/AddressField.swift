@@ -626,11 +626,8 @@ public struct SuggestionsPanel: View {
                         .padding(.top, 6)
                 }
             }
-        case .searchFor, .searchSuggestions: EmptyView()
+        case .searchFor, .searchSuggestions, .mixed: EmptyView()
         case .topHit: headerText(t("Top Hit"))
-        case .bookmarks: headerText(t("Bookmarks"))
-        case .history: headerText(t("History"))
-        case .tabs: headerText(t("Open Tabs"))
         case .recentlyVisited: headerText(t("Recently Visited"))
         }
     }

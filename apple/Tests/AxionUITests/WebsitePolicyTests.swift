@@ -213,7 +213,7 @@ final class SuggestionSourcesTests: XCTestCase {
 
     func testBothOnKeepsEverything() {
         let options = AddressBarOptions()
-        XCTAssertEqual(kinds(options, query: "x"), [.topHit, .searchFor, .history], "Safari order: the top hit first")
+        XCTAssertEqual(kinds(options, query: "x"), [.topHit, .searchFor, .mixed], "Safari order: the top hit first")
         XCTAssertEqual(kinds(options, query: ""), [.recentlyVisited])
     }
 
