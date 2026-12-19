@@ -8,6 +8,7 @@ import SwiftUI
 
 /// The system's player for the Playlist: `AVPlayerViewController` on iPhone and iPad (its controls,
 /// Picture in Picture, AirPlay), `AVPlayerView` on the Mac. No controls of Axion's own.
+@MainActor
 struct SystemPlayerView {
     let player: PlaylistPlayer
 
