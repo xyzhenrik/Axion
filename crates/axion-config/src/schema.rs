@@ -4040,6 +4040,11 @@ pub struct Translation {
     pub never_sites: Vec<String>,
     /// Languages (ISO 639-1) that are never offered for translation, besides the target.
     pub known_languages: Vec<String>,
+    /// Languages (ISO 639-1) whose pages are translated by themselves, as soon as the page's
+    /// language is known and the language data is on the device (Apple apps).
+    pub always_languages: Vec<String>,
+    /// The "page translated" bar fades out after this many seconds (0: it stays; Apple apps).
+    pub bar_hide_seconds: u32,
     /// Where the model list comes from (Mozilla Remote Settings).
     pub models_records_url: String,
     /// Where model files are downloaded from.
@@ -4085,6 +4090,8 @@ impl Default for Translation {
             endpoint_api_key: String::new(),
             never_sites: Vec::new(),
             known_languages: Vec::new(),
+            always_languages: Vec::new(),
+            bar_hide_seconds: 4,
             models_records_url: "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections"
                 .to_owned(),
             models_attachments_url: "https://firefox-settings-attachments.cdn.mozilla.net/".to_owned(),

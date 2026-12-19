@@ -167,6 +167,13 @@ public struct TranslationTabState: Equatable, Sendable {
         return next
     }
 
+    /// How long the "translated" bar stays before it fades out; nil when it does not (it is not
+    /// shown as a result, it is already hidden, or `seconds` is 0: it stays).
+    public func barHideDelay(seconds: UInt32) -> TimeInterval? {
+        guard phase == .translated, !barHidden, seconds > 0 else { return nil }
+        return TimeInterval(seconds)
+    }
+
     /// The bar has something to say.
     public var showsBar: Bool {
         switch phase {

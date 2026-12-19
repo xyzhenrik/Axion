@@ -38,7 +38,7 @@ public struct PageTranslationBar: View {
                     .transition(.opacity)
             }
         }
-        .animation(.snappy(duration: 0.2), value: state)
+        .animation(.easeOut(duration: 0.35), value: state)
     }
 
     @ViewBuilder
@@ -154,6 +154,83 @@ struct PageTranslationSiteItems: View {
             }
         }
         Button(t("Never for this site")) { controller.neverForSite() }
+        PageTranslationLanguageItems(controller: controller)
+    }
+}
+
+/// "Always translate <Language>" and "Never translate <Language>" for the shown page's language.
+struct PageTranslationLanguageItems: View {
+    let controller: PageTranslationController
+    @Environment(\.localizer) private var t
+
+    var body: some View {
+        if controller.canChooseLanguage, let name = controller.pageLanguageName {
+            Button {
+                controller.toggleAlwaysForLanguage()
+            } label: {
+                let title = t("Always translate {language}").replacingOccurrences(of: "{language}", with: name)
+                if controller.isAlwaysForLanguage {
+                    Label(title, systemImage: "checkmark")
+                } else {
+                    Text(title)
+                }
+            }
+            Button {
+                controller.toggleNeverForLanguage()
+            } label: {
+                let title = t("Never translate {language}").replacingOccurrences(of: "{language}", with: name)
+                if controller.isNeverForLanguage {
+                    Label(title, systemImage: "checkmark")
+                } else {
+                    Text(title)
+                }
+            }
+        }
+    }
+}
+
+/// The menu of the Mac toolbar item `translate`: Translate Page / Show Original, the language
+/// and site choices and the target language.
+public struct PageTranslationToolbarMenu: View {
+    let controller: PageTranslationController
+    @Environment(\.localizer) private var t
+
+    public init(controller: PageTranslationController) {
+        self.controller = controller
+    }
+
+    public var body: some View {
+        PageTranslationMenuItems(controller: controller)
+        Divider()
+        PageTranslationLanguageItems(controller: controller)
+        Button {
+            controller.toggleAlwaysForSite()
+        } label: {
+            if controller.isAlwaysForSite {
+                Label(t("Always translate on this site"), systemImage: "checkmark")
+            } else {
+                Text(t("Always translate on this site"))
+            }
+        }
+        .disabled(!controller.canToggle)
+        Button(t("Never for this site")) { controller.neverForSite() }
+            .disabled(!controller.hasPage)
+        if !controller.targetChoices.isEmpty {
+            Divider()
+            Menu(t("Translate Into")) {
+                ForEach(controller.targetChoices, id: \.self) { code in
+                    Button {
+                        controller.setTarget(code)
+                    } label: {
+                        if code == controller.targetCode() {
+                            Label(controller.languageName(code), systemImage: "checkmark")
+                        } else {
+                            Text(controller.languageName(code))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
