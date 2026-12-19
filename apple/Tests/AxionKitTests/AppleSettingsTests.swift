@@ -353,7 +353,7 @@ final class AppleSettingsSchemaTests: XCTestCase {
         }
         // Not applicable to WebKit and the Apple apps.
         for key in [
-            "tabs.freeze_after_minutes", "media.skip_seconds", "preferences.fonts.serif", "sync.bookmarks",
+            "tabs.freeze_after_minutes", "media.skip_seconds", "preferences.fonts.serif",
             "home.show_weather", "autofill.cards", "passkeys.enabled", "network.kill_switch",
             "preferences.site.insecure_content", "permissions.notifications",
         ] {

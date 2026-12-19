@@ -215,7 +215,7 @@ public struct ProfileImportBackend: ImportBackend {
     private let profile: AxionProfile
     private let home: URL
 
-    public init(profile: AxionProfile, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public init(profile: AxionProfile, home: URL = URL(fileURLWithPath: NSHomeDirectory())) {
         self.profile = profile
         self.home = home
     }
