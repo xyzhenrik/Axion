@@ -162,9 +162,11 @@ public struct ImportSheet: View {
                         sourceRow(source)
                     }
                 }
-                Section(t("Import")) {
+                Section {
                     Toggle(t("Bookmarks"), isOn: itemBinding(.bookmarks))
                     Toggle(t("History"), isOn: itemBinding(.history))
+                } header: {
+                    Text(t("Import"))
                 } footer: {
                     Text(t("Bookmarks already in Axion are kept as they are. Safari's Reading List comes with the bookmarks."))
                 }
