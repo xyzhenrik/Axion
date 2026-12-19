@@ -79,6 +79,9 @@ public struct BrowserPageView: View {
                 // page slides over it, it moves a little the other way (as a navigation push).
                 StartPage(model: model)
                     .safeAreaPadding(.bottom, bottomBarHeight ?? 0)
+                    // The start page's content (a wide wallpaper, tiles) never makes the page,
+                    // and with it the bars over it, wider than the screen.
+                    .clampedToProposedWidth()
                     .offset(x: pageOffset > 0 && !reduceMotion ? -(1 - fraction) * width * 0.25 : 0)
             }
             if hasPage || sliding, let host = model.selectedHost {
@@ -366,3 +369,28 @@ extension PageHost {
         }
     }
 #endif
+
+
+/// Takes exactly the width it is proposed (when there is one) and offers it to its one subview,
+/// whatever width that subview would like. The extra is clipped, so it can neither widen the
+/// stack around it nor push the views next to it off the screen.
+struct ProposedWidthLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(proposal)
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin, anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+extension View {
+    /// See `ProposedWidthLayout`.
+    func clampedToProposedWidth() -> some View {
+        ProposedWidthLayout { self }.clipped()
+    }
+}

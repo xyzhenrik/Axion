@@ -118,6 +118,33 @@ final class PhoneSurfaceFillTests: XCTestCase {
     }
 }
 
+final class PhoneStatusBarContentTests: XCTestCase {
+    func testALightStripGetsDarkText() {
+        let white = PhoneSurface.Fill.color(EdgeRGB(red: 255, green: 255, blue: 255))
+        let cream = PhoneSurface.Fill.color(EdgeRGB(red: 250, green: 240, blue: 200))
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: white), .dark)
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: cream), .dark)
+    }
+
+    func testADarkStripGetsLightText() {
+        let black = PhoneSurface.Fill.color(EdgeRGB(red: 0, green: 0, blue: 0))
+        let navy = PhoneSurface.Fill.color(EdgeRGB(red: 20, green: 30, blue: 80))
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: black), .light)
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: navy), .light)
+    }
+
+    func testThePureColoursByLuma() {
+        // Green is bright to the eye, blue is dark.
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: .color(EdgeRGB(red: 0, green: 255, blue: 0))), .dark)
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: .color(EdgeRGB(red: 0, green: 0, blue: 255))), .light)
+    }
+
+    func testTheStartPageAlwaysGetsLightTextAndALoadingPageFollowsTheSystem() {
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: .clear), .light)
+        XCTAssertEqual(PhoneSurface.statusBarContent(for: .system), .automatic)
+    }
+}
+
 final class PageEdgeSamplingRateTests: XCTestCase {
     func testScrollingSamplesOnceNowAndThenOncePerInterval() {
         var throttle = UpdateThrottle(interval: 0.3)

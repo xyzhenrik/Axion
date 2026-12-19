@@ -117,6 +117,30 @@ public enum PhoneSurface {
         return .color(color)
     }
 
+    /// What the status bar's text (time, battery) should look like over a top strip.
+    public enum StatusBarContent: Equatable, Sendable {
+        /// The system decides (follows the light or dark appearance).
+        case automatic
+        /// White text, for a dark strip.
+        case light
+        /// Black text, for a light strip.
+        case dark
+    }
+
+    /// Luma above which a strip counts as light and gets dark text.
+    public static let lightStripLuma = 0.5
+
+    /// The status bar text for the strip behind it. The start page's wallpaper has a dark scrim
+    /// under the status bar (and is dimmed), so it always gets light text; a page without a
+    /// colour yet follows the system appearance; a known colour decides by its luma.
+    public static func statusBarContent(for fill: Fill) -> StatusBarContent {
+        switch fill {
+        case .clear: return .light
+        case .system: return .automatic
+        case .color(let rgb): return rgb.luma > lightStripLuma ? .dark : .light
+        }
+    }
+
     /// The page's JavaScript: the colour of the first opaque background under three points just
     /// above the viewport's bottom, walking up the elements at each point. One string, see
     /// `PageEdgeSamples.parse`.

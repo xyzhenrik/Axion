@@ -81,6 +81,8 @@
                 ZStack(alignment: .bottom) {
                     topSurface
                     BrowserPageView(model: browser, bottomBarHeight: barClearance, pageBottomInset: pageInset)
+                        // Whatever the page layers want, the stack (and the bar in it) stays screen-wide.
+                        .frame(maxWidth: .infinity)
                         // The page's area grows and shrinks with the bar, on its spring.
                         .axionAnimation(.swap, value: pageInset)
                         // The tab overview's zoom starts from (and ends on) this area.
@@ -115,6 +117,10 @@
                     }
                 }
                 .toolbarVisibility(.hidden, for: .navigationBar)
+                // Time and battery stay readable on the top strip's colour.
+                .background {
+                    StatusBarStyleHook(content: PhoneSurface.statusBarContent(for: browser.phoneTopFill))
+                }
                 .onChange(of: browser.isEditingAddress) {
                     if browser.isEditingAddress { browser.expandBars() }
                 }
@@ -673,4 +679,90 @@
             }
         }
     }
+
+
+    /// Sets the status bar's text colour for this window (the system picks it for the app's one
+    /// appearance, but the top strip takes the page's colour, which can be the other one).
+    /// `.preferredColorScheme` would flip the whole UI, so this changes only the root view
+    /// controller's `preferredStatusBarStyle`: that controller belongs to SwiftUI (a UIHostingController
+    /// the app cannot subclass), so it gets a runtime subclass (as KVO does) with that one override;
+    /// without a value set it asks the original implementation.
+    struct StatusBarStyleHook: UIViewControllerRepresentable {
+        let content: PhoneSurface.StatusBarContent
+
+        func makeUIViewController(context: Context) -> HookController {
+            HookController()
+        }
+
+        func updateUIViewController(_ controller: HookController, context: Context) {
+            controller.content = content
+        }
+
+        final class HookController: UIViewController {
+            var content: PhoneSurface.StatusBarContent = .automatic {
+                didSet { apply() }
+            }
+
+            override func viewDidAppear(_ animated: Bool) {
+                super.viewDidAppear(animated)
+                apply()
+            }
+
+            override func didMove(toParent parent: UIViewController?) {
+                super.didMove(toParent: parent)
+                apply()
+            }
+
+            private func apply() {
+                guard let root = view.window?.rootViewController else { return }
+                StatusBarStyleOverride.set(content, on: root)
+            }
+        }
+    }
+
+    @MainActor
+    enum StatusBarStyleOverride {
+        private static let prefix = "AxionStatusBar_"
+
+        static func set(_ content: PhoneSurface.StatusBarContent, on root: UIViewController) {
+            install(on: root)
+            objc_setAssociatedObject(root, &styleKey, styleValue(content), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            root.setNeedsStatusBarAppearanceUpdate()
+        }
+
+        /// The UIKit style for a content (nil: no override, the original answer).
+        static func styleValue(_ content: PhoneSurface.StatusBarContent) -> NSNumber? {
+            switch content {
+            case .automatic: nil
+            case .light: NSNumber(value: UIStatusBarStyle.lightContent.rawValue)
+            case .dark: NSNumber(value: UIStatusBarStyle.darkContent.rawValue)
+            }
+        }
+
+        private static func install(on root: UIViewController) {
+            let base: AnyClass = type(of: root)
+            let baseName = NSStringFromClass(base)
+            if baseName.hasPrefix(prefix) { return }
+            let name = prefix + baseName
+            if let existing = NSClassFromString(name) {
+                object_setClass(root, existing)
+                return
+            }
+            guard let sub = objc_allocateClassPair(base, name, 0) else { return }
+            let selector = #selector(getter: UIViewController.preferredStatusBarStyle)
+            let original = class_getMethodImplementation(base, selector)
+            typealias Original = @convention(c) (AnyObject, Selector) -> Int
+            let block: @convention(block) (AnyObject) -> Int = { object in
+                if let value = objc_getAssociatedObject(object, &styleKey) as? NSNumber { return value.intValue }
+                guard let original else { return UIStatusBarStyle.default.rawValue }
+                return unsafeBitCast(original, to: Original.self)(object, selector)
+            }
+            class_addMethod(sub, selector, imp_implementationWithBlock(block), "q@:")
+            objc_registerClassPair(sub)
+            object_setClass(root, sub)
+        }
+    }
+
+    /// The key of the style stored on the root view controller.
+    nonisolated(unsafe) private var styleKey: UInt8 = 0
 #endif
