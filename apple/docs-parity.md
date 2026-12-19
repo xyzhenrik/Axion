@@ -265,7 +265,7 @@ rule list, so a change reloads the page.
 | `passwords.offer_to_save`, `passwords.autofill`, `autofill.*`, `passkeys.*` | no page AutoFill on Apple yet; passkeys are the system's |
 | `permissions.screen_sharing`, `notifications`, `clipboard`, `other`, `preferences.site.insecure_content` | WKWebView has no screen sharing or web notifications; WebKit asks for the clipboard itself and always blocks insecure active content |
 | `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (volume, downloads, quick action), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing sidebar card and video downloader are desktop features (Playlist playback itself works, see the next row) |
-| `playlist.resume_playback`, `playlist.autoadvance`, `playlist.watched_fraction`, `playlist.position_save_seconds`, `playlist.min_resume_seconds`, `playlist.resume_rewind_seconds`, `playlist.load_timeout_seconds` | yes: the Playlist plays in the system's player (AVKit) or the page's own player, see README "Playlist playback" |
+| `playlist.resume_playback`, `playlist.autoadvance`, `playlist.watched_fraction`, `playlist.position_save_seconds`, `playlist.min_resume_seconds`, `playlist.resume_rewind_seconds`, `playlist.load_timeout_seconds`, `playlist.sort`, `playlist.continue_on_top`, `playlist.thumbnail_wait_seconds`, `playlist.thumbnail_max_px` | yes: the Playlist plays in the system's player (AVKit) or the page's own player, is ordered and given its thumbnails like the desktop's, see README "Playlist playback" (`sort` and `continue_on_top` have Settings rows on Apple too) |
 | `address.suggest_downloads` | the Apple list has no such section |
 | `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
 | `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |
@@ -435,8 +435,9 @@ Everything the Linux and Windows browser has that the Mac app does not yet, with
    fullscreen, system PiP button). Done for the Playlist: media files and streams play in the
    system's player (`AVPlayerViewController` / `AVPlayerView`, PiP, AirPlay, background audio, Now
    Playing and remote commands), pages play in a tab with queue advance (README "Playlist
-   playback"); not done: thumbnails for Apple-added items, the `media.*` keys (skip, speed, captions),
-   Playlist downloads, repeat / shuffle are per window and not saved.
+   playback"); thumbnails of added items, sort and continue-watching follow the desktop; repeat /
+   shuffle are per window and not saved on the desktop either. Not done: the `media.*` keys (skip,
+   speed, captions), Playlist downloads, the video-frame fallback for a thumbnail.
 4. **Sync** (`axion-sync`): done on the Mac (`crates/axion-ffi/src/sync.rs` `SyncEngine`,
    `AxionKit/AxionSync.swift`, `AxionUI/SyncController.swift`, `SyncViews.swift`). Settings > Account >
    Sync: choose a folder (any folder, also iCloud Drive, Syncthing, a USB drive; the same folder can be

@@ -343,27 +343,39 @@ public struct QuickAccessView: View {
         }
     }
 
-    /// The row's picture: the thumbnail the core keeps when there is one, else the state's glyph
-    /// (playing now, watched, not yet).
-    @ViewBuilder
+    /// The row's picture: the thumbnail the core keeps (fetched when the video was added), else the
+    /// site's own icon (never a stand-in symbol). A speaker marks the video that plays now, a
+    /// checkmark one that was watched.
     private func playlistGlyph(_ video: PlaylistItem) -> some View {
-        if model.playlistPlayingItemID == video.id {
-            Image(systemName: "speaker.wave.2.fill")
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 18)
-        } else if !video.thumbnailPath.isEmpty, let picture = PlatformImage(contentsOfFile: video.thumbnailPath) {
-            #if os(macOS)
-                Image(nsImage: picture).resizable().scaledToFill()
-                    .frame(width: 48, height: 28).clipShape(.rect(cornerRadius: 4))
-            #else
-                Image(uiImage: picture).resizable().scaledToFill()
-                    .frame(width: 48, height: 28).clipShape(.rect(cornerRadius: 4))
-            #endif
-        } else {
-            Image(systemName: video.watched ? "checkmark.circle" : "play.rectangle")
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if !video.thumbnailPath.isEmpty, let picture = PlatformImage(contentsOfFile: video.thumbnailPath) {
+                    Image(platformImage: picture).resizable().scaledToFill()
+                } else {
+                    FaviconView(address: video.pageURL, size: 22)
+                }
+            }
+            .frame(width: 48, height: 28)
+            .background(.quaternary)
+            .clipShape(.rect(cornerRadius: 4))
+            if model.playlistPlayingItemID == video.id {
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white)
+                    .padding(3)
+                    .background(Color.accentColor, in: .circle)
+                    .offset(x: 3, y: 3)
+            } else if video.watched {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(3)
+                    .background(Color.secondary, in: .circle)
+                    .offset(x: 3, y: 3)
+            }
         }
+        .frame(width: 48, height: 28)
+        .accessibilityHidden(true)
     }
 
     /// "12:05 - www.example.org": the length when known, then the page's host.

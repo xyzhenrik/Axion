@@ -65,6 +65,7 @@ final class MacWindows {
             settings.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
         model.applyAddressBarSettings { settings.value($0) }
         model.applyPlaylistSettings { settings.value($0) }
+        model.onPlaylistBecameManual = { [weak settings] in settings?.set("playlist.sort", .string("manual")) }
         model.loadRecentSearches()
         if let template = settings.value("general.search_url")?.stringValue, !template.isEmpty {
             model.searchTemplate = template

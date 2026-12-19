@@ -196,6 +196,13 @@ public final class AxionProfile: @unchecked Sendable {
         try core { try profile.setPlaylistProgress(id: id, position: position, watched: watched) }
     }
 
+    /// Keeps `image` (an encoded picture) as an item's thumbnail: the core scales it to
+    /// `playlist.thumbnail_max_px` and stores it as the desktop does. Throws for a picture that
+    /// cannot be read.
+    public func setPlaylistThumbnail(id: Int64, image: Data) throws {
+        try core { try profile.setPlaylistThumbnail(id: id, image: image) }
+    }
+
     /// Records that playback of a video started now (it is the one to continue watching).
     public func markPlaylistPlayed(id: Int64) throws {
         try core { try profile.markPlaylistPlayed(id: id) }

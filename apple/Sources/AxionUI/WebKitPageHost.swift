@@ -881,6 +881,40 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         }
     }
 
+    /// The page's main video as it is right now (the longest one over every frame, marked final):
+    /// asked before the tab closes, so the position is saved. nil: the page has none.
+    public func currentVideoReport(completion: @escaping @MainActor (PageVideoReport?) -> Void) {
+        let frames = Array(mediaFrames.values)
+        guard !frames.isEmpty else {
+            completion(nil)
+            return
+        }
+        var pending = frames.count
+        var best: PageVideoReport?
+        for frame in frames {
+            webView.evaluateJavaScript(
+                "window.__axionMedia ? window.__axionMedia.snapshot() : null", in: frame, in: mediaWorld
+            ) { result in
+                MainActor.assumeIsolated {
+                    if case .success(let value) = result, var report = PageVideoReport.parse(value) {
+                        report.isFinal = true
+                        if report.duration > (best?.duration ?? 0) { best = report }
+                    }
+                    pending -= 1
+                    if pending == 0 { completion(best) }
+                }
+            }
+        }
+    }
+
+    /// The pictures the page offers for itself (`og:image`, `twitter:image`), absolute addresses.
+    public func pageImages(completion: @escaping @MainActor ([String]) -> Void) {
+        webView.evaluateJavaScript(PlaylistThumbnailSource.pageImagesScript) { result, _ in
+            let images = PlaylistThumbnailSource.parsePageImages(result)
+            MainActor.assumeIsolated { completion(images) }
+        }
+    }
+
     /// Moves the page's longest video or audio to `seconds` (resuming a Playlist item).
     public func seekMedia(to seconds: TimeInterval) {
         guard seconds.isFinite, seconds >= 0 else { return }
@@ -1022,15 +1056,29 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
           for (const type of ['loadedmetadata', 'durationchange', 'pause', 'ended', 'timeupdate']) {
             document.addEventListener(type, onVideoEvent, true);
           }
-          const seek = (seconds) => {
+          const mainVideo = () => {
             let best = null;
             for (const m of mediaElements()) {
               if (isFinite(m.duration) && m.duration > 0 && (!best || m.duration > best.duration)) { best = m; }
             }
+            return best;
+          };
+          const seek = (seconds) => {
+            const best = mainVideo();
             if (best) { best.currentTime = Math.max(0, Math.min(seconds, best.duration - 1)); }
+          };
+          const snapshot = () => {
+            const m = mainVideo();
+            if (!m) { return null; }
+            return {
+              src: m.currentSrc || m.src || '', currentTime: m.currentTime, duration: m.duration, ended: m.ended
+            };
           };
           window.addEventListener('pagehide', () => {
             audible = false;
+            // The page is left: the video's last position, for the Playlist.
+            const last = reportVideo ? snapshot() : null;
+            if (last) { post({token: token, video: Object.assign(last, {ended: false, final: true})}); }
             post({token: token, gone: true});
           });
           window.addEventListener('pageshow', (event) => {
@@ -1039,7 +1087,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
           // Elements that were ready before the script saw their events.
           window.addEventListener('load', () => { setTimeout(schedule, 500); });
           window.__axionMedia = {
-            setMuted: setMuted, seek: seek, setReportVideo: (flag) => { reportVideo = flag; }
+            setMuted: setMuted, seek: seek, snapshot: snapshot, setReportVideo: (flag) => { reportVideo = flag; }
           };
           post({token: token, hello: true});
           if (muted) { setMuted(true); }

@@ -116,6 +116,8 @@ struct AxionMacApp: App {
             settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
         // `playlist.*`: resume, autoadvance and the position rules of the Playlist's player.
         model.applyPlaylistSettings { settingsModel.value($0) }
+        // Arranging the Playlist by hand switches `playlist.sort` to Custom Order.
+        model.onPlaylistBecameManual = { [weak settingsModel] in settingsModel?.set("playlist.sort", .string("manual")) }
         // A saved change reaches the rest of the app at once.
         settingsModel.onChange = { [weak model, weak settingsModel] in
             guard let model, let settingsModel else { return }

@@ -78,7 +78,8 @@ final class PlaylistPlaybackTests: XCTestCase {
         XCTAssertEqual(queue.following(ended: true), 2)
         queue.play(3)
         XCTAssertNil(queue.following(ended: true), "the list ends")
-        XCTAssertFalse(queue.hasNext)
+        XCTAssertEqual(queue.following(ended: false), 1, "a manual Next wraps around at the end (the desktop's Next)")
+        XCTAssertTrue(queue.hasNext)
         XCTAssertEqual(queue.preceding(), 2)
         queue.play(1)
         XCTAssertEqual(queue.preceding(), 1, "before the first it is the first again")
@@ -91,9 +92,28 @@ final class PlaylistPlaybackTests: XCTestCase {
         XCTAssertEqual(queue.following(ended: true), 1)
         queue.repeatMode = .one
         XCTAssertEqual(queue.following(ended: true), 3, "the ending video plays again")
-        XCTAssertNil(queue.following(ended: false), "Next moves on, and this is the last")
+        queue.play(2)
+        XCTAssertEqual(queue.following(ended: false), 3, "Next moves on even with Repeat One (the desktop does)")
+        queue.play(3)
+        XCTAssertEqual(queue.following(ended: false), 1, "and wraps at the end")
+        queue.repeatMode = .off
+        XCTAssertNil(queue.following(ended: true), "Repeat Off ends after the last video")
+        XCTAssertEqual(queue.following(ended: false), 1)
         queue.play(1)
         XCTAssertEqual(queue.following(ended: false), 2)
+    }
+
+    func testShuffleAlsoPicksThePreviousVideoAtRandom() {
+        let queue = PlaylistQueue(ids: [1, 2, 3, 4], current: 3, shuffle: true)
+        for random in UInt64(0)..<20 {
+            let previous = queue.preceding(random: random)
+            XCTAssertNotNil(previous)
+            XCTAssertNotEqual(previous, 3)
+        }
+        XCTAssertTrue(queue.hasPrevious)
+        let alone = PlaylistQueue(ids: [7], current: 7, shuffle: true)
+        XCTAssertEqual(alone.following(ended: false), 7, "Next on a single video starts it again")
+        XCTAssertEqual(alone.preceding(), 7)
     }
 
     func testShuffleNeverPicksTheCurrentItem() {
@@ -257,5 +277,109 @@ final class PlaylistPlaybackTests: XCTestCase {
         XCTAssertEqual(plain.map(\.name).sorted(), ["a", "b", "g"], "a secure cookie never goes over http")
         let privatePath = PlaybackCookies.relevant(cookies, for: url("https://example.org/private/a.mp4"), now: now)
         XCTAssertTrue(privatePath.contains { $0.name == "d" })
+    }
+
+    // MARK: Order (playlist.sort, playlist.continue_on_top)
+
+    private func dated(
+        _ id: Int64, added: TimeInterval, played: TimeInterval? = nil, position: TimeInterval = 0,
+        watched: Bool = false
+    ) -> PlaylistItem {
+        PlaylistItem(
+            id: id, list: "Playlist", title: "Item \(id)", pageURL: "https://example.org/\(id)", mediaURL: nil,
+            duration: 100, addedAt: Date(timeIntervalSince1970: added), position: position, watched: watched,
+            downloadState: "none", playedAt: played.map { Date(timeIntervalSince1970: $0) })
+    }
+
+    private func order(_ items: [PlaylistItem], sort: PlaylistSort, onTop: Bool) -> [Int64] {
+        var policy = PlaylistPolicy()
+        policy.sort = sort
+        policy.continueOnTop = onTop
+        return PlaylistOrdering.order(items, policy: policy).map(\.id)
+    }
+
+    func testSortingNewestOldestAndCustomOrder() {
+        // Stored (manual) order: 3, 1, 2.
+        let items = [dated(3, added: 30), dated(1, added: 10), dated(2, added: 20)]
+        XCTAssertEqual(order(items, sort: .newest, onTop: false), [3, 2, 1])
+        XCTAssertEqual(order(items, sort: .oldest, onTop: false), [1, 2, 3])
+        XCTAssertEqual(order(items, sort: .manual, onTop: false), [3, 1, 2], "the stored order")
+        // Added in the same second: the later id counts as newer.
+        let same = [dated(1, added: 5), dated(2, added: 5)]
+        XCTAssertEqual(order(same, sort: .newest, onTop: false), [2, 1])
+        XCTAssertEqual(order(same, sort: .oldest, onTop: false), [1, 2])
+    }
+
+    func testTheVideoToContinueWatchingGoesOnTop() {
+        let items = [
+            dated(3, added: 30), dated(2, added: 20, played: 500, position: 40), dated(1, added: 10, played: 900, position: 95),
+        ]
+        // 1 was played last but is finished (95 of 100 seconds): 2 continues.
+        XCTAssertEqual(order(items, sort: .newest, onTop: true), [2, 3, 1])
+        XCTAssertEqual(order(items, sort: .newest, onTop: false), [3, 2, 1], "switched off: only the sort")
+        // The most recently played unfinished one wins.
+        let two = [dated(3, added: 30, played: 100, position: 10), dated(2, added: 20, played: 700, position: 10)]
+        XCTAssertEqual(order(two, sort: .newest, onTop: true), [2, 3])
+        // Watched and reset to the start counts as finished; never played does not count at all.
+        let watched = [dated(2, added: 20), dated(1, added: 10, played: 50, position: 0, watched: true)]
+        XCTAssertEqual(order(watched, sort: .newest, onTop: true), [2, 1])
+        // It stays where it is when it is first already, and it follows the sort below it.
+        XCTAssertEqual(order(items, sort: .oldest, onTop: true), [2, 1, 3])
+    }
+
+    func testPolicyReadsSortAndContinueKeys() {
+        let policy = PlaylistPolicy {
+            switch $0 {
+            case "playlist.sort": return .string("oldest")
+            case "playlist.continue_on_top": return .bool(false)
+            case "playlist.thumbnail_wait_seconds": return .float(3)
+            default: return nil
+            }
+        }
+        XCTAssertEqual(policy.sort, .oldest)
+        XCTAssertFalse(policy.continueOnTop)
+        XCTAssertEqual(policy.thumbnailWaitSeconds, 3)
+        let defaults = PlaylistPolicy { _ in .string("sideways") }
+        XCTAssertEqual(defaults.sort, .newest, "an unknown sort keeps the default")
+        XCTAssertTrue(defaults.continueOnTop)
+        XCTAssertEqual(defaults.thumbnailWaitSeconds, 8)
+    }
+
+    // MARK: Thumbnails and the final position
+
+    func testThumbnailCandidatesAreTheDesktopsOrder() {
+        let page = "https://video.example/watch/1"
+        let urls = PlaylistThumbnailSource.candidates(
+            poster: " /posters/p.jpg ",
+            pageImages: ["https://cdn.example/og.jpg", "https://video.example/posters/p.jpg", "data:image/png;base64,AA", "",
+                "ftp://x/y.png", "//cdn.example/twitter.jpg"],
+            pageURL: page)
+        XCTAssertEqual(
+            urls.map(\.absoluteString),
+            ["https://video.example/posters/p.jpg", "https://cdn.example/og.jpg", "https://cdn.example/twitter.jpg"],
+            "the poster first, relative addresses resolved, no repeats, only http(s)")
+        XCTAssertTrue(PlaylistThumbnailSource.candidates(poster: "", pageImages: [], pageURL: page).isEmpty)
+    }
+
+    func testOnlyPicturesAreAcceptedAsThumbnails() {
+        XCTAssertTrue(PlaylistThumbnailSource.isPicture(status: 200, mimeType: "image/jpeg", byteCount: 5_000))
+        XCTAssertTrue(PlaylistThumbnailSource.isPicture(status: 200, mimeType: nil, byteCount: 5_000))
+        XCTAssertFalse(PlaylistThumbnailSource.isPicture(status: 404, mimeType: "image/jpeg", byteCount: 5_000))
+        XCTAssertFalse(PlaylistThumbnailSource.isPicture(status: 200, mimeType: "text/html; charset=utf-8", byteCount: 5_000))
+        XCTAssertFalse(PlaylistThumbnailSource.isPicture(status: 200, mimeType: "image/png", byteCount: 0))
+        XCTAssertFalse(
+            PlaylistThumbnailSource.isPicture(
+                status: 200, mimeType: "image/png", byteCount: PlaylistThumbnailSource.maxBytes + 1))
+        XCTAssertEqual(PlaylistThumbnailSource.parsePageImages(["https://a/b.jpg", 3, "x"]), ["https://a/b.jpg", "x"])
+        XCTAssertEqual(PlaylistThumbnailSource.parsePageImages(nil), [])
+    }
+
+    func testAFinalReportIsReadFromTheScriptMessage() {
+        let report = PageVideoReport.parse(
+            ["src": "https://e.org/a.mp4", "currentTime": 33.5, "duration": 100.0, "ended": false, "final": true])
+        XCTAssertEqual(report?.isFinal, true)
+        XCTAssertEqual(report?.currentTime, 33.5)
+        let plain = PageVideoReport.parse(["src": "", "currentTime": 1.0, "duration": 100.0])
+        XCTAssertEqual(plain?.isFinal, false)
     }
 }

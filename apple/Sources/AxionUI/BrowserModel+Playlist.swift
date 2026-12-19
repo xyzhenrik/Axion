@@ -31,13 +31,35 @@ public struct PlaylistPageTrack: Equatable, Sendable {
 // The queue (`PlaylistQueue`) and the rules (`PlaylistPolicy`, `MediaRouting`, `PlaylistProgress`)
 // are in AxionKit. The desktop's keys `playlist.resume_playback`, `playlist.autoadvance`,
 // `playlist.watched_fraction`, `playlist.position_save_seconds`, `playlist.min_resume_seconds`,
-// `playlist.resume_rewind_seconds` and `playlist.load_timeout_seconds` apply.
+// `playlist.resume_rewind_seconds`, `playlist.load_timeout_seconds`, `playlist.sort`,
+// `playlist.continue_on_top` and `playlist.thumbnail_wait_seconds` apply. Shuffle and Repeat are
+// per window and not saved, as on the desktop (`Playlist::shuffle` / `repeat` are plain fields).
 extension BrowserModel {
     // MARK: Settings and wiring
 
     /// Reads the `[playlist]` keys through `value`.
     public func applyPlaylistSettings(_ value: (String) -> SchemaValue?) {
+        let before = playlistPolicy
         playlistPolicy = PlaylistPolicy(value)
+        // A new sort or continue-watching rule shows at once.
+        if before.sort != playlistPolicy.sort || before.continueOnTop != playlistPolicy.continueOnTop {
+            reloadPlaylist()
+        }
+    }
+
+    /// Reads the Playlist from the core and puts it in the order the desktop shows it
+    /// (`PlaylistOrdering.order`: the sort, the continue-watching item).
+    func reloadPlaylistOrThrow() throws {
+        guard let profile else { return }
+        playlist = PlaylistOrdering.order(try profile.playlist(), policy: playlistPolicy)
+    }
+
+    func reloadPlaylist() {
+        do {
+            try reloadPlaylistOrThrow()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func wirePlaylistPlayer() {
@@ -86,7 +108,8 @@ extension BrowserModel {
     }
 
     public func playPreviousInPlaylist() {
-        guard let id = playlistQueue.preceding(), let previous = playlist.first(where: { $0.id == id }) else { return }
+        guard let id = playlistQueue.preceding(random: UInt64.random(in: 0...UInt64.max)),
+            let previous = playlist.first(where: { $0.id == id }) else { return }
         startPlaylistItem(previous, presents: playlistPlayer.isPresented || playlistPageTrack != nil)
     }
 
@@ -105,6 +128,10 @@ extension BrowserModel {
     func startPlaylistItem(_ item: PlaylistItem, presents: Bool) -> Bool {
         playlistQueue.play(item.id)
         try? profile?.markPlaylistPlayed(id: item.id)
+        // The video to continue watching: the list shows it on top the next time it is read.
+        if let index = playlist.firstIndex(where: { $0.id == item.id }) {
+            playlist[index] = playlist[index].with(playedAt: Date())
+        }
         switch MediaRouting.route(mediaURL: item.mediaURL, pageURL: item.pageURL) {
         case .page(let url):
             playInPage(item, url: url)
@@ -138,7 +165,7 @@ extension BrowserModel {
 
     /// The account's cookies, for media that needs the site's login (AVPlayer has no access to the
     /// web views' storage).
-    private func playlistCookies() async -> [HTTPCookie] {
+    func playlistCookies() async -> [HTTPCookie] {
         if let provider = playlistCookieProvider { return await provider() }
         return await websiteData.normalStore.httpCookieStore.allCookies()
     }
@@ -186,6 +213,10 @@ extension BrowserModel {
         guard var track = playlistPageTrack, track.tab == tab, !track.ended,
             let item = playlist.first(where: { $0.id == track.item }), report.isVideo(of: item)
         else { return }
+        if report.isFinal {
+            saveFinalPosition(report, of: track)
+            return
+        }
         if !track.seeked {
             track.seeked = true
             playlistPageTrack = track
@@ -204,12 +235,38 @@ extension BrowserModel {
         }
     }
 
+    /// The page of a tracked video is left (its document unloads) or its tab closes: the position
+    /// it had then is saved, so the last seconds before leaving are not lost. Nothing is saved
+    /// before the video has reported itself once (the start must not overwrite the saved position).
+    func saveFinalPosition(_ report: PageVideoReport, of track: PlaylistPageTrack) {
+        guard track.seeked, !track.ended else { return }
+        let result = PlaylistProgress.progress(
+            time: report.currentTime, duration: report.duration, policy: playlistPolicy)
+        savePlaylistProgress(id: track.item, position: result.position, watched: result.watched)
+    }
+
+    /// The tracked tab closes: ask its page for the video's position right now, save it, and stop
+    /// following the tab.
+    func savePlaylistPositionBeforeClosing(_ tab: UUID) {
+        guard let track = playlistPageTrack, track.tab == tab else { return }
+        if track.seeked, !track.ended, let web = existingHost(for: tab) as? WebKitPageHost {
+            web.currentVideoReport { [weak self] report in
+                guard let self, let report,
+                    let item = self.playlist.first(where: { $0.id == track.item }), report.isVideo(of: item)
+                else { return }
+                self.saveFinalPosition(report, of: track)
+            }
+        }
+        clearPlaylistPageTrack()
+    }
+
     // MARK: The queue
 
     /// An item ended (in the system's player or a page): the next one starts when
     /// `playlist.autoadvance` is on.
     func playlistItemEnded() {
-        guard playlistPolicy.autoAdvance else { return }
+        // Repeat One plays the video again even with autoadvance off (the desktop does too).
+        guard playlistPolicy.autoAdvance || playlistQueue.repeatMode == .one else { return }
         advancePlaylist(ended: true)
     }
 
@@ -278,8 +335,14 @@ extension BrowserModel {
         guard let profile else { return }
         let ids = PlaylistOrdering.moving(playlist.map(\.id), from: offsets, to: destination)
         do {
+            // Arranging by hand: what is shown now becomes the stored order, and the sort turns
+            // to Custom Order (the desktop does the same).
             try profile.setPlaylistOrder(ids)
-            playlist = try profile.playlist()
+            if playlistPolicy.sort != .manual {
+                playlistPolicy.sort = .manual
+                onPlaylistBecameManual?()
+            }
+            try reloadPlaylistOrThrow()
         } catch {
             errorMessage = error.localizedDescription
         }

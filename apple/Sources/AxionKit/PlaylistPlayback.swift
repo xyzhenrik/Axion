@@ -8,6 +8,12 @@ import Foundation
 
 /// The `[playlist]` settings playback follows (the desktop's keys and defaults).
 public struct PlaylistPolicy: Equatable, Sendable {
+    /// `playlist.sort`: how the list is ordered (below the continue-watching item).
+    public var sort = PlaylistSort.newest
+    /// `playlist.continue_on_top`: the most recently played unfinished video stays on top.
+    public var continueOnTop = true
+    /// `playlist.thumbnail_wait_seconds`: how long a thumbnail download may take before it is given up on.
+    public var thumbnailWaitSeconds = 8.0
     /// `playlist.resume_playback`: start where the video was left off.
     public var resumePlayback = true
     /// `playlist.autoadvance`: when a video ends, the next one starts.
@@ -28,6 +34,9 @@ public struct PlaylistPolicy: Equatable, Sendable {
 
     /// Reads the keys through `value` (a missing or mistyped one keeps its default).
     public init(_ value: (String) -> SchemaValue?) {
+        sort = value("playlist.sort")?.stringValue.flatMap(PlaylistSort.init(rawValue:)) ?? sort
+        continueOnTop = value("playlist.continue_on_top")?.boolValue ?? continueOnTop
+        thumbnailWaitSeconds = value("playlist.thumbnail_wait_seconds")?.doubleValue ?? thumbnailWaitSeconds
         resumePlayback = value("playlist.resume_playback")?.boolValue ?? resumePlayback
         autoAdvance = value("playlist.autoadvance")?.boolValue ?? autoAdvance
         watchedFraction = value("playlist.watched_fraction")?.doubleValue ?? watchedFraction
@@ -36,6 +45,15 @@ public struct PlaylistPolicy: Equatable, Sendable {
         resumeRewindSeconds = value("playlist.resume_rewind_seconds")?.doubleValue ?? resumeRewindSeconds
         loadTimeoutSeconds = value("playlist.load_timeout_seconds")?.doubleValue ?? loadTimeoutSeconds
     }
+}
+
+/// How the Playlist is ordered (`playlist.sort`; the desktop's menu: Newest First, Oldest First,
+/// Custom Order).
+public enum PlaylistSort: String, CaseIterable, Sendable {
+    case newest
+    case oldest
+    /// The order the user arranged by hand (the core's stored order).
+    case manual
 }
 
 /// Where an item plays.
@@ -135,7 +153,7 @@ public enum PlaylistRepeat: String, CaseIterable, Sendable {
     case off
     /// Start again from the first after the last.
     case all
-    /// The same video again (when one ends; Next still moves on).
+    /// The same video again when one ends (the desktop: a manual Next moves on to the next video).
     case one
 }
 
@@ -183,34 +201,43 @@ public struct PlaylistQueue: Equatable, Sendable {
         }
     }
 
-    /// The item to play after the current one. `ended`: the current one ran to its end (then
-    /// repeat-one plays it again; a manual Next moves on). `random` picks while shuffling. nil:
-    /// the list ends here.
+    /// The item to play after the current one, as the desktop's `step_index` decides. `ended`: the
+    /// current one ran to its end (Repeat One plays it again, and the list ends after the last one
+    /// unless Repeat All wraps). A manual Next (`ended: false`) moves on and wraps around at the
+    /// end, whatever the repeat mode says. Shuffle picks any other one (`random`). nil: the list
+    /// ends here.
     public func following(ended: Bool, random: UInt64 = 0) -> Int64? {
         guard !ids.isEmpty else { return nil }
+        let wraps = !ended || repeatMode == .all
         if let playing = current, let index = currentIndex {
             if ended && repeatMode == .one { return playing }
-            if shuffle && ids.count > 1 {
-                let pick = Int(random % UInt64(ids.count - 1))
-                return ids[pick >= index ? pick + 1 : pick]
-            }
+            if shuffle && ids.count > 1 { return ids[otherIndex(than: index, random: random)] }
             if index + 1 < ids.count { return ids[index + 1] }
-            return repeatMode == .all ? ids[0] : nil
+            return wraps ? ids[0] : nil
         }
         if let place = vacatedIndex {
             if place < ids.count { return ids[place] }
-            return repeatMode == .all ? ids[0] : nil
+            return wraps ? ids[0] : nil
         }
         return ids[0]
     }
 
-    /// The item to play before the current one; before the first it is the first again (it
-    /// starts over).
-    public func preceding() -> Int64? {
+    /// The item to play before the current one (a random other one while shuffling); before the
+    /// first it is the first again (it starts over).
+    public func preceding(random: UInt64 = 0) -> Int64? {
         guard !ids.isEmpty else { return nil }
-        if let index = currentIndex { return ids[max(index - 1, 0)] }
+        if let index = currentIndex {
+            if shuffle && ids.count > 1 { return ids[otherIndex(than: index, random: random)] }
+            return ids[max(index - 1, 0)]
+        }
         if let place = vacatedIndex { return ids[min(max(place - 1, 0), ids.count - 1)] }
         return ids[0]
+    }
+
+    /// An index other than `index` (needs at least two items), picked by `random`.
+    private func otherIndex(than index: Int, random: UInt64) -> Int {
+        let pick = Int(random % UInt64(ids.count - 1))
+        return pick >= index ? pick + 1 : pick
     }
 
     /// Whether a Next exists (the Now Playing card's button is enabled).
@@ -218,7 +245,7 @@ public struct PlaylistQueue: Equatable, Sendable {
     /// Whether a Previous exists.
     public var hasPrevious: Bool {
         guard let index = currentIndex else { return !ids.isEmpty }
-        return index > 0
+        return index > 0 || (shuffle && ids.count > 1)
     }
 }
 
@@ -254,8 +281,35 @@ public enum PlaylistProgress {
     }
 }
 
-/// The order of the list after the user moves rows.
+/// The order of the list: the sort, the continue-watching item, and moving rows by hand.
 public enum PlaylistOrdering {
+    /// The list as the desktop shows it (`order_items`): `policy.sort` for everything, except that
+    /// with `continueOnTop` the most recently played unfinished item (the one to continue
+    /// watching) goes first. `items` arrives in the core's stored (manual) order, which is what
+    /// Custom Order keeps.
+    public static func order(_ items: [PlaylistItem], policy: PlaylistPolicy) -> [PlaylistItem] {
+        var items = items
+        switch policy.sort {
+        case .newest:
+            items.sort { $0.addedAt != $1.addedAt ? $0.addedAt > $1.addedAt : $0.id > $1.id }
+        case .oldest:
+            items.sort { $0.addedAt != $1.addedAt ? $0.addedAt < $1.addedAt : $0.id < $1.id }
+        case .manual:
+            break
+        }
+        if policy.continueOnTop {
+            var top: Int?
+            for (index, item) in items.enumerated() {
+                guard let played = item.playedAt, !PlaylistProgress.isFinished(item, policy: policy) else { continue }
+                // The latest wins; of equal times the later one in the list (the desktop's `max_by_key`).
+                if let current = top, let best = items[current].playedAt, played < best { continue }
+                top = index
+            }
+            if let top, top != 0 { items.insert(items.remove(at: top), at: 0) }
+        }
+        return items
+    }
+
     /// `ids` with the rows at `offsets` moved so they come before the row that was at
     /// `destination` (SwiftUI's `onMove` convention: `destination` counts the original rows, and
     /// `ids.count` means the end).
@@ -282,6 +336,16 @@ extension PlaylistItem {
     }
 }
 
+extension PlaylistItem {
+    /// The same item with the time playback last started changed.
+    public func with(playedAt: Date?) -> PlaylistItem {
+        PlaylistItem(
+            id: id, list: list, title: title, pageURL: pageURL, mediaURL: mediaURL, duration: duration,
+            addedAt: addedAt, position: position, watched: watched, downloadState: downloadState,
+            thumbnailPath: thumbnailPath, playedAt: playedAt)
+    }
+}
+
 /// What the media script reports of a page's main video: its address, where it is, how long it
 /// is, and whether it ended.
 public struct PageVideoReport: Equatable, Sendable {
@@ -289,12 +353,18 @@ public struct PageVideoReport: Equatable, Sendable {
     public var currentTime: TimeInterval
     public var duration: TimeInterval
     public var ended: Bool
+    /// The page is being left (its document unloads, or its tab closes): the video's last
+    /// position, to be saved.
+    public var isFinal: Bool
 
-    public init(src: String, currentTime: TimeInterval, duration: TimeInterval, ended: Bool) {
+    public init(
+        src: String, currentTime: TimeInterval, duration: TimeInterval, ended: Bool, isFinal: Bool = false
+    ) {
         self.src = src
         self.currentTime = currentTime
         self.duration = duration
         self.ended = ended
+        self.isFinal = isFinal
     }
 
     /// Reads a script message body (`{src, currentTime, duration, ended}`); nil when it has no
@@ -306,7 +376,7 @@ public struct PageVideoReport: Equatable, Sendable {
         guard duration.isFinite, duration > 0, time.isFinite else { return nil }
         return PageVideoReport(
             src: (body["src"] as? String) ?? "", currentTime: max(time, 0), duration: duration,
-            ended: body["ended"] as? Bool ?? false)
+            ended: body["ended"] as? Bool ?? false, isFinal: body["final"] as? Bool ?? false)
     }
 
     /// Whether this is the queued item's video and not something else the page plays (an
@@ -338,4 +408,64 @@ public enum PlaybackCookies {
             return true
         }
     }
+}
+
+/// Finding and checking the picture of a new Playlist item (the desktop's `candidates` and
+/// `start_thumbnail`: the page's own picture, fetched with the account's cookies and kept by the
+/// core, which scales it to `playlist.thumbnail_max_px`).
+public enum PlaylistThumbnailSource {
+    /// The most bytes a thumbnail download may have (a bigger response is not a thumbnail).
+    public static let maxBytes = 8_000_000
+
+    /// The addresses to try, best first: the media's own poster, then the pictures the page offers
+    /// (`og:image`, `twitter:image`). Relative ones are resolved against the page; only http(s)
+    /// addresses count; none twice.
+    public static func candidates(poster: String, pageImages: [String], pageURL: String) -> [URL] {
+        let base = URL(string: pageURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        var seen = Set<String>()
+        var urls: [URL] = []
+        for raw in [poster] + pageImages {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, let url = URL(string: text, relativeTo: base)?.absoluteURL,
+                MediaRouting.isWeb(url), seen.insert(url.absoluteString).inserted
+            else { continue }
+            urls.append(url)
+        }
+        return urls
+    }
+
+    /// Whether a response can be a picture: a success status, not a page, not too big, not empty.
+    public static func isPicture(status: Int, mimeType: String?, byteCount: Int) -> Bool {
+        guard (200..<300).contains(status), byteCount > 0, byteCount <= maxBytes else { return false }
+        guard let mime = mimeType?.lowercased() else { return true }
+        return !(mime.hasPrefix("text/") || mime.contains("html") || mime.contains("json") || mime.contains("xml"))
+    }
+
+    /// Reads the page script's answer (an array of addresses) into the strings in it.
+    public static func parsePageImages(_ result: Any?) -> [String] {
+        (result as? [Any])?.compactMap { $0 as? String } ?? []
+    }
+
+    /// The script that lists the pictures a page offers for itself (run in the page; the addresses
+    /// come back absolute).
+    public static let pageImagesScript = """
+        (() => {
+          const out = [];
+          const add = (value) => {
+            if (typeof value !== 'string' || !value.trim()) { return; }
+            try { out.push(new URL(value.trim(), document.baseURI).href); } catch (e) {}
+          };
+          const selectors = [
+            'meta[property="og:image"]', 'meta[property="og:image:url"]',
+            'meta[property="og:image:secure_url"]', 'meta[name="twitter:image"]',
+            'meta[name="twitter:image:src"]', 'link[rel="image_src"]'
+          ];
+          for (const selector of selectors) {
+            document.querySelectorAll(selector).forEach((node) => {
+              add(node.getAttribute('content') || node.getAttribute('href'));
+            });
+          }
+          return out;
+        })()
+        """
 }

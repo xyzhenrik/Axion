@@ -553,7 +553,10 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   on Apple yet (the row shows the core's thumbnail file when an item has one).
 - **Playlist playback** (no player UI of Axion's own, user decision: the system's player plays).
   `BrowserModel+Playlist.swift` owns the queue (`PlaylistQueue` in AxionKit: Play All, Next,
-  Previous, Shuffle, Repeat Off / All / One, a removed item's place is taken by the next), the rules
+  Previous, Shuffle, Repeat Off / All / One, a removed item's place is taken by the next; as on the
+  desktop (`step_index`) Repeat One replays a video only when it ends (even with `playlist.autoadvance`
+  off), a manual Next moves on and wraps around at the end, and Shuffle also picks Previous at random;
+  Shuffle and Repeat are per window and not saved, as on the desktop), the rules
   are in `AxionKit/PlaylistPlayback.swift` (`MediaRouting`, `PlaylistPolicy`, `PlaylistProgress`,
   `PageVideoReport`, `PlaybackCookies`, `PlaylistOrdering`, all tested in `PlaylistPlaybackTests`).
   A row (or Play All, in the shown rows' order) plays by `MediaRouting.route` (extension, then MIME):
@@ -569,8 +572,23 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   not ready after `playlist.load_timeout_seconds` falls back to opening the page. Keys applied:
   `playlist.resume_playback`, `playlist.autoadvance`, `playlist.watched_fraction`,
   `playlist.position_save_seconds`, `playlist.min_resume_seconds`, `playlist.resume_rewind_seconds`,
-  `playlist.load_timeout_seconds` (`playlist.remember_volume` stays hidden: the system player keeps
-  the volume). The position is saved while playing (`setPlaylistProgress`), a finished video starts
+  `playlist.load_timeout_seconds`, `playlist.sort` and `playlist.continue_on_top` (Settings > Media >
+  Playlist: Sort By Newest First / Oldest First / Custom Order, "Continue watching on top"; the
+  rules are the desktop's `order_items`, `PlaylistOrdering.order`: the most recently played
+  unfinished video goes first, it is pulled up when the list is read again, not while it plays;
+  moving rows by hand makes the order Custom, as the desktop's Edit mode does)
+  (`playlist.remember_volume` stays hidden: the system player keeps the volume).
+  **Thumbnails** (`BrowserModel+PlaylistThumbnails.swift`): when an item is added, its picture is
+  downloaded as on the desktop (the video's poster from the media report, else the page's
+  `og:image` / `twitter:image`, tried in that order; with the page as referer and the account's
+  cookies, `playlist.thumbnail_wait_seconds` per try) and the core keeps it
+  (`set_playlist_thumbnail` in `axion-ffi`: decoded, scaled to `playlist.thumbnail_max_px`, a PNG in
+  `<profile>/playlist/thumbs/<id>.png`, the path on the item). A row shows that picture, else the
+  site's icon (`FaviconView`); the playing and watched states are small badges on it. Not done: the
+  desktop's last fallback, a frame of the video.
+  **Final position**: a page-played item saves the video's last position when its document unloads
+  (the media script's `pagehide` report) and when its tab closes (the model asks the page for the
+  video's state first); nothing is saved before the video has reported itself once. The position is saved while playing (`setPlaylistProgress`), a finished video starts
   over, resuming rewinds `resume_rewind_seconds`. Rows: swipe right or the menu marks watched /
   unwatched, drag to reorder (not while a search filters; iPhone and iPad: Edit), the menu has
   Play, Open Page, Remove; the playing row shows a speaker. iOS: `AVAudioSession` `.playback` and

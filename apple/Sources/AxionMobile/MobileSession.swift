@@ -202,6 +202,7 @@
             model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
             model.applyAddressBarSettings { settings.value($0) }
             model.applyPlaylistSettings { settings.value($0) }
+            model.onPlaylistBecameManual = { [weak settings] in settings?.set("playlist.sort", .string("manual")) }
             model.loadRecentSearches()
             browsers.removeAll { $0.model == nil }
             browsers.append(WeakBrowser(model: model))

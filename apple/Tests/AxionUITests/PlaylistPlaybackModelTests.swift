@@ -8,11 +8,16 @@ import XCTest
 private final class PlaylistFakeHost: PageHost {
     let view = PlatformView()
     private(set) var state = PageState()
+    /// The media the page reports once it is loaded (for the Add to Playlist tests).
+    private let media: PageMedia?
+    init(media: PageMedia? = nil) { self.media = media }
     var onChange: ((PageState, _ finished: Bool) -> Void)?
     var onScroll: ((CGFloat) -> Void)?
 
     func load(_ url: URL) {
         state.url = url
+        state.media = media
+        state.medias = media.map { [$0] } ?? []
         onChange?(state, false)
     }
     func goBack() {}
@@ -142,6 +147,10 @@ final class PlaylistPlaybackModelTests: XCTestCase {
 
     func testWatchedFlagsAndReordering() throws {
         let model = try makeModel()
+        // The video played last would be pulled to the top (continue watching); not in this test.
+        model.applyPlaylistSettings { $0 == "playlist.continue_on_top" ? .bool(false) : nil }
+        var becameManual = 0
+        model.onPlaylistBecameManual = { becameManual += 1 }
         let ids = model.playlist.map(\.id)
         model.setPlaylistWatched(model.playlist[1], true)
         XCTAssertTrue(model.playlist[1].watched)
@@ -157,6 +166,8 @@ final class PlaylistPlaybackModelTests: XCTestCase {
         model.movePlaylistItems(from: [2], to: 0)
         XCTAssertEqual(model.playlistQueue.ids, [ids[0], ids[1], ids[2]])
         XCTAssertEqual(model.playlistQueue.current, ids[1])
+        XCTAssertEqual(becameManual, 1, "the first move turned the sort to Custom Order, once")
+        XCTAssertEqual(model.playlistPolicy.sort, .manual)
     }
 
     func testRemovingThePlayingItemStopsFollowingIt() throws {
@@ -181,5 +192,129 @@ final class PlaylistPlaybackModelTests: XCTestCase {
         XCTAssertEqual(model.playlistQueue.repeatMode, .one)
         model.cyclePlaylistRepeat()
         XCTAssertEqual(model.playlistQueue.repeatMode, .off)
+    }
+
+    // MARK: As on the desktop: repeat, sort, thumbnails, final position
+
+    func testNextMovesOnAndWrapsEvenWithRepeatOne() throws {
+        let model = try makeModel()
+        model.cyclePlaylistRepeat()
+        model.cyclePlaylistRepeat()
+        XCTAssertEqual(model.playlistQueue.repeatMode, .one)
+        model.playPlaylistItem(model.playlist[2])
+        XCTAssertEqual(model.selectedTab?.page.url?.absoluteString, first)
+        model.playNextInPlaylist()
+        XCTAssertEqual(model.selectedTab?.page.url?.absoluteString, third, "the last one's Next wraps to the first")
+        model.playNextInPlaylist()
+        XCTAssertEqual(model.selectedTab?.page.url?.absoluteString, second, "Repeat One does not keep Next on the same video")
+    }
+
+    func testRepeatOneReplaysTheEndedVideoEvenWithAutoadvanceOff() throws {
+        let model = try makeModel()
+        model.applyPlaylistSettings { $0 == "playlist.autoadvance" ? .bool(false) : nil }
+        model.cyclePlaylistRepeat()
+        model.cyclePlaylistRepeat()
+        model.playAllPlaylist()
+        let tab = try XCTUnwrap(model.selectedTabID)
+        let item = model.playlist[0].id
+        model.handlePageVideo(report(0), in: tab)
+        model.handlePageVideo(report(100, ended: true), in: tab)
+        XCTAssertEqual(model.playlistPageTrack?.item, item, "the same video is followed again")
+        XCTAssertEqual(model.playlistPageTrack?.ended, false)
+        XCTAssertEqual(model.selectedTab?.page.url?.absoluteString, third)
+    }
+
+    func testTheSortAndContinueWatchingOrderTheList() throws {
+        let model = try makeModel()
+        model.applyPlaylistSettings { $0 == "playlist.sort" ? .string("oldest") : nil }
+        XCTAssertEqual(model.playlist.map(\.title), ["One", "Two", "Three"])
+        // Playing Two makes it the one to continue; the list shows that when it is read again.
+        model.playPlaylistItem(model.playlist[1])
+        XCTAssertEqual(model.playlist.map(\.title), ["One", "Two", "Three"], "the order holds while playing")
+        model.reloadLibrary()
+        XCTAssertEqual(model.playlist.map(\.title), ["Two", "One", "Three"])
+        // Switching the rule off shows the plain sort at once.
+        model.applyPlaylistSettings {
+            switch $0 {
+            case "playlist.sort": return .string("oldest")
+            case "playlist.continue_on_top": return .bool(false)
+            default: return nil
+            }
+        }
+        XCTAssertEqual(model.playlist.map(\.title), ["One", "Two", "Three"])
+        model.applyPlaylistSettings { $0 == "playlist.continue_on_top" ? .bool(false) : nil }
+        XCTAssertEqual(model.playlist.map(\.title), ["Three", "Two", "One"], "newest is the default sort")
+    }
+
+    func testTheLastPositionIsSavedWhenThePageIsLeft() throws {
+        let model = try makeModel()
+        model.playAllPlaylist()
+        let tab = try XCTUnwrap(model.selectedTabID)
+        let id = model.playlist[0].id
+        // Left before the video reported itself: nothing is saved (the saved position stays).
+        model.handlePageVideo(PageVideoReport(src: "", currentTime: 0, duration: 100, ended: false, isFinal: true), in: tab)
+        XCTAssertEqual(model.playlist[0].position, 0)
+        model.handlePageVideo(report(0), in: tab)
+        model.handlePageVideo(report(20), in: tab)
+        model.handlePageVideo(
+            PageVideoReport(src: "", currentTime: 37, duration: 100, ended: false, isFinal: true), in: tab)
+        XCTAssertEqual(model.playlist.first(where: { $0.id == id })?.position, 37)
+        XCTAssertNotNil(model.playlistPageTrack, "leaving a page does not end the queue")
+        // Closing the tab stops following it.
+        model.close(tab)
+        XCTAssertNil(model.playlistPageTrack)
+    }
+
+    /// A 1 x 1 PNG.
+    private static let png = Data(
+        base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+
+    private func emptyModel(media: PageMedia) throws -> BrowserModel {
+        let profile = try AxionProfile(
+            profileDirectory: directory.appendingPathComponent("profile"),
+            configDirectory: directory.appendingPathComponent("config"))
+        let model = BrowserModel(profile: profile, makeHost: { PlaylistFakeHost(media: media) })
+        model.playlistCookieProvider = { [] }
+        return model
+    }
+
+    func testAddingAVideoFetchesItsPosterAndTheCoreKeepsIt() async throws {
+        let poster = "https://cdn.example/poster.png"
+        let model = try emptyModel(media: PageMedia(src: "https://cdn.example/v.mp4", duration: 60, poster: poster))
+        var asked: [(url: URL, referer: URL?)] = []
+        model.playlistImageFetcher = { url, referer, _ in
+            asked.append((url, referer))
+            return Self.png
+        }
+        model.newTab(url: URL(string: first)!)
+        XCTAssertTrue(model.canAddSelectedToPlaylist)
+        model.addSelectedToPlaylist()
+        XCTAssertEqual(model.playlist.count, 1)
+        for _ in 0..<300 where model.playlist.first?.thumbnailPath.isEmpty ?? true {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let path = try XCTUnwrap(model.playlist.first?.thumbnailPath)
+        XCTAssertFalse(path.isEmpty, "the row shows the real thumbnail")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(asked.map(\.url.absoluteString), [poster])
+        XCTAssertEqual(asked.first?.referer?.absoluteString, first, "the page is the referer")
+        XCTAssertNil(model.errorMessage)
+    }
+
+    func testABrokenPictureLeavesTheItemWithoutAThumbnail() async throws {
+        let model = try emptyModel(
+            media: PageMedia(src: "https://cdn.example/v.mp4", duration: 60, poster: "https://cdn.example/poster.png"))
+        var asked = 0
+        model.playlistImageFetcher = { _, _, _ in
+            asked += 1
+            return Data("<html>not a picture</html>".utf8)
+        }
+        model.newTab(url: URL(string: first)!)
+        model.addSelectedToPlaylist()
+        for _ in 0..<300 where asked == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(model.playlist.first?.thumbnailPath, "", "the row falls back to the site's icon")
+        XCTAssertNil(model.errorMessage, "a missing thumbnail is no error")
     }
 }

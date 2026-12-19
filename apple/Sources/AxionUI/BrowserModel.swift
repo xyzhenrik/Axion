@@ -204,8 +204,16 @@ public final class BrowserModel {
     /// The Playlist panel is open (a sheet: it shows the player itself, see `playlistPlayer(_:inPanel:)`).
     public var playlistPanelOpen = false
     /// The cookies of the account's web views for the player (nil: the normal store's).
-    @ObservationIgnored var playlistCookieProvider: (@MainActor () async -> [HTTPCookie])?
+    @ObservationIgnored public var playlistCookieProvider: (@MainActor () async -> [HTTPCookie])?
     @ObservationIgnored var playlistLoadTask: Task<Void, Never>?
+    /// The thumbnail downloads of new items, by item id (`BrowserModel+PlaylistThumbnails.swift`).
+    @ObservationIgnored var playlistThumbnailTasks: [Int64: Task<Void, Never>] = [:]
+    /// Downloads a picture (address, the page as referer, the site's cookies); nil: the default
+    /// (URLSession). Replaced in tests.
+    @ObservationIgnored public var playlistImageFetcher: (@MainActor (URL, URL?, [HTTPCookie]) async -> Data?)?
+    /// Called when moving rows made the Playlist's order a hand-made one (the desktop switches
+    /// `playlist.sort` to Custom Order then); the app saves the setting.
+    @ObservationIgnored public var onPlaylistBecameManual: (() -> Void)?
     /// The Reading List, newest first.
     public private(set) var readingList: [ReadingListItem] = []
     /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
@@ -539,6 +547,8 @@ public final class BrowserModel {
 
     public func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        // A Playlist video playing in this tab keeps the position it had.
+        savePlaylistPositionBeforeClosing(id)
         let set = tabs[index].tabSet
         if set != .privateTabs, let url = tabs[index].page.url { closedTabs.append(url) }
         discardHost(of: id)
@@ -1629,7 +1639,7 @@ public final class BrowserModel {
             history = try profile.recentHistory(limit: 50)
             downloadsController.reload()
             historyEntries = try profile.historyByDay(query: historyQuery)
-            playlist = try profile.playlist()
+            try reloadPlaylistOrThrow()
             readingList = try profile.readingList()
             loadRecentSearches()
         } catch {
@@ -1653,7 +1663,8 @@ public final class BrowserModel {
         do {
             try profile.removePlaylistItem(id: item.id)
             stopPlaylistPlayback(ifPlaying: item.id)
-            playlist = try profile.playlist()
+            playlistThumbnailTasks.removeValue(forKey: item.id)?.cancel()
+            try reloadPlaylistOrThrow()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1688,11 +1699,13 @@ public final class BrowserModel {
             let addition = PlaylistAddition.make(page: tab.page, chosen: media)
         else { return }
         do {
-            try profile.addPlaylistItem(
+            let id = try profile.addPlaylistItem(
                 title: addition.title, pageURL: addition.pageURL, mediaURL: addition.mediaURL,
                 duration: addition.duration)
-            playlist = try profile.playlist()
+            try reloadPlaylistOrThrow()
             playlistAddCount += 1
+            fetchPlaylistThumbnail(
+                of: id, pageURL: addition.pageURL, poster: (media ?? tab.page.media)?.poster ?? "", tab: tab.id)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1709,11 +1722,13 @@ public final class BrowserModel {
         guard let addition = PlaylistAddition.make(page: page, chosen: page.media) else { return }
         guard let profile else { return }
         do {
-            try profile.addPlaylistItem(
+            let itemID = try profile.addPlaylistItem(
                 title: addition.title, pageURL: addition.pageURL, mediaURL: addition.mediaURL,
                 duration: addition.duration)
-            playlist = try profile.playlist()
+            try reloadPlaylistOrThrow()
             playlistAddCount += 1
+            fetchPlaylistThumbnail(
+                of: itemID, pageURL: addition.pageURL, poster: page.media?.poster ?? "", tab: id)
         } catch {
             errorMessage = error.localizedDescription
         }
