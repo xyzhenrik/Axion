@@ -142,7 +142,7 @@ pub fn for_interface(language: axion_i18n::Language) -> Option<&'static str> {
     LANGUAGES.iter().map(|(c, _)| *c).find(|c| *c == code)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "net"))]
 mod tests {
     use super::*;
     use crate::TranslateError;

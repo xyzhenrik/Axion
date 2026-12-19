@@ -268,7 +268,7 @@ rule list, so a change reloads the page.
 | `address.suggest_downloads` | the Apple list has no such section |
 | `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
 | `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |
-| `translation.translate_changes`, `reader.*` | no page translation or Reader view on Apple yet |
+| `reader.remember_per_site` | the Reader look is one for every site on Apple |
 | every key without a row except `APPLE_RAW_KEYS` | tuning values of the desktop UI and engine |
 
 ### Not covered
@@ -372,7 +372,8 @@ right zone; drag: dropped where wanted; dropping a toolbar item on the palette r
 | private_window | opens a private tab in this window |
 | reader, zoom_in, zoom_out, print, find, screenshot, devtools, new_window | yes, see "Page tools and windows" below |
 | tab_overview | yes: toggles the Mac tab overview (Tabs menu item, keymap action `tab_overview`, Safari's Shift-Command-Backslash) |
-| extensions, translate, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
+| translate | yes: a click translates the page or shows the original (disabled on the start page and on a page already in the target language); see "Page translation" below |
+| extensions, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
 
 Not done: dragging inside the real toolbar (the tray's row is the drag surface; NSToolbar items
 do not take drops), the desktop's breathing outlines, the start page and sidebar share of "edit
@@ -425,12 +426,7 @@ Reset puts the default back. `ShortcutRecorder.swift`, `SettingsModel.recordKey`
 
 Everything the Linux and Windows browser has that the Mac app does not yet, with what it needs:
 
-1. **Translate** (`translate`, `translation.*`): `axion-translate` runs Bergamot as WASM inside
-   Chromium's page world with a model download. In WKWebView it needs the same worker, a fetch of the
-   models (URLSession into the profile, with the consent prompt), and a page script that walks and
-   replaces text nodes. Not cheap (the page-side translator is Chromium-specific glue): a work package
-   of its own. Apple's `Translation` framework is the alternative (system languages, no model
-   download), but it offers a SwiftUI sheet, not page translation.
+1. **Translate**: done with Apple's Translation framework, see "Page translation" below.
 2. **Extensions** (`extensions`): WebKit takes Safari Web Extensions (`WKWebExtension`, macOS 15.4+),
    not Chrome `.crx`. Package: load Safari-format extensions from a folder with `WKWebExtensionController`,
    the extensions toolbar item and popup. Chrome extensions need conversion and are out of scope.
@@ -478,3 +474,26 @@ Everything the Linux and Windows browser has that the Mac app does not yet, with
    keymap action `search_tabs` wiring yet.
 8. **Responsive Design Mode** and the **task manager**: no WebKit API; Safari's own tools cover them.
 9. **Per-site Reader look** (`reader.remember_per_site`).
+
+## Page translation (Mac, iPadOS, iOS)
+
+Free and on this device, with the system's Translation framework (`import Translation`; the
+language data is the system's, it asks the person to download it). The desktop's own engine
+(Bergamot WASM models, the LibreTranslate endpoint) is not used on Apple; its page script is.
+
+| Desktop | Apple |
+|---|---|
+| `page.js` (finds visible text in batches, puts translations back, restores the original, translates later changes) | the same script, from the core (`axion-translate` without its `net` feature, `crates/axion-ffi/src/translate.rs`), in its own content world |
+| Bergamot models, consent to download | the system's `LanguageAvailability`, `prepareTranslation()` and its download sheet |
+| the Translate popover offer | a glass bar over the page (`PageTranslationBar`): "Translate this page?" with Translate, Not Now, "Always translate on this site", "Never for this site"; while working "Translating..." and Show Original; a failure with Try Again |
+| `translation.offer`, `target_language`, `never_sites`, `known_languages`, `translate_changes`, batch sizes, `scope`, `viewport_margin`, `first_pieces`, `inflight_batches`, `detect_min_chars` | read from `config.toml`; Settings > General has `offer` and `target_language` (the languages the system translates into; empty: the interface language) |
+| site key `translate_auto` (`de>en`) | same key; "Reset for this site" clears it; an auto site translates by itself only when the language data is on the device, else the bar asks |
+| Translate button, page menu, address menu | Mac: toolbar item `translate`, View > Translate Page / Show Original (keymap action `translate_page`), Page Menu; iPhone: More sheet; iPad: More menu; both: the address field's long-press menu |
+
+Not on Apple: `translation.backend`, `endpoint_url`, `endpoint_api_key`, `models_*`, `engine_*`,
+`prewarm` (they stay in the file, no row). Pages in a language the system does not translate get no
+offer; the Translate item shows "This language isn't available.". `translation.known_languages` and
+`never_sites` have no editor yet: "Never for this site" writes `never_sites`, the rest is file only.
+Files: `AxionKit/PageTranslation.swift` (offer rule, messages, batches), `TranslationTabState.swift`,
+`AxionUI/PageTranslationController.swift` (session, queue, offer), `PageTranslationViews.swift`,
+`WebKitPageHost+Translation.swift`.

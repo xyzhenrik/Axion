@@ -6,15 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The local models and the LibreTranslate endpoint (they download with `ureq`). The Apple apps
+# build without it: they translate with the system's Translation framework and only need the
+# page script (`page`) and the language list (`lang`).
+default = ["net"]
+net = ["dep:ureq", "dep:sha2"]
+
 [dependencies]
 axion-config.workspace = true
 axion-i18n.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
+sha2 = { version = "0.11", optional = true }
 thiserror.workspace = true
 tracing.workspace = true
-ureq = "3"
+ureq = { version = "3", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

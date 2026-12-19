@@ -1002,6 +1002,7 @@ dependencies = [
  "axion-shields",
  "axion-store",
  "axion-sync",
+ "axion-translate",
  "axion-vault",
  "rusqlite",
  "serde_json",

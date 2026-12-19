@@ -30,6 +30,7 @@ mod settings;
 mod shields;
 mod sites;
 mod sync;
+mod translate;
 
 pub use autofill::{
     AutofillAction, AutofillSettings, AutofillStep, LoginAutofill, SaveOutcome, default_autofill_settings,
@@ -48,6 +49,10 @@ pub use reader::{
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 pub use sites::{SitePermissionRecord, SiteValueRecord, TopSiteOverrideRecord};
 pub use sync::{SYNC_STATE_FILE, SyncEngine, SyncReport, SyncResultKind};
+pub use translate::{
+    TranslateMessageRecord, translate_apply_script, translate_fail_script, translate_normalize_language,
+    translate_parse_message, translate_report_script, translate_stop_script,
+};
 
 pub use shields::{
     BYTES_PER_BLOCKED_REQUEST, BlockedRequest, ListDownloadRecord, ReportedRequest, RuleFamily,

@@ -45,11 +45,12 @@ final class ToolbarLayoutTests: XCTestCase {
     func testTheMacRunsTheCoreItemsAndSkipsWhatNeedsAnEngineFeature() {
         for item in [
             ToolbarItemID.back, .forward, .home, .reload, .shields, .downloads, .share, .newTab, .sidebar, .settings,
-            .reader, .zoomIn, .zoomOut, .print, .find, .screenshot, .devtools, .newWindow, .tabOverview,
+            .reader, .translate, .zoomIn, .zoomOut, .print, .find, .screenshot, .devtools, .newWindow,
+            .tabOverview,
         ] {
             XCTAssertTrue(item.isAvailableOnMac, "\(item)")
         }
-        for item in [ToolbarItemID.extensions, .translate, .responsiveMode] {
+        for item in [ToolbarItemID.extensions, .responsiveMode] {
             XCTAssertFalse(item.isAvailableOnMac, "\(item)")
         }
     }

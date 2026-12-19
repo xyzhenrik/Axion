@@ -873,3 +873,19 @@ a 5 s tick (`SyncSchedule`) and tells the library and Settings when a round brou
 Pure logic is in `AxionKit/AxionSync.swift` (`SyncStatusText`, `SyncSchedule`, `SyncPassphraseCheck`).
 Tests: `cargo test -p axion-ffi` (two profiles through a folder, wrong passphrase, missing folder,
 stop), `SyncControllerTests`, `SyncStatusTextTests`, `SyncScheduleTests`.
+
+## Page translation (macOS, iPadOS, iOS)
+
+A page in another language than the interface (or `translation.target_language`) gets a glass bar
+"Translate this page?" over the page; the toolbar item `translate` (Mac), the View menu, the More
+sheet (iPhone), the More menu (iPad) and the address field's long-press menu translate it or show the
+original. The work is the system's Translation framework (on this device, free; it asks to download
+language data): `PageTranslationController` takes the batches of text the desktop's `page.js` finds in
+the visible part of the page, a `.translationTask` session (`pageTranslationSession`, attached once in
+`PageHost.swift`) translates them, and the script puts the text back and translates text that appears
+later (`translation.translate_changes`). The page's language comes from `<html lang>`, else a guess of
+the script. Rules (`translation.*`, same file as the desktop): `offer`, `target_language`, `never_sites`
+(and subdomains), `known_languages`; "Always translate on this site" is the profile's `translate_auto`.
+Tests: `PageTranslationTests` (rules, protocol, script filter rules, batches, state) and
+`PageTranslationControllerTests` (offer and start flow with a fake host; the framework session itself
+needs a device).

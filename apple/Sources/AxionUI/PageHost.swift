@@ -139,6 +139,12 @@ private struct PageDialogsOverlay: View {
         .overlay(alignment: Self.autofillAlignment) {
             AutofillBar(model: model)
         }
+        // The offer to translate a page in another language, and its result.
+        .overlay(alignment: .top) {
+            PageTranslationBar(controller: model.translation)
+        }
+        // The Translation framework's session (it also shows the language data download).
+        .pageTranslationSession(model.translation)
     }
 
     private static var autofillAlignment: Alignment {

@@ -66,6 +66,10 @@ struct AxionCommands: Commands {
                 browser.tools.readerState.active ? t("Hide Reader") : t("Show Reader"), "toggle_reader",
                 enabled: browser.tools.canToggleReader
             ) { browser.tools.toggleReader() }
+            item(
+                browser.translation.isTranslated ? t("Show Original") : t("Translate Page"), "translate_page",
+                enabled: browser.translation.canToggle
+            ) { browser.translation.toggle() }
             item(t("Screenshot"), "screenshot", enabled: browser.tools.hasPage) { browser.tools.screenshot() }
             item(t("Toggle Web Inspector"), "devtools") { browser.tools.toggleInspector() }
             Divider()

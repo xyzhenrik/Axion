@@ -90,6 +90,15 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     }
     /// The Reader script reported (`PageToolsHost`).
     public var onReaderMessage: ((ReaderMessage) -> Void)?
+    /// The isolated world of the translation script (`page.js`) and its message handler.
+    let translateWorld = WKContentWorld.world(name: "axion-translate")
+    /// The translation script for top-level documents (nil: the tab cannot translate). Set before
+    /// the first page.
+    public var translatePageScript: String? {
+        didSet { installMediaScript() }
+    }
+    /// The translation script reported (`PageTranslationHost`).
+    public var onTranslateMessage: ((TranslateMessage) -> Void)?
     /// A zoom for this tab alone (`PageToolsHost.setZoomPercent`).
     var zoomOverride: Double?
     /// The id the autofill knows this tab by.
@@ -194,6 +203,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             AutofillMessageProxy(host: self), contentWorld: autofillWorld, name: AutofillController.handlerName)
         contentController.add(
             ReaderMessageProxy(host: self), contentWorld: readerWorld, name: ReaderController.handlerName)
+        contentController.add(
+            TranslateMessageProxy(host: self), contentWorld: translateWorld, name: PageTranslationController.handlerName)
         installMediaScript()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -471,6 +482,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         applyPageValues()
         // The new document is not known to have an article until its script says so.
         onReaderMessage?(ReaderMessage(isProbe: true, readable: false, active: false))
+        // A new document is not translated.
+        onTranslateMessage?(TranslateMessage(kind: .navigated))
         publish(finished: false)
     }
 
@@ -771,6 +784,12 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             contentController.addUserScript(
                 WKUserScript(
                     source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: readerWorld))
+        }
+        if let source = translatePageScript {
+            contentController.addUserScript(
+                WKUserScript(
+                    source: PageTranslationController.shim + "\n" + source, injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true, in: translateWorld))
         }
         if let autofill {
             contentController.addUserScript(

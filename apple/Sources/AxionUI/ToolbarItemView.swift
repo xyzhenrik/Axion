@@ -117,6 +117,10 @@ public struct ToolbarItemView: View {
         case .find: return Plain(run: { model.tools.beginFind() }, disabled: !model.tools.hasPage)
         case .screenshot: return Plain(run: { model.tools.screenshot() }, disabled: !model.tools.hasPage)
         case .devtools: return Plain(run: { model.tools.toggleInspector() })
+        case .translate:
+            return Plain(
+                run: { model.translation.toggle() }, disabled: !model.translation.canToggle,
+                symbol: model.translation.isTranslated ? "translate" : nil)
         case .newWindow: return Plain(run: actions.newWindow)
         case .fullscreen: return Plain(run: actions.toggleFullScreen)
         case .mute:
@@ -203,6 +207,7 @@ public struct ToolbarItemView: View {
             Button(t("Website Settings")) { model.showsWebsiteSettings = true }
                 .disabled(model.websiteSettingsSite == nil)
             Divider()
+            PageTranslationMenuItems(controller: model.translation)
             PageToolsMenuItems(tools: model.tools)
         } label: {
             Label(t(info.label), systemImage: info.symbol)

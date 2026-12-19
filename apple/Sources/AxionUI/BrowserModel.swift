@@ -283,6 +283,12 @@ public final class BrowserModel {
     /// The page tools of this window (zoom, Find on Page, print, screenshot, Reader view, the
     /// web inspector).
     @ObservationIgnored public private(set) lazy var tools = PageToolsModel(browser: self, profile: profile)
+    /// Page translation of this window (the system's Translation framework, on this device).
+    @ObservationIgnored public private(set) lazy var translation = PageTranslationController(
+        settings: profile.flatMap { try? AxionSettings(configDirectory: $0.configDirectory) },
+        sites: profile,
+        selection: { [weak self] in self?.translationSelection ?? TranslationSelection() },
+        interfaceLanguage: { WebKitPageHost.localizer.language })
     /// Shields of the profile (the same for every window of it): content blocker lists per site
     /// level, the page counters, the lifetime numbers.
     @ObservationIgnored public let shields: ShieldsController
@@ -510,6 +516,7 @@ public final class BrowserModel {
         hosts[id] = nil
         bottomEdgeColors[id] = nil
         if host is any PageToolsHost { tools.forget(tab: id) }
+        if host is any PageTranslationHost { translation.forget(tab: id) }
     }
 
     public func close(_ id: UUID) {
@@ -823,6 +830,7 @@ public final class BrowserModel {
         }
         if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
         if let toolsHost = created as? any PageToolsHost { tools.attach(toolsHost, tab: id) }
+        if let translatable = created as? any PageTranslationHost { translation.attach(translatable, tab: id) }
         if let web = created as? WebKitPageHost {
             web.onAddVideoToPlaylist = { [weak self] src in self?.addVideoToPlaylist(src, from: id) }
         }
@@ -1366,6 +1374,14 @@ public final class BrowserModel {
     public var websiteSettingsSite: String? {
         guard let tab = selectedTab, !tab.isStartPage, let url = tab.page.url else { return nil }
         return SiteHost.key(of: url.absoluteString)
+    }
+
+    /// The shown tab and its site for page translation: nil tab on the start page.
+    var translationSelection: TranslationSelection {
+        guard let tab = selectedTab, !tab.isStartPage, selectedHost is any PageTranslationHost else {
+            return TranslationSelection()
+        }
+        return TranslationSelection(tab: tab.id, site: websiteSettingsSite)
     }
 
     /// The selected page's origin (`https://example.com`), where permissions are remembered.

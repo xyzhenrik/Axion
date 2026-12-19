@@ -117,6 +117,20 @@ public final class AxionSettings: @unchecked Sendable {
             font: look.font, size: look.size, lineHeight: look.lineHeight, width: look.width, theme: look.theme)
     }
 
+    // MARK: Page translation
+
+    /// The script to inject into top-level documents (the core's `page.js` with
+    /// `translation.detect_min_chars` filled in).
+    public func translatePageScript() -> String {
+        settings.translatePageScript()
+    }
+
+    /// The script that starts translating the page into `target` (a language code), with the
+    /// batch sizes and scope of `translation.*`.
+    public func translateStartScript(target: String) -> String {
+        settings.translateStartScript(target: target)
+    }
+
     // MARK: Shortcut recording
 
     /// What a key event does to a shortcut being recorded (the core's rules).

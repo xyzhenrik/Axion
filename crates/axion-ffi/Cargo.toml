@@ -20,6 +20,9 @@ axion-i18n.workspace = true
 axion-import.workspace = true
 # Reader view: the article script and its protocol (WebKit runs the same reader.js).
 axion-reader.workspace = true
+# Page translation: the page script and its protocol, and the language codes (no `net`: the apps
+# translate with the system's Translation framework, no models or HTTP client are built in).
+axion-translate.workspace = true
 axion-store.workspace = true
 # Encrypted folder sync (the same core as the desktop's).
 axion-sync.workspace = true

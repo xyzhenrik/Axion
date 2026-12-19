@@ -50,6 +50,13 @@
                             browser.addSelectedToPlaylist()
                             sheet = nil
                         }
+                        row(
+                            browser.translation.isTranslated ? t("Show Original") : t("Translate Page"),
+                            "translate", enabled: browser.translation.canToggle
+                        ) {
+                            browser.translation.toggle()
+                            sheet = nil
+                        }
                         row(t("Start Page"), "star") {
                             browser.showStartPage()
                             sheet = nil

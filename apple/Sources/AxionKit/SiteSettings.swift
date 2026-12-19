@@ -46,12 +46,14 @@ public enum SiteSettingKey {
     public static let zoom = "zoom"
     /// `desktop` or `mobile`; no value: the system's choice. Apple only.
     public static let desktopSite = "content.desktop_site"
+    /// The pair "always translate" holds for the site (`de>en`), as the desktop stores it.
+    public static let translateAuto = "translate_auto"
 
     /// Every key `SiteOverrides` reads (the prefix scans of the table).
     public static let prefixes = ["content.", "zoom"]
 
     /// Every key "Reset for this site" removes.
-    public static let all = [javascript, images, popups, autoplay, cookies, zoom, desktopSite]
+    public static let all = [javascript, images, popups, autoplay, cookies, zoom, desktopSite, translateAuto]
 }
 
 /// One site's own choices; a nil field follows the default.
@@ -227,6 +229,15 @@ extension AxionProfile {
                 try core { try profile.setSitePermission(origin: origin, kind: kind.rawValue, allowed: nil) }
             }
         }
+    }
+
+    /// The pair the site is always translated by (`from` to `to`, language codes); nil: none.
+    public func translateAuto(host: String) -> (from: String, to: String)? {
+        let rows = (try? core { try profile.siteValues(prefix: SiteSettingKey.translateAuto) }) ?? []
+        guard let row = rows.first(where: { $0.host == host && $0.key == SiteSettingKey.translateAuto }) else {
+            return nil
+        }
+        return PageTranslationPolicy.parsePair(row.value)
     }
 
     /// Remembers a decision of a site for a permission (nil: forgets it).

@@ -266,6 +266,39 @@ fn language_choices() -> Vec<Choice> {
         .collect()
 }
 
+/// The languages Apple's Translation framework translates into (the system offers more over
+/// time; a language outside the list stays usable by editing `translation.target_language`).
+/// An empty value is the interface language. English names; the apps show them translated.
+const APPLE_TRANSLATION_TARGETS: [(&str, &str); 20] = [
+    ("ar", tr_mark("Arabic")),
+    ("zh", tr_mark("Chinese (Simplified)")),
+    ("zht", tr_mark("Chinese (Traditional)")),
+    ("nl", tr_mark("Dutch")),
+    ("en", tr_mark("English")),
+    ("fr", tr_mark("French")),
+    ("de", tr_mark("German")),
+    ("hi", tr_mark("Hindi")),
+    ("id", tr_mark("Indonesian")),
+    ("it", tr_mark("Italian")),
+    ("ja", tr_mark("Japanese")),
+    ("ko", tr_mark("Korean")),
+    ("pl", tr_mark("Polish")),
+    ("pt", tr_mark("Portuguese")),
+    ("ru", tr_mark("Russian")),
+    ("es", tr_mark("Spanish")),
+    ("th", tr_mark("Thai")),
+    ("tr", tr_mark("Turkish")),
+    ("uk", tr_mark("Ukrainian")),
+    ("vi", tr_mark("Vietnamese")),
+];
+
+/// `translation.target_language`: the interface language, then the languages above.
+fn apple_translation_targets() -> Vec<Choice> {
+    let mut choices = vec![choice("", tr_mark("Interface Language"))];
+    choices.extend(APPLE_TRANSLATION_TARGETS.iter().map(|(code, name)| choice(*code, name)));
+    choices
+}
+
 fn build() -> Vec<KeyLabel> {
     let ask = || {
         vec![
@@ -277,6 +310,7 @@ fn build() -> Vec<KeyLabel> {
         vec![choice(ContentChoice::Allow, tr_mark("Allow")), choice(ContentChoice::Block, tr_mark("Block"))]
     };
     let downloads = tr_mark("Downloads");
+    let translation = tr_mark("Translation");
     let accessibility = tr_mark("Accessibility");
     let fonts = tr_mark("Fonts of Web Pages");
     let trackpad = tr_mark("Trackpad");
@@ -311,6 +345,9 @@ fn build() -> Vec<KeyLabel> {
             choice(ExternalInNewWindow::Always, tr_mark("Always in a Window")),
         ]),
         row("preferences.languages.spellcheck", "general", "", tr_mark("Check spelling")),
+        row("translation.offer", "general", translation, tr_mark("Offer to translate pages")),
+        row("translation.target_language", "general", translation, tr_mark("Translate pages into"))
+            .choices(apple_translation_targets()),
         row("network.navigation_timeout_seconds", "general", "", tr_mark("Stop waiting for a page after"))
             .range(0.0, 120.0, 5.0),
         row("downloads.directory", "general", downloads, tr_mark("Download folder")),
@@ -927,7 +964,6 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     ("network.strict_dns", "no routing layer on Apple"),
     ("network.disable_quic_when_routed", "no routing layer on Apple"),
     ("network.check_ip_url", "no routing layer on Apple"),
-    ("translation.translate_changes", "no page translation on Apple yet"),
     ("reader.remember_per_site", "the Reader look is not remembered per site on Apple yet"),
 ];
 

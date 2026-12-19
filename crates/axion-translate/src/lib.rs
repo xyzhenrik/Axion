@@ -10,10 +10,14 @@
 //! - [`page`]: the script that finds the text of a page, puts the translation back and
 //!   restores the original, and its protocol.
 
+#[cfg(feature = "net")]
 pub mod endpoint;
+#[cfg(feature = "net")]
 pub mod helper;
 pub mod lang;
+#[cfg(feature = "net")]
 pub mod local;
+#[cfg(feature = "net")]
 pub mod models;
 pub mod page;
 
@@ -71,6 +75,7 @@ pub enum TranslateError {
     NoModel { from: String, to: String },
     #[error("the model list is unusable: {0}")]
     Catalog(String),
+    #[cfg(feature = "net")]
     #[error("could not reach the server: {0}")]
     Network(#[from] ureq::Error),
     #[error("{0}")]

@@ -312,6 +312,7 @@ public struct AddressField: View {
             }
             Divider()
         }
+        PageTranslationMenuItems(controller: model.translation)
         Button {
             if let text = pasteboardString() { model.search(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
         } label: {

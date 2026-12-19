@@ -32,7 +32,7 @@ axion-net-types = { path = "crates/axion-net-types" }
 axion-media = { path = "crates/axion-media" }
 axion-mediadl = { path = "crates/axion-mediadl" }
 axion-reader = { path = "crates/axion-reader" }
-axion-translate = { path = "crates/axion-translate" }
+axion-translate = { path = "crates/axion-translate", default-features = false }
 axion-store = { path = "crates/axion-store" }
 axion-sync = { path = "crates/axion-sync" }
 axion-ui = { path = "crates/axion-ui" }

@@ -264,6 +264,7 @@
                     Label(t("Add to Playlist"), systemImage: "text.badge.plus")
                 }
                 .disabled(!browser.canAddSelectedToPlaylist)
+                PageTranslationMenuItems(controller: browser.translation)
                 Button {
                     sheet = .websiteSettings
                 } label: {
