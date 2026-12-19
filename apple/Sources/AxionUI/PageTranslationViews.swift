@@ -88,7 +88,7 @@ public struct PageTranslationBar: View {
 
     private var working: some View {
         HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small).controlAccent()
             Text(t("Translating…"))
             Spacer(minLength: 8)
             Button(t("Show Original")) { controller.showOriginal() }

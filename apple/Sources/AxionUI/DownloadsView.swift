@@ -65,9 +65,9 @@ struct DownloadRow: View {
     @ViewBuilder
     private var progress: some View {
         if let fraction = item.fraction {
-            ProgressView(value: fraction)
+            ProgressView(value: fraction).controlAccent()
         } else if item.state == .running {
-            ProgressView().progressViewStyle(.linear)
+            ProgressView().progressViewStyle(.linear).controlAccent()
         }
     }
 
@@ -204,7 +204,7 @@ public struct DownloadsToolbarButton: View {
                         .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 } else {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).controlAccent()
                 }
             }
             Image(systemName: "arrow.down")
