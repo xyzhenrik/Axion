@@ -852,3 +852,13 @@ under the toolbar). State and actions are `BrowserModel.showsTabOverview`, `togg
 the Tabs menu item (keymap action `tab_overview`) toggle it, Done or Escape closes it. Thumbnails are
 switched on (`capturesThumbnails`) the first time it opens; `BrowserWindow` draws the background
 render host behind the page so other tabs can be pictured.
+
+## Import from other browsers (Mac)
+
+File > Import from Another Browser... and Settings > General > Import open `ImportSheet`
+(`AxionUI/BrowserImportViews.swift`). `BrowserImporter` (state: scan, choices, one profile after the
+other, result) talks to the core through `ImportBackend`; `ProfileImportBackend` is the real one
+(`importScanSources` and `Profile.importFromSource` in `crates/axion-ffi/src/import.rs`, over
+`axion-import`). The reading runs off the main thread. Safari needs Full Disk Access (the sheet says
+so and opens the pane). Tests: `cargo test -p axion-import -p axion-ffi` (a fake `~/Library/Safari`,
+the fixture home of the other browsers), `BrowserImportRulesTests`, `BrowserImporterTests`.

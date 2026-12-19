@@ -93,6 +93,11 @@ struct BrowserWindow: View {
             model.toolbar.refresh()
         }
         .addBookmarkSheet(model)
+        .sheet(isPresented: Binding(get: { model.showsImportSheet }, set: { model.showsImportSheet = $0 })) {
+            if let importer = model.importer {
+                ImportSheet(importer: importer)
+            }
+        }
         .sheet(
             isPresented: Binding(
                 get: { model.showsWebsiteSettings }, set: { model.showsWebsiteSettings = $0 })

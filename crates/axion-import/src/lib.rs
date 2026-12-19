@@ -5,6 +5,8 @@
 //!   and `History` (SQLite) in each profile directory;
 //! - the Firefox family (Firefox, LibreWolf, Zen, Waterfox, Floorp): `places.sqlite` of each
 //!   profile listed in `profiles.ini`;
+//! - Safari (macOS): `Bookmarks.plist` (with the Reading List) and `History.db` of `~/Library/Safari`,
+//!   which macOS only opens for an app with Full Disk Access ([`safari_access_denied`]);
 //! - exported bookmark files: the Netscape HTML every browser exports, a Chromium `Bookmarks`
 //!   file, a Firefox JSON backup.
 //!
@@ -28,6 +30,7 @@ mod firefox;
 mod html;
 mod icons;
 mod model;
+mod safari;
 mod sqlite;
 mod text;
 mod timefmt;
@@ -46,6 +49,7 @@ pub use exchange::{
 };
 pub use icons::{IconReport, ImportIcon, host_key, icon_file_name, write as write_icons};
 pub use model::{ImportBookmark, ImportHistory, Imported, Limits, Wanted};
+pub use safari::access_denied as safari_access_denied;
 pub use text::{firefox_to_unix, webkit_to_unix};
 pub use timefmt::{from_iso, to_iso};
 
@@ -80,6 +84,25 @@ pub fn read(source: &Source, wanted: Wanted, limits: &Limits) -> Result<Imported
                 }
             }
         }
+        Family::Safari => {
+            if wanted.bookmarks && source.has_bookmarks {
+                tried += 1;
+                match safari::read_bookmarks(&source.dir, limits) {
+                    Ok(b) => {
+                        out.bookmarks = b.bookmarks;
+                        out.reading_list = b.reading_list;
+                    }
+                    Err(e) => fail("bookmarks", e, &mut out),
+                }
+            }
+            if wanted.history && source.has_history {
+                tried += 1;
+                match safari::read_history(&source.dir, limits) {
+                    Ok(h) => out.history = h,
+                    Err(e) => fail("history", e, &mut out),
+                }
+            }
+        }
         Family::Firefox => {
             if (wanted.bookmarks || wanted.history) && (source.has_bookmarks || source.has_history) {
                 tried += 1;
@@ -104,6 +127,8 @@ pub fn read(source: &Source, wanted: Wanted, limits: &Limits) -> Result<Imported
         let icons = match source.family {
             Family::Chromium => chromium::read_icons(&source.dir, &wanted, limits),
             Family::Firefox => firefox::read_icons(&source.dir, &wanted, limits),
+            // Safari keeps its icons in a private cache; none are imported.
+            Family::Safari => Ok(Vec::new()),
         };
         match icons {
             Ok(icons) => out.icons = icons,

@@ -1044,6 +1044,7 @@ dependencies = [
  "axion-store",
  "base64 0.22.1",
  "image",
+ "plist",
  "rusqlite",
  "serde",
  "serde_json",

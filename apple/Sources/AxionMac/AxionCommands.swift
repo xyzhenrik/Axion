@@ -23,6 +23,9 @@ struct AxionCommands: Commands {
             item(t("New Tab"), "new_tab") { browser.newTab() }
             item(t("New Private Tab"), "new_private_tab") { browser.newPrivateTab() }
             item(t("New Window"), "new_window") { openWindow(id: MacWindowID.extra, value: UUID()) }
+            Divider()
+            Button(t("Import from Another Browser…")) { browser.showsImportSheet = true }
+                .disabled(browser.importer == nil)
         }
         CommandGroup(replacing: .printItem) {
             item(t("Print…"), "print", enabled: browser.tools.hasPage) { browser.tools.printPage() }

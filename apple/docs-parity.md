@@ -441,9 +441,19 @@ Everything the Linux and Windows browser has that the Mac app does not yet, with
    `MPNowPlayingInfoCenter`, `media.*` keys.
 4. **Sync** (`axion-sync`): the core crate exists; package: expose it through the FFI, the sign-in and
    device list in Settings, a background task for the pull.
-5. **Import from other browsers** (`axion-import`): the FFI has bookmark import from files; package:
-   a Settings > Import flow reading the profile folders of Safari, Chrome, Firefox (needs the user to
-   grant the folder in the open panel; Safari's data sits in a protected container).
+5. **Import from other browsers**: done on the Mac (`crates/axion-ffi/src/import.rs`,
+   `axion-import` with a new Safari reader, `AxionKit/BrowserImport.swift`,
+   `AxionUI/BrowserImporter.swift`, `BrowserImportViews.swift`). File > "Import from Another Browser..."
+   and Settings > General > Import open one sheet: the installed browsers found under
+   `~/Library/Application Support` (Chrome, Chrome Beta, Chromium, Brave, Edge, Vivaldi, Opera, Firefox,
+   LibreWolf, Zen, Waterfox, Floorp, every profile) and Safari, with checkboxes, Bookmarks and History
+   toggles, a progress bar ("2 of 3"), and a result summary. Bookmarks already there (by address) are
+   kept; Safari's Reading List comes with its bookmarks. Safari's `~/Library/Safari` (Bookmarks.plist,
+   History.db) is behind Full Disk Access: the sheet shows the lock, a button that opens Privacy &
+   Security and "Check Again". Differences: passwords are not read from the other browsers (the
+   desktop does not either: use the CSV import in Passwords); site icons are not imported (the Apple
+   icon cache is the app's own); the `import.*` limits of `config.toml` apply (icon keys unused);
+   iOS and iPadOS have no import (other apps' data is not readable there).
 6. **Accounts**: the desktop's one-process-per-account with relaunch to switch; the Mac app opens the
    account given by `--account` or the last one. Package: the account list and "Switch Account"
    (relaunch) in the menu and Settings, add and remove accounts.

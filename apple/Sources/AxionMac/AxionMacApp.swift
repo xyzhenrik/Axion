@@ -50,6 +50,15 @@ struct AxionMacApp: App {
         settingsModel.browsingData = BrowsingDataCleaner(
             profile: profile, websiteData: model.websiteData
         ) { [weak model] in model?.reloadLibrary() }
+        // File > Import from Another Browser and Settings > General share one importer; the
+        // library lists reload when it added something.
+        if let profile {
+            let importer = BrowserImporter(backend: ProfileImportBackend(profile: profile)) { [weak model] in
+                model?.reloadLibrary()
+            }
+            model.importer = importer
+            settingsModel.importer = importer
+        }
         // The password vault (Touch ID, else the account password; the CI's test mode keeps it
         // in memory with demo logins, debug builds only).
         let vault: VaultStore

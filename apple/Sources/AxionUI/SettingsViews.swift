@@ -101,6 +101,9 @@ public struct SettingsPane: View {
             if section.id == "privacy" {
                 BrowsingDataSection(model: model)
             }
+            if section.id == "general" {
+                ImportSection(model: model)
+            }
             if section.id == "general", let grant = model.downloadFolder {
                 DownloadLocationSection(grant: grant)
             }

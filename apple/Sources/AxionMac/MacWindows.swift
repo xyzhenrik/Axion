@@ -76,6 +76,7 @@ final class MacWindows {
         model.errorMessage = openError
         model.vault = vault
         model.autofill = autofill
+        model.importer = settings.importer
         apply(to: model)
         extras.removeAll { $0.model == nil }
         extras.append(WeakBrowser(model: model))
