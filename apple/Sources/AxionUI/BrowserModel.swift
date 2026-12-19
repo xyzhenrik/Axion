@@ -197,6 +197,11 @@ public final class BrowserModel {
     /// The Mac's tab overview (the grid of the window's tabs) covers the window. The iPhone and
     /// iPad keep their own presenter (`OverviewPresenter`) and never set this.
     public var showsTabOverview = false
+    /// The Mac's overview: open, or leaving with what it showed frozen (the page grows back out
+    /// of the chosen card meanwhile).
+    public internal(set) var overviewPhase = MacOverviewPhase()
+    /// The overview's Search Tabs text.
+    public var overviewQuery = ""
     /// The Mac's "Import from Another Browser" sheet is open (File menu); nil `importer` hides it.
     public var showsImportSheet = false
     /// The importer the Mac's File menu and Settings share (nil: importing is not offered).

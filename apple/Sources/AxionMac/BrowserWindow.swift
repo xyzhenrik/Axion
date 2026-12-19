@@ -32,6 +32,8 @@ struct BrowserWindow: View {
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
             page
+                // The tab overview takes the page's place (inside the bars, beside the sidebar).
+                .overlay { MacTabOverview(browser: model) }
                 .safeAreaBar(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         if model.toolbar.isEditing {
@@ -72,8 +74,6 @@ struct BrowserWindow: View {
                 }
         }
         .frame(minWidth: 520, minHeight: 360)
-        // The tab overview covers the sidebar and the page (under the toolbar).
-        .overlay { tabOverview }
         // The menu bar's commands act on this window's browser while it has the focus.
         .focusedSceneValue(\.browserModel, model)
         // The Find bar belongs to the page it was opened on.
@@ -135,16 +135,6 @@ struct BrowserWindow: View {
                 StartPage(model: model)
             }
         }
-    }
-
-    private var tabOverview: some View {
-        ZStack {
-            if model.showsTabOverview {
-                MacTabOverview(browser: model)
-                    .transition(.opacity.combined(with: .scale(scale: OverviewZoom.cardsStartScale)))
-            }
-        }
-        .axionAnimation(.overview, value: model.showsTabOverview)
     }
 
     /// What is left for the field once the other toolbar groups have their room.

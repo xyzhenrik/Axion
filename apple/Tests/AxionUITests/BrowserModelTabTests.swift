@@ -606,6 +606,43 @@ final class MacTabOverviewTests: XCTestCase {
         XCTAssertFalse(model.showsTabOverview)
     }
 
+    func testLeavingKeepsShowingTheFrozenGridUntilItSettles() {
+        let model = makeOverviewModel()
+        model.newTab(url: URL(string: "https://a.example/"))
+        model.newTab(url: URL(string: "https://b.example/"))
+        let first = model.visibleTabs[0].id
+        let before = model.visibleTabs.map(\.id)
+        model.openTabOverview()
+        XCTAssertTrue(model.overviewPhase.isOpen)
+        model.chooseFromOverview(first)
+        XCTAssertTrue(model.overviewPhase.isLeaving)
+        XCTAssertEqual(model.overviewDisplayed.cards, before)
+        XCTAssertEqual(model.overviewDisplayed.focus, first)
+        model.overviewSettled()
+        XCTAssertFalse(model.overviewPhase.isShown)
+    }
+
+    func testNewTabFromTheOverviewGrowsOutOfThePlusButton() {
+        let model = makeOverviewModel()
+        let before = model.visibleTabs.map(\.id)
+        model.openTabOverview()
+        model.newTabFromOverview()
+        // The frozen grid does not gain the new tab's card; the page grows out of "+".
+        XCTAssertEqual(model.overviewDisplayed.cards, before)
+        XCTAssertTrue(model.overviewDisplayed.fromPlus)
+        XCTAssertEqual(model.overviewDisplayed.focus, model.selectedTabID)
+    }
+
+    func testTheSearchTextResetsWhenTheOverviewOpens() {
+        let model = makeOverviewModel()
+        model.openTabOverview()
+        model.overviewQuery = "swift"
+        model.closeTabOverview()
+        model.overviewSettled()
+        model.openTabOverview()
+        XCTAssertEqual(model.overviewQuery, "")
+    }
+
     func testSegmentTitles() {
         let group = TabGroup(name: "Work", color: .blue)
         let unnamed = TabGroup(name: "", color: .red)

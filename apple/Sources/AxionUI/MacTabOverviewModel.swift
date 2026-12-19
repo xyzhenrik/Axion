@@ -1,7 +1,9 @@
 import AxionKit
 import Foundation
 
-/// The Mac's tab overview: open, close and choose (the grid itself is `AxionMac/MacTabOverview`).
+/// The Mac's tab overview: open, close and choose (the views are `AxionMac/MacTabOverview`, the
+/// rules `MacOverviewLogic`). Leaving freezes what the grid showed (`overviewPhase`) before the
+/// tabs change, so the page can grow back out of its card while the overview looks unchanged.
 extension BrowserModel {
     /// Opens the Mac's tab overview, or closes it.
     public func toggleTabOverview() {
@@ -13,28 +15,65 @@ extension BrowserModel {
     }
 
     /// Opening makes the thumbnails on first use (the Mac window spends nothing on them before)
-    /// and pictures the shown page now.
+    /// and pictures the shown page now. Locked private tabs are never shown: the overview does
+    /// not open over the lock screen.
     public func openTabOverview() {
         guard !showsTabOverview else { return }
+        if shownSet == .privateTabs && privateLock.isCovering { return }
         capturesThumbnails = true
         prepareOverview()
+        overviewQuery = ""
+        overviewPhase.open()
         showsTabOverview = true
     }
 
+    /// Leaves into the shown tab (Done, Escape, the toolbar button).
     public func closeTabOverview() {
-        showsTabOverview = false
+        leaveOverview(fromPlus: false) {}
     }
 
-    /// A card was clicked: show its tab and leave the overview.
+    /// A card was clicked: show its tab and leave the overview (the page grows out of the card).
     public func chooseFromOverview(_ id: UUID) {
-        select(id)
-        closeTabOverview()
+        leaveOverview(fromPlus: false) { select(id) }
     }
 
-    /// New Tab in the overview: opens it in the shown set and leaves the overview.
+    /// New Tab in the overview: opens it in the shown set and leaves the overview (the new
+    /// page grows out of the "+" button).
     public func newTabFromOverview() {
-        newTab()
-        closeTabOverview()
+        leaveOverview(fromPlus: true) { newTab() }
+    }
+
+    /// What the grid shows now: the shown set's tabs matching the search, then the other
+    /// sets' matches while searching.
+    public var overviewContent: MacOverviewContent {
+        let entries = tabs.map { tab in
+            MacOverviewEntry(
+                id: tab.id, set: tab.tabSet, title: tab.page.title, address: tab.page.url?.absoluteString ?? "")
+        }
+        let named = groups.map { (id: $0.id, name: $0.name) }
+        return MacOverviewSearch.content(
+            query: overviewQuery, entries: entries, shownSet: shownSet, groups: named,
+            hidesPrivate: privateLock.isCovering)
+    }
+
+    /// What the overview draws: the frozen content while it leaves, else the live one.
+    public var overviewDisplayed: MacOverviewContent {
+        overviewPhase.displayed(live: overviewContent)
+    }
+
+    /// The zoom is back in the page: the overview is gone.
+    public func overviewSettled() {
+        overviewPhase.settled()
+    }
+
+    /// Freezes what the grid shows, makes the change (select a tab, add one), and leaves with
+    /// the page growing into the then shown tab.
+    private func leaveOverview(fromPlus: Bool, change: () -> Void) {
+        guard showsTabOverview else { return }
+        let frozen = overviewContent
+        change()
+        overviewPhase.leave(freezing: frozen, focus: selectedTabID, fromPlus: fromPlus)
+        showsTabOverview = false
     }
 }
 
