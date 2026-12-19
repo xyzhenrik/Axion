@@ -95,6 +95,9 @@ public struct SettingsPane: View {
                         .foregroundStyle(.red)
                 }
             }
+            if section.id == "account" {
+                SyncSection(model: model)
+            }
             ForEach(section.groups) { group in
                 SettingsBox(model: model, group: group)
             }

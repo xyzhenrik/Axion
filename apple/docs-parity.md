@@ -267,7 +267,6 @@ rule list, so a change reloads the page.
 | `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (resume, autoadvance, volume, downloads, quick action, timeouts), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing card, Playlist playback and video downloader are desktop features |
 | `address.suggest_downloads` | the Apple list has no such section |
 | `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
-| `sync.*` | Sync is not in the Apple apps yet |
 | `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |
 | `translation.translate_changes`, `reader.*` | no page translation or Reader view on Apple yet |
 | every key without a row except `APPLE_RAW_KEYS` | tuning values of the desktop UI and engine |
@@ -439,8 +438,19 @@ Everything the Linux and Windows browser has that the Mac app does not yet, with
    uses WebKit's player (element fullscreen, system PiP button). Package: an AVPlayer based player for
    the Playlist (DRM, MSE and HLS limits are why the page's own player stays), MPRIS equivalent via
    `MPNowPlayingInfoCenter`, `media.*` keys.
-4. **Sync** (`axion-sync`): the core crate exists; package: expose it through the FFI, the sign-in and
-   device list in Settings, a background task for the pull.
+4. **Sync** (`axion-sync`): done on the Mac (`crates/axion-ffi/src/sync.rs` `SyncEngine`,
+   `AxionKit/AxionSync.swift`, `AxionUI/SyncController.swift`, `SyncViews.swift`). Settings > Account >
+   Sync: choose a folder (any folder, also iCloud Drive, Syncthing, a USB drive; the same folder can be
+   shared with the Linux and Windows browser), the passphrase (memory only, asked again at each launch,
+   twice on a new device), Sync Now, Stop Syncing and the status line ("Last synced 3 minutes ago",
+   "Wrong passphrase", "Folder not available"); the rows under it are `sync.bookmarks`, `sync.history`,
+   `sync.settings`. A round runs every `sync.interval_seconds` while the app is open (checked every 5 s),
+   off the main thread; bookmarks, history and site settings go into the profile database, settings,
+   search engines and the toolbar layout into `config.toml` (Settings reads the file again, the library
+   lists reload). Differences: passwords are not synced (the core does not read the vault either; the
+   `sync.include_passwords` key does nothing); no sync while the app is not running (no background
+   task); a folder is used by its path (the Mac app is not sandboxed), no security-scoped bookmark;
+   iOS and iPadOS have no Sync pane (the three rows are hidden there, `NOT_ON_MOBILE`).
 5. **Import from other browsers**: done on the Mac (`crates/axion-ffi/src/import.rs`,
    `axion-import` with a new Safari reader, `AxionKit/BrowserImport.swift`,
    `AxionUI/BrowserImporter.swift`, `BrowserImportViews.swift`). File > "Import from Another Browser..."

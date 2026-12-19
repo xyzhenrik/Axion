@@ -59,6 +59,24 @@ struct AxionMacApp: App {
             model.importer = importer
             settingsModel.importer = importer
         }
+        // Settings > Account > Sync: the folder, the passphrase (memory only) and the rounds.
+        if let profile {
+            let sync = SyncController(
+                backend: ProfileSyncBackend(profile: profile),
+                config: SyncConfigAccess(
+                    enabled: { [weak settingsModel] in settingsModel?.value("sync.enabled")?.boolValue ?? false },
+                    folder: { [weak settingsModel] in settingsModel?.value("sync.folder")?.stringValue ?? "" },
+                    intervalSeconds: { [weak settingsModel] in
+                        settingsModel?.value("sync.interval_seconds")?.doubleValue ?? 30
+                    },
+                    setFolder: { [weak settingsModel] in settingsModel?.set("sync.folder", .string($0)) },
+                    setEnabled: { [weak settingsModel] in settingsModel?.set("sync.enabled", .bool($0)) }),
+                now: { Date() },
+                onStored: { [weak model] in model?.reloadLibrary() },
+                onSettingsChanged: { [weak settingsModel] in settingsModel?.reloadFromDisk() })
+            settingsModel.sync = sync
+            sync.startScheduling()
+        }
         // The password vault (Touch ID, else the account password; the CI's test mode keeps it
         // in memory with demo logins, debug builds only).
         let vault: VaultStore

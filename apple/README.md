@@ -862,3 +862,14 @@ other, result) talks to the core through `ImportBackend`; `ProfileImportBackend`
 `axion-import`). The reading runs off the main thread. Safari needs Full Disk Access (the sheet says
 so and opens the pane). Tests: `cargo test -p axion-import -p axion-ffi` (a fake `~/Library/Safari`,
 the fixture home of the other browsers), `BrowserImportRulesTests`, `BrowserImporterTests`.
+
+## Sync (Mac)
+
+Settings > Account > Sync drives the core's folder sync (`axion-sync`): `SyncEngine` in
+`crates/axion-ffi/src/sync.rs` keeps this device's replica (`sync-state.json` in the profile) and the
+passphrase in memory and runs one blocking round (`sync_now`), reading `sync.*` from `config.toml`.
+`SyncController` (AxionUI) owns the status, runs the round off the main thread, starts due rounds from
+a 5 s tick (`SyncSchedule`) and tells the library and Settings when a round brought something in.
+Pure logic is in `AxionKit/AxionSync.swift` (`SyncStatusText`, `SyncSchedule`, `SyncPassphraseCheck`).
+Tests: `cargo test -p axion-ffi` (two profiles through a folder, wrong passphrase, missing folder,
+stop), `SyncControllerTests`, `SyncStatusTextTests`, `SyncScheduleTests`.
