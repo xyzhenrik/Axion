@@ -332,7 +332,8 @@ extension PlaylistItem {
         PlaylistItem(
             id: id, list: list, title: title, pageURL: pageURL, mediaURL: mediaURL, duration: duration,
             addedAt: addedAt, position: position, watched: watched, downloadState: downloadState,
-            thumbnailPath: thumbnailPath, playedAt: playedAt)
+            thumbnailPath: thumbnailPath, playedAt: playedAt, downloadPath: downloadPath,
+            downloadSize: downloadSize, downloadNote: downloadNote)
     }
 }
 
@@ -342,7 +343,8 @@ extension PlaylistItem {
         PlaylistItem(
             id: id, list: list, title: title, pageURL: pageURL, mediaURL: mediaURL, duration: duration,
             addedAt: addedAt, position: position, watched: watched, downloadState: downloadState,
-            thumbnailPath: thumbnailPath, playedAt: playedAt)
+            thumbnailPath: thumbnailPath, playedAt: playedAt, downloadPath: downloadPath,
+            downloadSize: downloadSize, downloadNote: downloadNote)
     }
 }
 

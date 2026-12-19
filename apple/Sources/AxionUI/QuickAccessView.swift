@@ -305,6 +305,7 @@ public struct QuickAccessView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    playlistDownloadLine(video)
                 }
                 Spacer(minLength: 0)
             }
@@ -327,6 +328,9 @@ public struct QuickAccessView: View {
             Button(t("Open in New Tab")) {
                 if let url = URL(string: video.pageURL) { model.newTab(url: url) }
                 dismiss()
+            }
+            ForEach(model.playlistDownloadActions(for: video), id: \.self) { action in
+                Button(downloadTitle(action)) { model.perform(action, on: video) }
             }
             LinkMenuExtras(model: model, address: video.pageURL) { dismiss() }
             Button(t("Copy Address")) { copyToPasteboard(video.pageURL) }
@@ -376,6 +380,61 @@ public struct QuickAccessView: View {
         }
         .frame(width: 48, height: 28)
         .accessibilityHidden(true)
+    }
+
+    private func downloadTitle(_ action: PlaylistDownloadAction) -> String {
+        switch action {
+        case .download: return t("Download")
+        case .retry: return t("Retry Download")
+        case .cancel: return t("Cancel Download")
+        case .deleteDownload: return t("Delete Download")
+        }
+    }
+
+    /// What the row says about the video's download (nothing for one that is not downloaded),
+    /// with a bar while it runs and knows how far it is.
+    @ViewBuilder
+    private func playlistDownloadLine(_ video: PlaylistItem) -> some View {
+        let status = model.playlistDownloadStatus(for: video)
+        if let text = downloadText(status) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text)
+                    .font(.caption2)
+                    .foregroundStyle(downloadFailed(status) ? Color.red : Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if case .downloading(let fraction?) = status {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.linear)
+                }
+            }
+        }
+    }
+
+    private func downloadFailed(_ status: PlaylistDownloadStatus) -> Bool {
+        if case .failed = status { return true }
+        return false
+    }
+
+    private func downloadText(_ status: PlaylistDownloadStatus) -> String? {
+        switch status {
+        case .none: return nil
+        case .queued: return t("Queued")
+        case .preparing: return t("Preparing…")
+        case .downloading(let fraction):
+            guard let fraction else { return t("Downloading") }
+            return t("Downloading {percent} %").replacingOccurrences(
+                of: "{percent}", with: String(Int((fraction * 100).rounded())))
+        case .merging: return t("Merging…")
+        case .done(let size):
+            return t("Downloaded - {size}").replacingOccurrences(
+                of: "{size}", with: PlaylistDownloadLogic.sizeText(size))
+        case .failed(let reason):
+            return reason.isEmpty
+                ? t("Download failed")
+                : t("Download failed: {reason}").replacingOccurrences(of: "{reason}", with: reason)
+        case .onlineOnly(let reason): return reason.isEmpty ? nil : reason
+        }
     }
 
     /// "12:05 - www.example.org": the length when known, then the page's host.

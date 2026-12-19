@@ -193,6 +193,9 @@ public final class BrowserModel {
     }
     /// Plays the Playlist's media files in the system's player (`BrowserModel+Playlist.swift`).
     public let playlistPlayer = PlaylistPlayer()
+    /// Downloads Playlist videos for offline use (`BrowserModel+PlaylistDownloads.swift`).
+    @ObservationIgnored public private(set) lazy var playlistDownloads: PlaylistDownloadsController =
+        makePlaylistDownloads()
     /// What plays after what (Play All, Next, Previous, Shuffle, Repeat).
     public internal(set) var playlistQueue = PlaylistQueue()
     /// The tab that plays a Playlist item in the page's own player, if any.
@@ -413,6 +416,7 @@ public final class BrowserModel {
         // Only the real page hosts use Shields (tests bring their own hosts and stay offline).
         if makeHost == nil { shields.start() }
         wirePlaylistPlayer()
+        startPlaylistDownloads()
         newTab()
         reloadLibrary()
     }
@@ -1661,6 +1665,7 @@ public final class BrowserModel {
     public func removePlaylistItem(_ item: PlaylistItem) {
         guard let profile else { return }
         do {
+            playlistDownloads.cancel(item.id)
             try profile.removePlaylistItem(id: item.id)
             stopPlaylistPlayback(ifPlaying: item.id)
             playlistThumbnailTasks.removeValue(forKey: item.id)?.cancel()
@@ -1704,6 +1709,7 @@ public final class BrowserModel {
                 duration: addition.duration)
             try reloadPlaylistOrThrow()
             playlistAddCount += 1
+            playlistDownloads.autoDownloadIfWanted(id)
             fetchPlaylistThumbnail(
                 of: id, pageURL: addition.pageURL, poster: (media ?? tab.page.media)?.poster ?? "", tab: tab.id)
         } catch {
@@ -1727,6 +1733,7 @@ public final class BrowserModel {
                 duration: addition.duration)
             try reloadPlaylistOrThrow()
             playlistAddCount += 1
+            playlistDownloads.autoDownloadIfWanted(itemID)
             fetchPlaylistThumbnail(
                 of: itemID, pageURL: addition.pageURL, poster: page.media?.poster ?? "", tab: id)
         } catch {

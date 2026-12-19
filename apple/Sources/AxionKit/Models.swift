@@ -186,12 +186,22 @@ public struct PlaylistItem: Identifiable, Hashable, Sendable {
     public let thumbnailPath: String
     /// When playback last started, nil if never.
     public let playedAt: Date?
+    /// The downloaded file (state `done`), empty otherwise.
+    public let downloadPath: String
+    /// The downloaded file's size in bytes.
+    public let downloadSize: Int64
+    /// Why a download failed or is not possible, for people.
+    public let downloadNote: String
 
     public init(
         id: Int64, list: String, title: String, pageURL: String, mediaURL: String?, duration: TimeInterval,
         addedAt: Date, position: TimeInterval, watched: Bool, downloadState: String,
-        thumbnailPath: String = "", playedAt: Date? = nil
+        thumbnailPath: String = "", playedAt: Date? = nil, downloadPath: String = "", downloadSize: Int64 = 0,
+        downloadNote: String = ""
     ) {
+        self.downloadPath = downloadPath
+        self.downloadSize = downloadSize
+        self.downloadNote = downloadNote
         self.thumbnailPath = thumbnailPath
         self.playedAt = playedAt
         self.id = id

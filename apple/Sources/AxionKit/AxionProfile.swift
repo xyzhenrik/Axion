@@ -269,7 +269,8 @@ public final class AxionProfile: @unchecked Sendable {
             mediaURL: record.mediaUrl, duration: record.duration,
             addedAt: Date(timeIntervalSince1970: TimeInterval(record.addedAt)), position: record.position,
             watched: record.watched, downloadState: record.downloadState, thumbnailPath: record.thumbnail,
-            playedAt: record.playedAt > 0 ? Date(timeIntervalSince1970: TimeInterval(record.playedAt)) : nil)
+            playedAt: record.playedAt > 0 ? Date(timeIntervalSince1970: TimeInterval(record.playedAt)) : nil,
+            downloadPath: record.downloadPath, downloadSize: record.downloadSize, downloadNote: record.downloadNote)
     }
 
     private static func historyItem(_ record: HistoryRecord) -> HistoryItem {

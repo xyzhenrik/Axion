@@ -2995,3 +2995,7 @@
 "One" = "Eins"
 "Mark as Watched" = "Als gesehen markieren"
 "Mark as Unwatched" = "Als nicht gesehen markieren"
+
+# apple/Sources/AxionUI/QuickAccessView.swift (Playlist downloads)
+"Delete Download" = "Download löschen"
+"Downloaded - {size}" = "Heruntergeladen - {size}"
