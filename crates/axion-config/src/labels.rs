@@ -955,17 +955,12 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     ("media.caption_language", "WebKit's player is the system's"),
     ("media.now_playing_card", "no Now Playing card on Apple"),
     ("media.now_playing_video", "no Now Playing card on Apple"),
-    ("playlist.auto_download", "no Playlist downloads on Apple yet"),
-    ("playlist.keep_downloads_days", "no Playlist downloads on Apple yet"),
-    ("playlist.remove_watched_downloads", "no Playlist downloads on Apple yet"),
-    ("media.download_max_height", "no video downloader on Apple yet"),
     ("media.download_failure_notification", "no video downloader on Apple yet"),
     ("media.fullscreen_title", "Axion's own fullscreen player is a desktop feature"),
     ("media.detect_previews", "Axion's own player is a desktop feature"),
     ("media.hide_controls_after_seconds", "Axion's own player is a desktop feature"),
     ("media.download_failure_group_seconds", "no video downloader on Apple yet"),
     ("playlist.quick_action", "no Playlist button on Apple"),
-    ("playlist.delete_files_on_remove", "no Playlist downloads on Apple yet"),
     // Search
     ("address.suggest_downloads", "the Apple suggestion list has no downloads section"),
     // Keyboard and trackpad

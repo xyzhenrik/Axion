@@ -41,7 +41,9 @@ pub use identity::{Cookie, DEFAULT_USER_AGENT, Identity, cross_site, host_of, si
 pub use mux::{Ffmpeg, find_on_path};
 pub use record::{RecordedTrack, finish as finish_recording};
 pub use segments::{decrypt, iv_of};
-pub use transport::{Transport, UreqTransport, WireReply};
+#[cfg(feature = "ureq")]
+pub use transport::UreqTransport;
+pub use transport::{NoTransport, Transport, WireReply};
 
 use axion_i18n::{tr, tr_mark};
 use http::Http;

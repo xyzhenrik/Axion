@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::error::Failure;
 pub use crate::identity::Identity;
-use crate::transport::{Transport, UreqTransport, WireReply};
+use crate::transport::{Transport, WireReply};
 
 /// The head of a response whose body is still to be read.
 pub struct Reply {
@@ -43,10 +43,20 @@ fn parse_content_range(value: &str) -> Option<(u64, Option<u64>)> {
     Some((first.trim().parse().ok()?, total.trim().parse().ok()))
 }
 
+/// The client used when the caller brings none.
+#[cfg(feature = "ureq")]
+fn default_transport() -> Arc<dyn Transport> {
+    Arc::new(crate::transport::UreqTransport::default())
+}
+
+#[cfg(not(feature = "ureq"))]
+fn default_transport() -> Arc<dyn Transport> {
+    Arc::new(crate::transport::NoTransport)
+}
+
 impl Http {
     pub fn new(identity: Identity, retries: u32, pause: Duration, cancel: Arc<AtomicBool>) -> Self {
-        let transport: Arc<dyn Transport> =
-            identity.transport.clone().unwrap_or_else(|| Arc::new(UreqTransport::default()));
+        let transport: Arc<dyn Transport> = identity.transport.clone().unwrap_or_else(default_transport);
         Self { transport, identity, referer: Arc::new(AtomicUsize::new(0)), retries, pause, cancel }
     }
 
