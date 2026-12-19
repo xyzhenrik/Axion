@@ -362,8 +362,12 @@ final class AppleSettingsSchemaTests: XCTestCase {
         // The keys without a row are hidden, except those the apps read.
         XCTAssertFalse(shown.contains("ui.select_max_options"))
         XCTAssertTrue(shown.contains("shields.resources_url"))
-        // The iPhone's toolbar keys are not on the Mac.
-        XCTAssertFalse(shown.contains("layout.phone_bar_style"))
+        // The iPhone's toolbar keys are not on the Mac (`load()` follows the platform the tests
+        // run on, so the Mac form is built explicitly).
+        let mac = try SettingsSchema(
+            json: AxionCore.configSchemaJSON(), categoriesJSON: AxionCore.configCategoriesJSON(), mobile: false)
+        let macKeys = Set(mac.sections.flatMap { $0.groups + $0.rawGroups }.flatMap(\.entries).map(\.key))
+        XCTAssertFalse(macKeys.contains("layout.phone_bar_style"))
         let mobile = try SettingsSchema(
             json: AxionCore.configSchemaJSON(), categoriesJSON: AxionCore.configCategoriesJSON(), mobile: true)
         let mobileKeys = Set(mobile.sections.flatMap { $0.groups + $0.rawGroups }.flatMap(\.entries).map(\.key))
