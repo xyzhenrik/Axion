@@ -719,7 +719,7 @@ Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow`
   no recorder yet.
 - Tables and unset optional keys show as read-only text; the search engine list and the text
   line lists (sites, languages, words) have editors (core `editor` in the schema).
-- One window; tab bar without drag or overflow; no tab overview.
+- One window; tab bar without drag or overflow. The Mac has a tab overview (see below).
 - `backgroundExtensionEffect()` is only on the start page; web pages (an AppKit view) do not
   extend under the sidebar.
 - Only arm64 slices: `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (no Intel
@@ -842,3 +842,13 @@ core's tables know nothing of this, so the two flags are saved per tab id in the
   in Settings", Websites), Downloads ("Download Settings", `downloads.ask_where_to_save`) and
   Passwords ("Password Settings", `passwords.autofill`). The plain gear buttons open Settings as
   before.
+
+## Mac tab overview
+
+`AxionMac/MacTabOverview.swift` draws the desktop's tab overview over the window (sidebar and page,
+under the toolbar). State and actions are `BrowserModel.showsTabOverview`, `toggleTabOverview()`,
+`chooseFromOverview(_:)` (`AxionUI/MacTabOverviewModel.swift`); the layout is the iPad's
+`TabOverviewLayout`, the Tabs | Private switch `OverviewSets`. The toolbar item `tab_overview` and
+the Tabs menu item (keymap action `tab_overview`) toggle it, Done or Escape closes it. Thumbnails are
+switched on (`capturesThumbnails`) the first time it opens; `BrowserWindow` draws the background
+render host behind the page so other tabs can be pictured.

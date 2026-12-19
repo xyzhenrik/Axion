@@ -372,7 +372,8 @@ right zone; drag: dropped where wanted; dropping a toolbar item on the palette r
 | tab_groups | yes: a capsule with the shown group's glyph (in its colour) and name, a menu to switch, make, ungroup and close groups |
 | private_window | opens a private tab in this window |
 | reader, zoom_in, zoom_out, print, find, screenshot, devtools, new_window | yes, see "Page tools and windows" below |
-| extensions, tab_overview, translate, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
+| tab_overview | yes: toggles the Mac tab overview (Tabs menu item, keymap action `tab_overview`, Safari's Shift-Command-Backslash) |
+| extensions, translate, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
 
 Not done: dragging inside the real toolbar (the tray's row is the drag surface; NSToolbar items
 do not take drops), the desktop's breathing outlines, the start page and sidebar share of "edit
@@ -446,7 +447,14 @@ Everything the Linux and Windows browser has that the Mac app does not yet, with
 6. **Accounts**: the desktop's one-process-per-account with relaunch to switch; the Mac app opens the
    account given by `--account` or the last one. Package: the account list and "Switch Account"
    (relaunch) in the menu and Settings, add and remove accounts.
-7. **Tab Overview** (`tab_overview`, `tab_overview` shortcut): the grid of all tabs. The iOS app has
-   one (`AxionMobile/TabOverview.swift`); package: reuse it as a Mac sheet or overlay.
+7. **Tab Overview**: done on the Mac (`AxionMac/MacTabOverview.swift`, `BrowserModel.showsTabOverview`):
+   a full-window grid of the shown set (landscape cards from `TabOverviewLayout`, thumbnails from
+   `takeSnapshot`, the live start page, close button on hover, pin for pinned tabs, the tab menu on
+   right click), the Tabs | Private switch, tab groups and New Tab Group in the "..." menu, search,
+   New Tab, Done (Escape), toolbar item `tab_overview`, Tabs menu item with the keymap chord.
+   Differences: the page does not zoom into its card (the cards fade and grow in); thumbnails
+   (`capturesThumbnails`) are only made once the overview was opened for the first time in a window, so
+   the first opening shows blank cards (the page's colour) for tabs not pictured yet; there is no
+   keymap action `search_tabs` wiring yet.
 8. **Responsive Design Mode** and the **task manager**: no WebKit API; Safari's own tools cover them.
 9. **Per-site Reader look** (`reader.remember_per_site`).

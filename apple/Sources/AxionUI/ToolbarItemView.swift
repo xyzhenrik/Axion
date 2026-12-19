@@ -97,6 +97,7 @@ public struct ToolbarItemView: View {
                 run: { model.reloadOrStop() }, disabled: !model.canReload,
                 symbol: model.isLoading ? "xmark" : "arrow.clockwise")
         case .newTab: return Plain(run: { model.newTab() })
+        case .tabOverview: return Plain(run: { model.toggleTabOverview() })
         case .privateWindow: return Plain(run: { model.newPrivateTab() })
         case .addBookmark:
             return Plain(

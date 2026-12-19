@@ -100,6 +100,10 @@ struct AxionCommands: Commands {
                 }
             }
             item(t("Select last tab"), "select_last_tab") { browser.selectLastTab() }
+            Divider()
+            item(browser.showsTabOverview ? t("Hide Tab Overview") : t("Show Tab Overview"), "tab_overview") {
+                browser.toggleTabOverview()
+            }
         }
     }
 

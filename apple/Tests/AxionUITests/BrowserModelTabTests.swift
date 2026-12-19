@@ -565,3 +565,57 @@ final class BrowserModelReadingListTests: XCTestCase {
         XCTAssertFalse(HomeSwipe.commits(translation: -200, velocityX: -900, width: 390))
     }
 }
+
+/// The Mac's tab overview: opening, choosing a card, New Tab, and the segment titles.
+@MainActor
+final class MacTabOverviewTests: XCTestCase {
+    private func makeOverviewModel() -> BrowserModel {
+        BrowserModel(profile: nil, makeHost: { FakePageHost() })
+    }
+
+    func testTheOverviewOpensOnceAndTurnsThumbnailsOn() {
+        let model = makeOverviewModel()
+        XCTAssertFalse(model.showsTabOverview)
+        XCTAssertFalse(model.capturesThumbnails)
+        model.toggleTabOverview()
+        XCTAssertTrue(model.showsTabOverview)
+        XCTAssertTrue(model.capturesThumbnails)
+        model.openTabOverview()
+        XCTAssertTrue(model.showsTabOverview)
+        model.toggleTabOverview()
+        XCTAssertFalse(model.showsTabOverview)
+    }
+
+    func testChoosingACardShowsItsTabAndLeavesTheOverview() {
+        let model = makeOverviewModel()
+        model.newTab(url: URL(string: "https://a.example/"))
+        model.newTab(url: URL(string: "https://b.example/"))
+        let first = model.visibleTabs[0].id
+        model.openTabOverview()
+        model.chooseFromOverview(first)
+        XCTAssertEqual(model.selectedTabID, first)
+        XCTAssertFalse(model.showsTabOverview)
+    }
+
+    func testNewTabFromTheOverviewAddsATabAndLeaves() {
+        let model = makeOverviewModel()
+        let before = model.visibleTabs.count
+        model.openTabOverview()
+        model.newTabFromOverview()
+        XCTAssertEqual(model.visibleTabs.count, before + 1)
+        XCTAssertFalse(model.showsTabOverview)
+    }
+
+    func testSegmentTitles() {
+        let group = TabGroup(name: "Work", color: .blue)
+        let unnamed = TabGroup(name: "", color: .red)
+        let identity: (String) -> String = { $0 }
+        XCTAssertEqual(OverviewTitles.title(of: .normal, normalCount: 1, groups: [], t: identity), "1 Tab")
+        XCTAssertEqual(OverviewTitles.title(of: .normal, normalCount: 4, groups: [], t: identity), "4 Tabs")
+        XCTAssertEqual(OverviewTitles.title(of: .privateTabs, normalCount: 4, groups: [], t: identity), "Private")
+        XCTAssertEqual(OverviewTitles.title(of: .group(group.id), normalCount: 0, groups: [group], t: identity), "Work")
+        XCTAssertEqual(
+            OverviewTitles.title(of: .group(unnamed.id), normalCount: 0, groups: [unnamed], t: identity),
+            "Untitled Group")
+    }
+}
