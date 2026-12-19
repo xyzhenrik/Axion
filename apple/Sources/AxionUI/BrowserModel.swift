@@ -1382,22 +1382,15 @@ public final class BrowserModel {
     // MARK: Windows pages open
 
     /// A page opened a window (a link with `target=_blank`, `window.open` after a click): a new tab
-    /// next to the page's own. `tabs.open_links_in_background` leaves the shown tab selected.
+    /// next to the page's own, shown at once like in Safari and on Linux (there only the explicit
+    /// "open in background" gestures stay behind; they go through `openLink`).
     private func pageOpenedWindow(_ url: URL, from id: UUID, opener: URL?) {
         guard let openerTab = tabs.first(where: { $0.id == id }) else { return }
         blockedPopup = nil
         let tab = BrowserTab(tabSet: openerTab.tabSet)
         tabs.append(tab)
-        let background = appleSettings.settings.opensLinksInBackground && id == selectedTabID
-        if background {
-            guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-            tabs[index].page.url = url
-            host(for: tab.id).load(url)
-            sessionChanged()
-        } else {
-            setSelection(tab.id)
-            open(url, fromStartPage: false)
-        }
+        setSelection(tab.id)
+        open(url, fromStartPage: false)
     }
 
     /// A page asked for a window that the site's choice or Shields refused: the notice offers it.

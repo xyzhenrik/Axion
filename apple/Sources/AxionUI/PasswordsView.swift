@@ -234,6 +234,7 @@ public struct PasswordsView: View {
             }
         }
         .pickerStyle(.segmented)
+        .controlAccent()
         .labelsHidden()
     }
 

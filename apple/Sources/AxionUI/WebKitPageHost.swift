@@ -149,6 +149,10 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     private var attachedGeneration = -1
     /// An address the app itself is loading (typed, bookmark, reload): not a page's redirect.
     private var browserLoad: URL?
+    /// The address whose error page the tab shows (Reload retries it), and the one the page is
+    /// being loaded for (its load is ours: no Shields rewrite, no redirect check).
+    private var errorPageFor: URL?
+    private var loadingErrorPage: URL?
     public private(set) var state = PageState()
     /// Shields' counter of a busy page changes dozens of times a second, and every published
     /// state redraws the chrome: counter changes alone go out at most every
@@ -279,7 +283,14 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
 
     public func goBack() { webView.goBack() }
     public func goForward() { webView.goForward() }
-    public func reload() { webView.reload() }
+    public func reload() {
+        // The error page is a made-up document: Reload loads the address it stands for again.
+        if let failed = errorPageFor {
+            load(failed)
+        } else {
+            webView.reload()
+        }
+    }
     public func stopLoading() { webView.stopLoading() }
 
     public func setMuted(_ muted: Bool) {
@@ -489,6 +500,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         mediaFrames = [:]
         audibleFrames = []
         mediaReports = [:]
+        loadingErrorPage = nil
         autofill?.navigated(tab: autofillTab, url: webView.url)
         // Its dialogs are gone with it, and a new page may show dialogs again.
         dialogs.cancelAll()
@@ -526,8 +538,23 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        shieldsSession?.didFailProvisional(error)
+        // An https upgrade that failed is retried over http: no error page yet.
+        if shieldsSession?.didFailProvisional(error) == true {
+            publish(finished: false)
+            return
+        }
+        showErrorPage(for: error)
         publish(finished: false)
+    }
+
+    /// A load that failed before anything was shown (no connection, the name does not resolve, a
+    /// timeout): Axion's error page, loaded with the failed address as its base so the address
+    /// field keeps it. The page's Try Again link and Reload load that address again.
+    private func showErrorPage(for error: Error) {
+        guard let failure = PageLoadError.make(error) else { return }
+        errorPageFor = failure.url
+        loadingErrorPage = failure.url
+        webView.loadHTMLString(failure.html(Self.localizer), baseURL: failure.url)
     }
 
     // MARK: Shields
@@ -575,6 +602,18 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        if navigationAction.targetFrame?.isMainFrame == true {
+            // Axion's own error page: nothing to rewrite or judge.
+            if let page = loadingErrorPage, navigationAction.request.url == page,
+                navigationAction.navigationType == .other
+            {
+                loadingErrorPage = nil
+                decisionHandler(.allow, preferences)
+                return
+            }
+            // Any other main-frame load leaves the error page (Reload is the page's again).
+            errorPageFor = nil
+        }
         if navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url,
             let appearance
         {
@@ -621,6 +660,16 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             !engine.allowNavigation(
                 from: webView.url, to: url, userGesture: type == .linkActivated || type == .formSubmitted,
                 serverRedirect: false, browserInitiated: ours)
+        {
+            decisionHandler(.cancel)
+            return
+        }
+        // A document the lists name as an ad or tracker page (what Linux blocks as a main-frame
+        // request): a click-jacked overlay or a script sends the tab there, so nothing loads.
+        if settings.blockRedirects, !ours,
+            engine.wouldBlock(
+                url: url.absoluteString, frameURL: url.absoluteString, pageURL: webView.url ?? url,
+                kind: "document")
         {
             decisionHandler(.cancel)
             return
@@ -700,7 +749,12 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         case .shieldsDecide:
             // WebKit lets only windows the user asked for (a click) reach this point, unless
             // the site allows script popups, so this is a gesture.
-            let allowed = shields?.engine?.allowPopup(opener: opener, frame: nil, url: url, userGesture: true) ?? true
+            // An iframe of another site opening a tab (a hoster's player, an ad) is judged by
+            // its own address, as on Linux.
+            let source = navigationAction.sourceFrame
+            let frame = source.isMainFrame ? nil : source.request.url
+            let allowed =
+                shields?.engine?.allowPopup(opener: opener, frame: frame, url: url, userGesture: true) ?? true
             if allowed { onOpenWindow?(url, opener) } else { onBlockedPopup?(url, opener) }
         }
         return nil

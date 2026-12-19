@@ -340,7 +340,7 @@ public struct AddressField: View {
     /// List, Playlist).
     @ViewBuilder
     private var contextMenuItems: some View {
-        let plan = AddressMenuPlan.make(pasteboardText: pasteboardString(), pageURL: model.selectedTab?.page.url)
+        let plan = AddressMenuPlan.make(hasPasteboardText: pasteboardHasText(), pageURL: model.selectedTab?.page.url)
         if model.addressBar.voiceInput {
             Button {
                 focused = true
@@ -420,6 +420,16 @@ public struct AddressField: View {
         }
     }
 
+    /// Whether the pasteboard holds text, without reading it (no paste prompt on iOS).
+    private func pasteboardHasText() -> Bool {
+        #if os(macOS)
+            NSPasteboard.general.availableType(from: [.string]) != nil
+        #else
+            UIPasteboard.general.hasStrings
+        #endif
+    }
+
+    /// Read only when the user taps Paste and Go.
     private func pasteboardString() -> String? {
         #if os(macOS)
             NSPasteboard.general.string(forType: .string)

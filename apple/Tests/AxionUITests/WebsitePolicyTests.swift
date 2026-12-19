@@ -69,17 +69,16 @@ final class WebsitePolicyTests: XCTestCase {
     private let page = URL(string: "https://example.com/")!
     private let popup = URL(string: "https://example.com/popup")!
 
-    func testALinkOpensInABackgroundTabByDefault() throws {
+    func testAPageOpenedWindowIsShownAtOnce() throws {
         let model = try makeModel()
         model.open(page)
         let first = try XCTUnwrap(model.selectedTabID)
         let opener = try XCTUnwrap(hosts.first)
         opener.onOpenWindow?(popup, page)
         XCTAssertEqual(model.tabs.count, 2)
-        XCTAssertEqual(model.selectedTabID, first, "tabs.open_links_in_background keeps the page shown")
-        XCTAssertEqual(model.tabs.last?.page.url, popup)
+        XCTAssertNotEqual(model.selectedTabID, first, "the new tab is switched to, like in Safari")
+        XCTAssertEqual(model.selectedTab?.page.url, popup)
         XCTAssertEqual(hosts.count, 2)
-        XCTAssertEqual(hosts.last?.loaded, [popup])
     }
 
     func testALinkOpensInTheForegroundWhenTheSettingIsOff() throws {

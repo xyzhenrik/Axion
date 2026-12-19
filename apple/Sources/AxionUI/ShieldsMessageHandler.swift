@@ -141,19 +141,21 @@ final class ShieldsPageSession {
     }
 
     /// A provisional navigation failed: an upgrade to `https://` that failed falls back to `http://`.
-    func didFailProvisional(_ error: Error) {
+    /// True when the failure was an upgrade that is retried over `http://` (no error page then).
+    func didFailProvisional(_ error: Error) -> Bool {
         guard tracker.pending != nil, shields.settings.httpsMode == .first,
             HttpsUpgradeTracker.isUpgradeFailure(error)
-        else { return }
-        fallBackToHTTP()
+        else { return false }
+        return fallBackToHTTP()
     }
 
-    private func fallBackToHTTP() {
+    @discardableResult
+    private func fallBackToHTTP() -> Bool {
         fallbackTask?.cancel()
         let minutes = shields.settings.httpsFallbackMinutes
-        if let original = tracker.fallBack(minutes: minutes) {
-            webView?.load(URLRequest(url: original))
-        }
+        guard let original = tracker.fallBack(minutes: minutes) else { return false }
+        webView?.load(URLRequest(url: original))
+        return true
     }
 
     // MARK: Address cleaning

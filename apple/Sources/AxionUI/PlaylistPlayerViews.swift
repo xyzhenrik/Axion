@@ -48,6 +48,9 @@ struct SystemPlayerView {
             controller.canStartPictureInPictureAutomaticallyFromInline = true
             // The Now Playing card is published by `PlaylistPlayer` (it has Next and Previous).
             controller.updatesNowPlayingInfoCenter = false
+            // The system's fullscreen player has its own Done: playback starts in it, and Done
+            // closes the window (no button of Axion's on top).
+            controller.entersFullScreenWhenPlaybackBegins = true
             controller.delegate = context.coordinator
             return controller
         }
@@ -64,6 +67,15 @@ struct SystemPlayerView {
 
         func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
             pictureInPictureStopped()
+        }
+
+        /// Done in the system's fullscreen player closes the Playlist's window (unless the video
+        /// goes on in Picture in Picture).
+        func playerViewController(
+            _ controller: AVPlayerViewController,
+            willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator
+        ) {
+            if !player.isPictureInPictureActive { player.isPresented = false }
         }
 
         func playerViewController(
@@ -121,17 +133,19 @@ struct PlaylistPlayerScreen: View {
                 #if os(iOS)
                     .ignoresSafeArea()
                 #endif
-            Button {
-                player.isPresented = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel(t("Close"))
-            .padding(12)
+            #if os(macOS)
+                Button {
+                    player.isPresented = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(t("Close"))
+                .padding(12)
+            #endif
         }
         #if os(macOS)
             .frame(minWidth: 640, idealWidth: 960, minHeight: 400, idealHeight: 560)

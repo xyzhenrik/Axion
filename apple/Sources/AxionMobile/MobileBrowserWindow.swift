@@ -195,12 +195,10 @@
             }
         }
 
-        /// Settings (toggles, selections, links) carry the accent; the other sheets stay neutral.
+        /// Every sheet carries the accent (toggles, sliders, selections, links): the window's
+        /// primary tint is for the chrome's buttons and would turn the controls white.
         private func sheetTint(_ which: MobileSheet) -> Color {
-            switch which {
-            case .settings, .websiteSettings: session.accentColor ?? Color.accentColor
-            case .quickAccess, .more: Color.primary
-            }
+            session.accentColor ?? Color.accentColor
         }
 
         @ViewBuilder

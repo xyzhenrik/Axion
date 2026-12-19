@@ -229,7 +229,7 @@ private struct TabCapsule: View {
     private var icon: some View {
         ZStack {
             if isLoading {
-                ProgressView().controlSize(.mini)
+                ProgressView().controlSize(.mini).controlAccent()
             } else if isStartPage {
                 Image(systemName: "star")
                     .imageScale(.small)
