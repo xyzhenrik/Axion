@@ -11,6 +11,12 @@ public struct BarScrollOptions: Equatable, Sendable {
     public var restoreDistance: CGFloat = 16
     /// `layout.phone_bar_top_zone`: within this many points of the top the bar is always expanded.
     public var topZone: CGFloat = 44
+    /// `layout.phone_surface_fade`: seconds the surface behind the bar takes to cross-fade to a
+    /// new page colour.
+    public var surfaceFade: Double = 0.25
+    /// `layout.phone_surface_sample_ms` (here in seconds): the page's bottom edge colour is
+    /// sampled at most this often while the page scrolls.
+    public var surfaceSampleInterval: Double = 0.3
 
     public init() {}
 
@@ -24,6 +30,12 @@ public struct BarScrollOptions: Equatable, Sendable {
         }
         if let points = value("layout.phone_bar_top_zone")?.doubleValue, points >= 0 {
             topZone = CGFloat(points)
+        }
+        if let seconds = value("layout.phone_surface_fade")?.doubleValue, seconds >= 0 {
+            surfaceFade = seconds
+        }
+        if let millis = value("layout.phone_surface_sample_ms")?.doubleValue, millis >= 0 {
+            surfaceSampleInterval = millis / 1000
         }
     }
 }
@@ -67,6 +79,13 @@ public struct BarScrollTracker: Equatable, Sendable {
             }
         }
         return isMinimized != before
+    }
+
+    /// The page's area changed size and its offset moved by itself (the bar shrank, the viewport
+    /// grew): the next direction counts from `offset`, the state stays.
+    public mutating func rebase(offset: CGFloat) {
+        anchor = max(offset, 0)
+        lastOffset = anchor
     }
 
     /// The bar was expanded from outside (a tap on the capsule, the field being edited): the next

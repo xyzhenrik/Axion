@@ -761,6 +761,11 @@ fn build() -> Vec<KeyLabel> {
             tr_mark("iPhone toolbar expands after scrolling up"),
         ),
         config_only("layout.phone_bar_top_zone", tr_mark("iPhone toolbar stays expanded near the top")),
+        config_only("layout.phone_surface_fade", tr_mark("iPhone toolbar background fade time")),
+        config_only(
+            "layout.phone_surface_sample_ms",
+            tr_mark("iPhone toolbar background colour sampling interval"),
+        ),
         config_only("layout.hide_single_tab_bar", tr_mark("Hide the tab bar with a single tab")),
         config_only("tabs.show_audio_indicator", tr_mark("Speaker on audible tabs")),
         config_only("tabs.remember_site_mute", tr_mark("Remember muted sites")),
@@ -936,6 +941,8 @@ pub const MOBILE_ONLY: &[&str] = &[
     "layout.phone_bar_minimize_distance",
     "layout.phone_bar_restore_distance",
     "layout.phone_bar_top_zone",
+    "layout.phone_surface_fade",
+    "layout.phone_surface_sample_ms",
     "downloads.live_activity",
     "appearance.icon_follows_dark_mode",
 ];

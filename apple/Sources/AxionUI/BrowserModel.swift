@@ -223,9 +223,9 @@ public final class BrowserModel {
     public var barsMinimized = false
     /// Goes up each time something asks the shown page to scroll down (`--scroll-demo`).
     public private(set) var scrollDemoRequest = 0
-    /// How far the iPhone's bottom bar covers the pages (points above the safe area): web pages
-    /// extend under it and scroll their last lines clear of it.
-    public private(set) var bottomObscuredInset: CGFloat = 0
+    /// The colour at the bottom edge of each tab's page (iPhone): the surface behind the bottom
+    /// bar continues it. A tab has none until its page was sampled.
+    public private(set) var bottomEdgeColors: [UUID: EdgeRGB] = [:]
     /// The scroll rule behind `barsMinimized` (`layout.phone_bar_*`).
     @ObservationIgnored private var scrollTracker = BarScrollTracker()
     /// `tabs.show_audio_indicator` (the desktop's key): tabs show a speaker while they play
@@ -496,6 +496,7 @@ public final class BrowserModel {
         host.stopLoading()
         (host as? any PageUIHost)?.tearDown()
         hosts[id] = nil
+        bottomEdgeColors[id] = nil
         if host is any PageToolsHost { tools.forget(tab: id) }
     }
 
@@ -828,7 +829,15 @@ public final class BrowserModel {
             // Pictured again once the scrolling has stopped.
             self.scheduleThumbnail(of: id)
         }
-        created.setObscuredBottom(bottomObscuredInset)
+        if let edge = created as? any PageEdgeHost {
+            edge.edgeSampleInterval = addressBar.barScroll.surfaceSampleInterval
+            edge.onBottomEdgeColor = { [weak self] color in self?.setBottomEdgeColor(color, of: id) }
+            edge.onViewportResize = { [weak self] offset in
+                // The page's area grew or shrank (the bar minimized): its offset moved by itself.
+                guard let self, self.selectedTabID == id else { return }
+                self.scrollTracker.rebase(offset: offset)
+            }
+        }
         if let opening = created as? any WindowOpeningHost {
             opening.onOpenWindow = { [weak self] url, opener in
                 self?.pageOpenedWindow(url, from: id, opener: opener)
@@ -1195,11 +1204,18 @@ public final class BrowserModel {
 
     // MARK: Scrolling
 
-    /// Tells every page how far the bottom bar covers it (0 where the bar is not over the page).
-    public func setBottomObscuredInset(_ inset: CGFloat) {
-        guard abs(inset - bottomObscuredInset) > 0.5 else { return }
-        bottomObscuredInset = inset
-        for host in hosts.values { host.setObscuredBottom(inset) }
+    /// A page's bottom edge was sampled (nil: nothing known any more).
+    func setBottomEdgeColor(_ color: EdgeRGB?, of id: UUID) {
+        guard bottomEdgeColors[id] != color else { return }
+        bottomEdgeColors[id] = color
+    }
+
+    /// What the surface behind the iPhone's bottom bar is made of for the shown tab.
+    public var phoneSurfaceFill: PhoneSurface.Fill {
+        let tab = selectedTab
+        let hasPage = tab?.page.url != nil && tab?.showsHome == false
+        let color = selectedTabID.flatMap { bottomEdgeColors[$0] }
+        return PhoneSurface.fill(hasPage: hasPage, color: color)
     }
 
     /// The shown page (or the start page) scrolled to `offset` points from its top: scrolling
@@ -1245,6 +1261,7 @@ public final class BrowserModel {
             if tabs[index].showsHome {
                 hosts[id]?.stopLoading()
                 hosts[id] = nil
+                bottomEdgeColors[id] = nil
                 dropThumbnail(of: id)
                 demoAudibleTabs.remove(id)
                 tabs[index].page = PageState(isMuted: tabs[index].page.isMuted)

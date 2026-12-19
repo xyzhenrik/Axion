@@ -2837,6 +2837,8 @@
 "iPhone toolbar shrinks after scrolling down" = "iPhone-Symbolleiste schrumpft nach Herunterscrollen um"
 "iPhone toolbar expands after scrolling up" = "iPhone-Symbolleiste erscheint nach Hochscrollen um"
 "iPhone toolbar stays expanded near the top" = "iPhone-Symbolleiste bleibt voll nahe dem Seitenanfang bis"
+"iPhone toolbar background fade time" = "Überblendzeit des iPhone-Symbolleistenhintergrunds"
+"iPhone toolbar background colour sampling interval" = "Abtastintervall der iPhone-Symbolleistenfarbe"
 
 # apple/Sources/AxionUI/DownloadsLogic.swift, DownloadsController.swift, DownloadNotifier.swift, DownloadsView.swift
 "{n} sec left" = "noch {n} Sek."

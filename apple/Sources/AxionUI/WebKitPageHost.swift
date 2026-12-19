@@ -140,6 +140,16 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         private var scrollObservation: NSKeyValueObservation?
         /// Scrolls the app asked for (`scrollDown()`) count as the user's for a moment.
         private var programmaticScrollUntil = Date.distantPast
+        public var onBottomEdgeColor: ((EdgeRGB?) -> Void)?
+        public var onViewportResize: ((CGFloat) -> Void)?
+        public var edgeSampleInterval: TimeInterval = 0.3 {
+            didSet { edgeThrottle = UpdateThrottle(interval: edgeSampleInterval) }
+        }
+        private var edgeThrottle = UpdateThrottle(interval: 0.3)
+        private var edgeTask: Task<Void, Never>?
+        private var edgeLateTask: Task<Void, Never>?
+        private var edgeObservations: [NSKeyValueObservation] = []
+        private var lastViewportHeight: CGFloat = 0
     #endif
 
     /// `dataStore`: where cookies, storage and caches live (`WebsiteDataManager`); nil keeps
@@ -203,12 +213,25 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
                     self?.scrolled(scrollView)
                 }
             }
+            // The colour under the page (or its theme colour) changed: the surface follows.
+            edgeObservations = [
+                webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.requestEdgeSample() }
+                },
+                webView.observe(\.themeColor) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.requestEdgeSample() }
+                },
+            ]
         #endif
     }
 
     public var view: PlatformView { webView }
 
     public func tearDown() {
+        #if os(iOS)
+            edgeTask?.cancel()
+            edgeLateTask?.cancel()
+        #endif
         dialogs.cancelAll()
         counterTask?.cancel()
         counterTask = nil
@@ -257,20 +280,24 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             let top = -inset.top
             let bottom = max(top, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
             let offset = min(max(scrollView.contentOffset.y, top), bottom) - top
+            // The page's area changed size (the surface behind the bar grew or shrank): the
+            // offset moved by itself, which is not a direction the user scrolled in.
+            let height = scrollView.bounds.height
+            if abs(height - lastViewportHeight) > 0.5 {
+                let first = lastViewportHeight == 0
+                lastViewportHeight = height
+                if !first {
+                    onViewportResize?(offset)
+                    requestEdgeSample()
+                    return
+                }
+            }
+            requestEdgeSample()
             let userDriven = scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
             guard userDriven || Date() < programmaticScrollUntil || offset < 1 else { return }
             onScroll?(offset)
         }
     #endif
-
-    public func setObscuredBottom(_ inset: CGFloat) {
-        #if os(iOS)
-            let scrollView = webView.scrollView
-            guard abs(scrollView.contentInset.bottom - inset) > 0.5 else { return }
-            scrollView.contentInset.bottom = inset
-            scrollView.verticalScrollIndicatorInsets.bottom = inset
-        #endif
-    }
 
     public func scrollDown() {
         #if os(iOS)
@@ -449,6 +476,17 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         publish(finished: true)
+        #if os(iOS)
+            requestEdgeSample()
+            // Pages paint their footer and theme late: once more a little after the load.
+            edgeLateTask?.cancel()
+            let wait = edgeSampleInterval * 3
+            edgeLateTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                self?.requestEdgeSample()
+            }
+        #endif
     }
 
     public func webView(
@@ -1341,3 +1379,64 @@ extension WebKitPageHost {
         return candidate
     }
 }
+
+#if os(iOS)
+    // MARK: The page's bottom edge colour (the iPhone's surface behind the bar)
+
+    extension WebKitPageHost: PageEdgeHost {
+        /// Asks for a sample: the first goes out at once, a burst becomes one trailing sample.
+        fileprivate func requestEdgeSample() {
+            switch edgeThrottle.request(now: Coalescing.now()) {
+            case .now:
+                sampleBottomEdge()
+            case .planned:
+                break
+            case .after(let wait):
+                edgeTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard !Task.isCancelled else { return }
+                    self?.sampleBottomEdge()
+                }
+            }
+        }
+
+        public func sampleBottomEdge() {
+            edgeThrottle.sent(now: Coalescing.now())
+            if edgeThrottle.isPlanned == false { edgeTask = nil }
+            guard webView.url != nil else {
+                onBottomEdgeColor?(nil)
+                return
+            }
+            webView.evaluateJavaScript(PhoneSurface.sampleScript) { [weak self] result, _ in
+                let raw = result as? String ?? ""
+                MainActor.assumeIsolated { self?.edgeSampled(raw) }
+            }
+        }
+
+        private func edgeSampled(_ raw: String) {
+            let traits = webView.traitCollection
+            let sampled = PageEdgeSamples.choose(PageEdgeSamples.parse(raw))
+            let color = PageEdgeSamples.resolve(
+                sampled: sampled,
+                underPage: webView.underPageBackgroundColor.flatMap { EdgeRGB(uiColor: $0, traits: traits) },
+                theme: webView.themeColor.flatMap { EdgeRGB(uiColor: $0, traits: traits) })
+            onBottomEdgeColor?(color)
+        }
+    }
+
+    extension EdgeRGB {
+        /// An opaque UIKit colour, resolved for `traits` (dynamic colours); nil when translucent.
+        init?(uiColor: UIColor, traits: UITraitCollection) {
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            var alpha: CGFloat = 0
+            guard uiColor.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+                alpha >= 0.9
+            else { return nil }
+            self.init(
+                red: Int((red * 255).rounded()), green: Int((green * 255).rounded()),
+                blue: Int((blue * 255).rounded()))
+        }
+    }
+#endif

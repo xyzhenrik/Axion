@@ -29,10 +29,13 @@ extension Image {
 /// (`BrowserModel.backgroundRenderTab`): a web view draws only while it is in a window.
 public struct BrowserPageView: View {
     let model: BrowserModel
-    /// The iPhone's floating bottom bar: the page extends under it to the screen's bottom (and
-    /// stays put when the keyboard rises) and keeps its own controls above `bottomBarHeight`
-    /// points. nil: the page ends where the bar or the toolbar starts (the iPad, the Mac).
+    /// The iPhone's floating bottom bar: the start page extends to the screen's bottom and
+    /// keeps its own controls above `bottomBarHeight` points, and the pages stay put when the
+    /// keyboard rises. nil: the page ends where the bar or the toolbar starts (the iPad, the Mac).
     let bottomBarHeight: CGFloat?
+    /// The iPhone's surface behind the bottom bar: web pages end this many points above the
+    /// bottom edge (above the safe area), they do not scroll under it. Animatable.
+    let pageBottomInset: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The page's width, for the slide between the start page and the page.
     @State private var width: CGFloat = 0
@@ -42,9 +45,10 @@ public struct BrowserPageView: View {
     /// to be shown, otherwise).
     @State private var sliding = false
 
-    public init(model: BrowserModel, bottomBarHeight: CGFloat? = nil) {
+    public init(model: BrowserModel, bottomBarHeight: CGFloat? = nil, pageBottomInset: CGFloat = 0) {
         self.model = model
         self.bottomBarHeight = bottomBarHeight
+        self.pageBottomInset = pageBottomInset
     }
 
     public var body: some View {
@@ -70,22 +74,17 @@ public struct BrowserPageView: View {
                     .accessibilityHidden(true)
             }
             if showsStart {
-                // The start page scrolls under the bar; its Edit button stays above it. While the
+                // The start page scrolls under the bar (its wallpaper continues behind it); its
+                // Edit button stays above it. While the
                 // page slides over it, it moves a little the other way (as a navigation push).
                 StartPage(model: model)
                     .safeAreaPadding(.bottom, bottomBarHeight ?? 0)
                     .offset(x: pageOffset > 0 && !reduceMotion ? -(1 - fraction) * width * 0.25 : 0)
             }
             if hasPage || sliding, let host = model.selectedHost {
-                Group {
-                    if bottomBarHeight == nil {
-                        PageHostView(host: host)
-                    } else {
-                        // Under the bar: its scroll view keeps the last lines clear of it.
-                        PageHostView(host: host)
-                            .ignoresSafeArea(.container, edges: .bottom)
-                    }
-                }
+                // Ends above the surface behind the iPhone's bottom bar (0 elsewhere).
+                PageHostView(host: host)
+                    .padding(.bottom, pageBottomInset)
                 .offset(x: pageOffset)
                 .shadow(color: .black.opacity(pageOffset > 0 ? 0.25 : 0), radius: 12, x: -2)
             }
@@ -223,9 +222,6 @@ public protocol PageHost: AnyObject {
     func setMuted(_ muted: Bool)
     /// Scrolls the page down by most of a screen (the `--scroll-demo` launch option).
     func scrollDown()
-    /// The page extends under the iPhone's bottom bar: its content scrolls this far (points)
-    /// above the bottom edge. Hosts without a scroll view ignore it.
-    func setObscuredBottom(_ inset: CGFloat)
     /// The hosts Shields blocked on the page, most requests first.
     var shieldsBlockedHosts: [(host: String, count: Int)] { get }
     /// Loads the page again with the lists of its site's (new) Shields level.
@@ -273,8 +269,6 @@ extension PageHost {
 
     /// Loads the page again with the lists of its site's (new) Shields level.
     public func reloadForShields() { reload() }
-
-    public func setObscuredBottom(_ inset: CGFloat) {}
 
     public func navigationHistory() -> PageHistory? {
         guard let url = state.url else { return nil }

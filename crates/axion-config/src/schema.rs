@@ -1142,6 +1142,12 @@ pub struct Layout {
     pub phone_bar_restore_distance: f32,
     /// iPhone: within this many points of a page's top the bottom bar is always expanded.
     pub phone_bar_top_zone: f32,
+    /// iPhone: seconds the surface behind the bottom bar takes to cross-fade to a new page
+    /// colour. Only the Apple apps use it.
+    pub phone_surface_fade: f32,
+    /// iPhone: how often (ms, at most) the page's bottom edge colour is sampled while the page
+    /// scrolls. Only the Apple apps use it.
+    pub phone_surface_sample_ms: u32,
     /// Separate tab bar: the row of tabs is hidden while exactly one tab is open and there are
     /// no tab groups or pinned tabs (like Safari); it comes back with the second tab.
     pub hide_single_tab_bar: bool,
@@ -1241,6 +1247,8 @@ impl Default for Layout {
             phone_bar_minimize_distance: 24.0,
             phone_bar_restore_distance: 16.0,
             phone_bar_top_zone: 44.0,
+            phone_surface_fade: 0.25,
+            phone_surface_sample_ms: 300,
             hide_single_tab_bar: true,
             tab_group_name_max_width: 120.0,
             fullscreen_reveal_chrome: true,

@@ -4,9 +4,11 @@
     import SwiftUI
     import UIKit
 
-    /// Safari's iPhone layout on iOS 26: the page fills the screen and a bottom bar in Liquid
-    /// Glass floats over it: no plate behind it, the page extends under it to the screen's
-    /// bottom and scrolls its content under the glass. The bar has two styles
+    /// Safari's iPhone layout on iOS 26: a bottom bar in Liquid Glass sits on a surface that
+    /// continues the page's colour at its bottom edge (`BrowserModel.bottomEdgeColors`), so it
+    /// looks as if the page simply extended to the screen's bottom. The page itself ends above
+    /// the surface. On the start page the surface is clear: the wallpaper continues behind the
+    /// bar. The bar has two styles
     /// (`layout.phone_bar_style`, applied live):
     ///  - compact: one row with Back, the Smart Search field and one glass bubble with More and
     ///    the tab overview;
@@ -50,13 +52,26 @@
         private let rowSpacing: CGFloat = 8
         private let bottomMargin: CGFloat = 4
 
-        /// How far the bar covers the page from the bottom (above the safe area): the page extends
-        /// under it and keeps its last lines and controls clear of it. The minimized capsule does
-        /// not change it, so the page never moves while the bar shrinks and grows.
+        /// The minimized capsule's height.
+        private let minimizedHeight: CGFloat = 32
+
+        /// How tall the bar and its surface are (above the safe area): the start page keeps its
+        /// controls clear of it. It does not change when the bar minimizes, so the start page
+        /// never moves while the bar shrinks and grows.
         private var barClearance: CGFloat {
             let rows: CGFloat = style == .large ? 2 : 1
             return rows * controlHeight + (rows - 1) * rowSpacing + bottomMargin + rowSpacing
         }
+
+        /// The surface's height around the minimized capsule.
+        private var minimizedClearance: CGFloat { minimizedHeight + bottomMargin + rowSpacing }
+
+        /// Where web pages end above the bottom: the surface's height while it is shown (it
+        /// shrinks with the minimized bar, and the page grows).
+        private var pageInset: CGFloat { minimized ? minimizedClearance : barClearance }
+
+        /// The surface's height: the field's row alone while editing.
+        private var surfaceHeight: CGFloat { browser.isEditingAddress ? editingClearance : pageInset }
 
         /// While editing, the bar is the field alone in one row, in both styles.
         private var editingClearance: CGFloat { controlHeight + bottomMargin + rowSpacing }
@@ -64,7 +79,9 @@
         var body: some View {
             NavigationStack {
                 ZStack(alignment: .bottom) {
-                    BrowserPageView(model: browser, bottomBarHeight: barClearance)
+                    BrowserPageView(model: browser, bottomBarHeight: barClearance, pageBottomInset: pageInset)
+                        // The page's area grows and shrinks with the bar, on its spring.
+                        .axionAnimation(.swap, value: pageInset)
                         // The tab overview's zoom starts from (and ends on) this area.
                         .reportsOverviewPage()
                         .offset(x: reduceMotion ? 0 : switchPhase * 60)
@@ -80,6 +97,7 @@
                             .onTapGesture { browser.endEditing() }
                             .transaction { $0.animation = nil }
                     }
+                    bottomSurface
                     bottomBar
                 }
                 // The keyboard went away (dismissed, a screenshot) while the field was edited:
@@ -96,8 +114,6 @@
                     }
                 }
                 .toolbarVisibility(.hidden, for: .navigationBar)
-                .onAppear { browser.setBottomObscuredInset(barClearance) }
-                .onChange(of: barClearance) { browser.setBottomObscuredInset(barClearance) }
                 .onChange(of: browser.isEditingAddress) {
                     if browser.isEditingAddress { browser.expandBars() }
                 }
@@ -175,6 +191,37 @@
         /// The host without `www.` (empty on the start page, so the field shows its prompt).
         private var displayAddress: String {
             AddressInput.displayHost(of: browser.selectedTab?.page.url)
+        }
+
+        // MARK: The surface
+
+        /// The surface's colour: the page's bottom edge colour, the system background until it
+        /// is known, nothing on the start page.
+        private var surfaceColor: Color {
+            switch browser.phoneSurfaceFill {
+            case .clear: Color.clear
+            case .system: Color(uiColor: .systemBackground)
+            case .color(let rgb):
+                Color(red: Double(rgb.red) / 255, green: Double(rgb.green) / 255, blue: Double(rgb.blue) / 255)
+            }
+        }
+
+        /// Behind the bar, down to the screen's bottom (under the home indicator). A new colour
+        /// cross-fades (`layout.phone_surface_fade`); the height follows the bar's spring.
+        private var bottomSurface: some View {
+            let fill = browser.phoneSurfaceFill
+            return Color.clear
+                .frame(height: surfaceHeight)
+                .background {
+                    Rectangle()
+                        .fill(surfaceColor)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: browser.addressBar.barScroll.surfaceFade),
+                            value: fill)
+                }
+                .axionAnimation(.swap, value: surfaceHeight)
+                .allowsHitTesting(false)
         }
 
         // MARK: The bottom bar
@@ -384,7 +431,7 @@
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 32)
+                .frame(height: minimizedHeight)
                 .contentShape(.capsule)
             }
             .buttonStyle(.plain)
