@@ -357,6 +357,16 @@ impl Profile {
         Ok(lock(&self.store).set_playlist_progress(id, position.max(0.0), watched)?)
     }
 
+    /// Records that playback of a video started now: it is the one to continue watching.
+    pub fn mark_playlist_played(&self, id: i64) -> Result<(), FfiError> {
+        Ok(lock(&self.store).mark_playlist_played(id, now())?)
+    }
+
+    /// Makes `ids` the order of the Playlist's videos (the first gets the lowest place).
+    pub fn set_playlist_order(&self, ids: Vec<i64>) -> Result<(), FfiError> {
+        Ok(lock(&self.store).set_playlist_order(&ids)?)
+    }
+
     /// The remembered searches ("Recent Searches"), newest first, at most `limit`. Empty while
     /// `address.recent_searches` is off.
     pub fn recent_searches(&self, limit: u32) -> Result<Vec<String>, FfiError> {

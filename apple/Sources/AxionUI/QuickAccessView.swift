@@ -65,13 +65,41 @@ public struct QuickAccessView: View {
                             }
                         }
                     }
+                    if kind == .playlist && !model.playlist.isEmpty {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button(t("Play All"), systemImage: "play.fill") {
+                                if model.playAllPlaylist(playlistRows) { dismiss() }
+                            }
+                        }
+                        ToolbarItem(placement: .secondaryAction) {
+                            Menu(t("Playback"), systemImage: "repeat") {
+                                Toggle(t("Shuffle"), systemImage: "shuffle", isOn: shuffleBinding)
+                                Picker(t("Repeat"), selection: repeatBinding) {
+                                    Text(t("Off")).tag(PlaylistRepeat.off)
+                                    Text(t("All")).tag(PlaylistRepeat.all)
+                                    Text(t("One")).tag(PlaylistRepeat.one)
+                                }
+                            }
+                        }
+                        #if os(iOS)
+                            ToolbarItem(placement: .secondaryAction) { EditButton() }
+                        #endif
+                    }
                     if kind == .readingList && model.readingList.contains(where: \.isRead) {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(t("Clear Read Items")) { model.clearReadReadingItems() }
                         }
                     }
                 }
-                .onAppear { model.reloadLibrary() }
+                .onAppear {
+                    model.reloadLibrary()
+                    if kind == .playlist { model.playlistPanelOpen = true }
+                }
+                .onDisappear {
+                    if kind == .playlist { model.playlistPanelOpen = false }
+                }
+                // The Playlist's player shows over this sheet while it is open.
+                .playlistPlayer(model, inPanel: true)
         }
         #if os(macOS)
             .frame(minWidth: 440, idealWidth: 520, minHeight: 420, idealHeight: 560)
@@ -156,8 +184,10 @@ public struct QuickAccessView: View {
             } else {
                 List {
                     ForEach(matching) { video in
-                        playlistRow(video)
+                        playlistRow(video, in: matching)
                     }
+                    // Dragging rows changes the whole list's order, so not while it is filtered.
+                    .onMove(perform: query.isEmpty ? { model.movePlaylistItems(from: $0, to: $1) } : nil)
                 }
             }
         }
@@ -246,16 +276,28 @@ public struct QuickAccessView: View {
 
     // MARK: Playlist
 
-    /// A saved video: a click opens its page in the selected tab and closes the panel.
-    private func playlistRow(_ video: PlaylistItem) -> some View {
+    /// The rows the Playlist shows (the search applied), which is also the queue Play All plays.
+    private var playlistRows: [PlaylistItem] {
+        ListFilter.filter(model.playlist, query: query, fields: \.searchFields)
+    }
+
+    private var shuffleBinding: Binding<Bool> {
+        Binding(get: { model.playlistQueue.shuffle }, set: { model.playlistQueue.shuffle = $0 })
+    }
+
+    private var repeatBinding: Binding<PlaylistRepeat> {
+        Binding(get: { model.playlistQueue.repeatMode }, set: { model.playlistQueue.repeatMode = $0 })
+    }
+
+    /// A saved video: a click plays it (the system's player for a media file, a tab for a page
+    /// that plays it itself) with the rows shown as the queue; the menu and the swipes mark it
+    /// watched or not and remove it.
+    private func playlistRow(_ video: PlaylistItem, in rows: [PlaylistItem]) -> some View {
         Button {
-            if let url = URL(string: video.pageURL) { model.open(url) }
-            dismiss()
+            if model.playPlaylistItem(video, in: rows) { dismiss() }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: video.watched ? "checkmark.circle" : "play.rectangle")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
+                playlistGlyph(video)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(video.displayTitle).lineLimit(1)
                     Text(playlistDetail(video))
@@ -270,7 +312,14 @@ public struct QuickAccessView: View {
         }
         .buttonStyle(.plain)
         .help(video.pageURL)
+        .accessibilityValue(video.watched ? t("Watched") : "")
         .contextMenu {
+            Button(t("Play")) {
+                if model.playPlaylistItem(video, in: rows) { dismiss() }
+            }
+            Button(video.watched ? t("Mark as Unwatched") : t("Mark as Watched")) {
+                model.setPlaylistWatched(video, !video.watched)
+            }
             Button(t("Open Page")) {
                 if let url = URL(string: video.pageURL) { model.open(url) }
                 dismiss()
@@ -283,8 +332,37 @@ public struct QuickAccessView: View {
             Button(t("Copy Address")) { copyToPasteboard(video.pageURL) }
             Button(t("Remove"), role: .destructive) { model.removePlaylistItem(video) }
         }
+        .swipeActions(edge: .leading) {
+            Button(video.watched ? t("Mark as Unwatched") : t("Mark as Watched")) {
+                model.setPlaylistWatched(video, !video.watched)
+            }
+            .tint(.accentColor)
+        }
         .swipeActions {
             Button(t("Remove"), role: .destructive) { model.removePlaylistItem(video) }
+        }
+    }
+
+    /// The row's picture: the thumbnail the core keeps when there is one, else the state's glyph
+    /// (playing now, watched, not yet).
+    @ViewBuilder
+    private func playlistGlyph(_ video: PlaylistItem) -> some View {
+        if model.playlistPlayingItemID == video.id {
+            Image(systemName: "speaker.wave.2.fill")
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 18)
+        } else if !video.thumbnailPath.isEmpty, let picture = PlatformImage(contentsOfFile: video.thumbnailPath) {
+            #if os(macOS)
+                Image(nsImage: picture).resizable().scaledToFill()
+                    .frame(width: 48, height: 28).clipShape(.rect(cornerRadius: 4))
+            #else
+                Image(uiImage: picture).resizable().scaledToFill()
+                    .frame(width: 48, height: 28).clipShape(.rect(cornerRadius: 4))
+            #endif
+        } else {
+            Image(systemName: video.watched ? "checkmark.circle" : "play.rectangle")
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
         }
     }
 

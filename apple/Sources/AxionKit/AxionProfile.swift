@@ -196,6 +196,16 @@ public final class AxionProfile: @unchecked Sendable {
         try core { try profile.setPlaylistProgress(id: id, position: position, watched: watched) }
     }
 
+    /// Records that playback of a video started now (it is the one to continue watching).
+    public func markPlaylistPlayed(id: Int64) throws {
+        try core { try profile.markPlaylistPlayed(id: id) }
+    }
+
+    /// Makes `ids` the order of the Playlist's videos (the first comes first).
+    public func setPlaylistOrder(_ ids: [Int64]) throws {
+        try core { try profile.setPlaylistOrder(ids: ids) }
+    }
+
     // MARK: Reading List
 
     /// The Reading List, newest first (only the unread with `unreadOnly`).
@@ -251,7 +261,8 @@ public final class AxionProfile: @unchecked Sendable {
             id: record.id, list: record.list, title: record.title, pageURL: record.pageUrl,
             mediaURL: record.mediaUrl, duration: record.duration,
             addedAt: Date(timeIntervalSince1970: TimeInterval(record.addedAt)), position: record.position,
-            watched: record.watched, downloadState: record.downloadState)
+            watched: record.watched, downloadState: record.downloadState, thumbnailPath: record.thumbnail,
+            playedAt: record.playedAt > 0 ? Date(timeIntervalSince1970: TimeInterval(record.playedAt)) : nil)
     }
 
     private static func historyItem(_ record: HistoryRecord) -> HistoryItem {

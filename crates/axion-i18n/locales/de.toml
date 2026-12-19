@@ -2984,3 +2984,7 @@
 "Start Syncing" = "Synchronisierung starten"
 "The passphrases do not match." = "Die Passphrasen stimmen nicht überein."
 "Bookmarks, history and settings are encrypted with your passphrase and written to a folder you choose (iCloud Drive, Syncthing, a USB drive). Devices that use the same folder and passphrase stay in step. The passphrase is not saved, and passwords are not synced." = "Lesezeichen, Verlauf und Einstellungen werden mit deiner Passphrase verschlüsselt und in einen Ordner deiner Wahl geschrieben (iCloud Drive, Syncthing, ein USB-Laufwerk). Geräte mit demselben Ordner und derselben Passphrase bleiben auf dem gleichen Stand. Die Passphrase wird nicht gespeichert, Passwörter werden nicht synchronisiert."
+"Playback" = "Wiedergabe"
+"One" = "Eins"
+"Mark as Watched" = "Als gesehen markieren"
+"Mark as Unwatched" = "Als nicht gesehen markieren"

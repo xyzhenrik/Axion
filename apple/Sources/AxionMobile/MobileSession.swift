@@ -201,6 +201,7 @@
             model.showsAudioIndicator = showsAudioIndicator
             model.marksReadingItemsReadOnOpen = marksReadingItemsReadOnOpen
             model.applyAddressBarSettings { settings.value($0) }
+            model.applyPlaylistSettings { settings.value($0) }
             model.loadRecentSearches()
             browsers.removeAll { $0.model == nil }
             browsers.append(WeakBrowser(model: model))
@@ -269,6 +270,7 @@
                 browser.model?.showsAudioIndicator = indicator
                 browser.model?.marksReadingItemsReadOnOpen = marksRead
                 browser.model?.applyAddressBarSettings { settings.value($0) }
+                browser.model?.applyPlaylistSettings { settings.value($0) }
                 browser.model?.loadRecentSearches()
             }
             applyIconSetting()
