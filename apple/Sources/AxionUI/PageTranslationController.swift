@@ -201,18 +201,31 @@ public final class PageTranslationController {
     @ObservationIgnored private let queue = TranslationBatchQueue()
     @ObservationIgnored private var livePair: TranslationPair?
     @ObservationIgnored public private(set) var settings = TranslationSettings()
+    /// Waits `seconds` (a test hands in one that returns at once).
+    @ObservationIgnored private let sleep: @Sendable (TimeInterval) async -> Void
+    /// The tabs whose "translated" bar is about to fade out.
+    @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
+    /// The codes the Translate Into menu offers (the schema's choices of `target_language`).
+    @ObservationIgnored private lazy var targetCodes: [String] = {
+        guard let entry = try? SettingsSchema.load().entry("translation.target_language") else { return [] }
+        return entry.choices.compactMap { $0.value.stringValue }.filter { !$0.isEmpty }
+    }()
 
     /// `settings`: the profile's `config.toml` (nil: no translation); `sites`: where "always
     /// translate" is remembered; `selection`: the shown tab and its site.
     public init(
         settings: AxionSettings?, sites: (any TranslationSiteStore)?,
         checker: any TranslationLanguageChecking = SystemTranslationChecker(),
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+            try? await Task.sleep(for: .seconds(seconds))
+        },
         selection: @escaping @MainActor () -> TranslationSelection,
         interfaceLanguage: @escaping @MainActor () -> String
     ) {
         settingsStore = settings
         self.sites = sites
         self.checker = checker
+        self.sleep = sleep
         self.selection = selection
         self.interfaceLanguage = interfaceLanguage
         refreshSettings()
@@ -233,6 +246,8 @@ public final class PageTranslationController {
     public func forget(tab id: UUID) {
         hosts[id] = nil
         states[id] = nil
+        hideTasks[id]?.cancel()
+        hideTasks[id] = nil
         queue.removeAll(tab: id)
         updateConfiguration()
     }
@@ -250,6 +265,26 @@ public final class PageTranslationController {
             if states[id] != nil { states[id] = nil }
         } else if states[id] != next {
             states[id] = next
+        }
+        updateHideTimer(for: id)
+    }
+
+    /// Starts the fade-out of the "translated" bar when a translation finished, stops it when
+    /// the bar has other things to say. The bar stays when `bar_hide_seconds` is 0.
+    private func updateHideTimer(for id: UUID) {
+        guard let delay = state(of: id).barHideDelay(seconds: settings.barHideSeconds) else {
+            hideTasks[id]?.cancel()
+            hideTasks[id] = nil
+            return
+        }
+        guard hideTasks[id] == nil else { return }
+        let sleep = sleep
+        hideTasks[id] = Task { [weak self] in
+            await sleep(delay)
+            guard !Task.isCancelled, let self else { return }
+            self.hideTasks[id] = nil
+            guard self.state(of: id).barHideDelay(seconds: self.settings.barHideSeconds) != nil else { return }
+            self.set(self.state(of: id).hidingBar(), for: id)
         }
     }
 
@@ -296,6 +331,103 @@ public final class PageTranslationController {
         guard let site = selection().site, let pair = sites?.autoPair(host: site) else { return false }
         let language = TranslationLanguages.code(of: selectedState.pageLanguage)
         return pair.from == language || selectedState.pair?.source == pair.from
+    }
+
+    // MARK: Languages
+
+    /// The page's language as a code; nil while unknown.
+    public var pageLanguageCode: String? {
+        TranslationLanguages.code(of: selectedState.pageLanguage)
+    }
+
+    /// The page is in a language "Always" and "Never translate <Language>" can be said for (it is
+    /// known and is not the target).
+    public var canChooseLanguage: Bool {
+        hasPage && pageLanguageCode.map { $0 != targetCode() } == true
+    }
+
+    /// The name of the page's language, in the interface language.
+    public var pageLanguageName: String? { pageLanguageCode.map(languageName) }
+
+    /// Pages in the shown page's language are translated by themselves.
+    public var isAlwaysForLanguage: Bool {
+        guard let code = pageLanguageCode else { return false }
+        return settings.alwaysLanguages.compactMap(TranslationLanguages.code(of:)).contains(code)
+    }
+
+    /// Pages in the shown page's language are never offered.
+    public var isNeverForLanguage: Bool {
+        guard let code = pageLanguageCode else { return false }
+        return settings.knownLanguages.compactMap(TranslationLanguages.code(of:)).contains(code)
+    }
+
+    /// The languages the Translate Into menu lists (codes).
+    public var targetChoices: [String] { targetCodes }
+
+    /// "Always translate <Language>" (again: forgets it). Saying yes also takes the language off
+    /// the never list, and translates the shown page.
+    public func toggleAlwaysForLanguage() {
+        guard let tab = selection().tab, let code = pageLanguageCode else { return }
+        refreshSettings()
+        let on = !isAlwaysForLanguage
+        let always = PageTranslationPolicy.languages(settings.alwaysLanguages, toggling: code, on: on)
+        let never = on
+            ? PageTranslationPolicy.languages(settings.knownLanguages, toggling: code, on: false)
+            : settings.knownLanguages
+        guard writeLanguages(always: always, never: never) else { return }
+        if on, !state(of: tab).isTranslating { begin(tab: tab) }
+    }
+
+    /// "Never translate <Language>" (again: forgets it): no offers and no automatic translation
+    /// for the language; a shown translation goes back to the original.
+    public func toggleNeverForLanguage() {
+        guard let tab = selection().tab, let code = pageLanguageCode else { return }
+        refreshSettings()
+        let on = !isNeverForLanguage
+        let never = PageTranslationPolicy.languages(settings.knownLanguages, toggling: code, on: on)
+        let always = on
+            ? PageTranslationPolicy.languages(settings.alwaysLanguages, toggling: code, on: false)
+            : settings.alwaysLanguages
+        guard writeLanguages(always: always, never: never) else { return }
+        if on {
+            if state(of: tab).isTranslating { showOriginal(tab: tab) }
+            set(state(of: tab).closingBar(), for: tab)
+        }
+    }
+
+    /// Translate pages into `code` from now on. A page translated into the old target goes back
+    /// to its original (Translate again makes it the new one); an offer for the new target goes.
+    public func setTarget(_ code: String) {
+        guard let tab = selection().tab, let settingsStore, TranslationLanguages.code(of: code) == code else {
+            return
+        }
+        do {
+            try settingsStore.set("translation.target_language", .string(code))
+            try settingsStore.save()
+        } catch {
+            return
+        }
+        settings.targetLanguage = code
+        if state(of: tab).isTranslating {
+            showOriginal(tab: tab)
+        } else if state(of: tab).offeredSource == code {
+            set(state(of: tab).closingBar(), for: tab)
+        }
+    }
+
+    /// Saves both language lists; false when the file could not be written.
+    private func writeLanguages(always: [String], never: [String]) -> Bool {
+        guard let settingsStore else { return false }
+        do {
+            try settingsStore.set("translation.always_languages", .list(always.map { SchemaValue.string($0) }))
+            try settingsStore.set("translation.known_languages", .list(never.map { SchemaValue.string($0) }))
+            try settingsStore.save()
+        } catch {
+            return false
+        }
+        settings.alwaysLanguages = always
+        settings.knownLanguages = never
+        return true
     }
 
     // MARK: Actions
@@ -439,10 +571,11 @@ public final class PageTranslationController {
         let source = TranslationLanguages.code(of: current.pageLanguage)
         let input = PageTranslationPolicy.Input(
             pageLanguage: current.pageLanguage, host: site, target: target, settings: settings)
-        let automatic = site.flatMap { sites?.autoPair(host: $0) }
+        let sitePair = site.flatMap { sites?.autoPair(host: $0) }
+        let automatic = PageTranslationPolicy.automaticPair(input, sitePair: sitePair)
         let checker = checker
         Task { [weak self] in
-            if let automatic, let source, automatic.from == source, automatic.to == target {
+            if let automatic, let source, automatic.from == source {
                 let status = await checker.status(from: source, to: target)
                 if status == .installed {
                     self?.startAutomatically(tab: id, pair: TranslationPair(source: source, target: target))

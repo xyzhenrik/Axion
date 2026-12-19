@@ -117,10 +117,6 @@ public struct ToolbarItemView: View {
         case .find: return Plain(run: { model.tools.beginFind() }, disabled: !model.tools.hasPage)
         case .screenshot: return Plain(run: { model.tools.screenshot() }, disabled: !model.tools.hasPage)
         case .devtools: return Plain(run: { model.tools.toggleInspector() })
-        case .translate:
-            return Plain(
-                run: { model.translation.toggle() }, disabled: !model.translation.canToggle,
-                symbol: model.translation.isTranslated ? "translate" : nil)
         case .newWindow: return Plain(run: actions.newWindow)
         case .fullscreen: return Plain(run: actions.toggleFullScreen)
         case .mute:
@@ -157,6 +153,7 @@ public struct ToolbarItemView: View {
         case .pageMenu: pageMenu
         case .tabGroups: tabGroupsMenu
         case .reader: readerButton
+        case .translate: translateButton
         default: EmptyView()
         }
     }
@@ -231,6 +228,22 @@ public struct ToolbarItemView: View {
             tools.toggleReader()
         }
         .disabled(!tools.canToggleReader)
+        .help(t(info.label))
+    }
+
+    /// Translate: a click translates the page or shows the original; the menu has the language,
+    /// site and target choices.
+    private var translateButton: some View {
+        let info = item.info
+        let translation = model.translation
+        return Menu {
+            PageTranslationToolbarMenu(controller: translation)
+        } label: {
+            Label(t(info.label), systemImage: translation.isTranslated ? "translate" : info.symbol)
+        } primaryAction: {
+            if translation.canToggle { translation.toggle() }
+        }
+        .disabled(!translation.hasPage)
         .help(t(info.label))
     }
 

@@ -885,7 +885,11 @@ the visible part of the page, a `.translationTask` session (`pageTranslationSess
 `PageHost.swift`) translates them, and the script puts the text back and translates text that appears
 later (`translation.translate_changes`). The page's language comes from `<html lang>`, else a guess of
 the script. Rules (`translation.*`, same file as the desktop): `offer`, `target_language`, `never_sites`
-(and subdomains), `known_languages`; "Always translate on this site" is the profile's `translate_auto`.
+(and subdomains), `known_languages` ("Never translate <Language>"), `always_languages` ("Always translate
+<Language>", Apple-only: translates by itself when the language data is installed; never lists win);
+"Always translate on this site" is the profile's `translate_auto`. The "translated" bar fades out after
+`translation.bar_hide_seconds` (4; 0: stays), the offer bar stays until answered. The Mac toolbar item
+`translate` has a menu (like Reader's) with the language, site and target choices.
 Tests: `PageTranslationTests` (rules, protocol, script filter rules, batches, state) and
 `PageTranslationControllerTests` (offer and start flow with a fake host; the framework session itself
 needs a device).

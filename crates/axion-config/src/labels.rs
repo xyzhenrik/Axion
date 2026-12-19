@@ -162,6 +162,7 @@ pub const STRING_LISTS: &[&str] = &[
     "safe_browsing.exceptions",
     "shields.sign_in_hosts",
     "tabs.external_protocol_allow",
+    "translation.always_languages",
     "translation.known_languages",
     "translation.never_sites",
 ];
@@ -348,6 +349,20 @@ fn build() -> Vec<KeyLabel> {
         row("translation.offer", "general", translation, tr_mark("Offer to translate pages")),
         row("translation.target_language", "general", translation, tr_mark("Translate pages into"))
             .choices(apple_translation_targets()),
+        row(
+            "translation.always_languages",
+            "general",
+            translation,
+            tr_mark("Always translate these languages"),
+        ),
+        row(
+            "translation.known_languages",
+            "general",
+            translation,
+            tr_mark("Never translate these languages"),
+        ),
+        row("translation.bar_hide_seconds", "general", translation, tr_mark("Hide the translated bar after"))
+            .range(0.0, 30.0, 1.0),
         row("network.navigation_timeout_seconds", "general", "", tr_mark("Stop waiting for a page after"))
             .range(0.0, 120.0, 5.0),
         row("downloads.directory", "general", downloads, tr_mark("Download folder")),

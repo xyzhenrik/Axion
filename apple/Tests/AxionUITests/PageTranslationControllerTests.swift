@@ -84,12 +84,13 @@ final class PageTranslationControllerTests: XCTestCase {
     }
 
     private func makeController(
-        answer: TranslationAvailability = .downloadable, sites: FakeSiteStore = FakeSiteStore()
+        answer: TranslationAvailability = .downloadable, sites: FakeSiteStore = FakeSiteStore(),
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { _ in }
     ) throws -> (PageTranslationController, TranslationFakeHost, AxionSettings) {
         let settings = try AxionSettings(configDirectory: directory.appendingPathComponent("config"))
         let controller = PageTranslationController(
             settings: settings, sites: sites, checker: FakeChecker(answer: answer),
-            selection: { [unowned self] in self.selection }, interfaceLanguage: { "en" })
+            sleep: sleep, selection: { [unowned self] in self.selection }, interfaceLanguage: { "en" })
         let host = TranslationFakeHost()
         host.show("https://www.example.com/page")
         controller.attach(host, tab: tab)
@@ -275,6 +276,141 @@ final class PageTranslationControllerTests: XCTestCase {
         XCTAssertTrue(controller.selectedState.isTranslating)
         controller.toggleAlwaysForSite()
         XCTAssertNil(sites.pairs["example.com"])
+    }
+
+    // MARK: Always translate a language
+
+    private func storedLists(_ settings: AxionSettings) throws -> TranslationSettings {
+        _ = try settings.reload()
+        return TranslationSettings(values: settings.values())
+    }
+
+    func testALanguageSetToAlwaysTranslatesByItselfWhenTheLanguageDataIsThere() async throws {
+        let (controller, host, settings) = try makeController(answer: .installed)
+        try settings.set("translation.always_languages", .list([.string("fr")]))
+        try settings.save()
+        host.send(language("fr-CA"))
+        await settle()
+        XCTAssertEqual(controller.selectedState.phase, .working)
+        XCTAssertEqual(controller.selectedState.pair, TranslationPair(source: "fr", target: "en"))
+        // Another language is only offered (or, as here with data installed, left to the offer).
+        host.send(TranslateMessage(kind: .navigated))
+        host.send(language("de"))
+        await settle()
+        XCTAssertEqual(controller.selectedState.offeredSource, "de")
+    }
+
+    func testALanguageSetToAlwaysIsOfferedWhenTheLanguageDataIsNotThereYet() async throws {
+        let (controller, host, settings) = try makeController(answer: .downloadable)
+        try settings.set("translation.always_languages", .list([.string("fr")]))
+        try settings.save()
+        host.send(language("fr"))
+        await settle()
+        XCTAssertEqual(controller.selectedState.offeredSource, "fr")
+    }
+
+    func testNeverForASiteBeatsAnAlwaysLanguage() async throws {
+        let (controller, host, settings) = try makeController(answer: .installed)
+        try settings.set("translation.always_languages", .list([.string("fr")]))
+        try settings.set("translation.never_sites", .list([.string("example.com")]))
+        try settings.save()
+        host.send(language("fr"))
+        await settle()
+        XCTAssertEqual(controller.selectedState.phase, .idle)
+    }
+
+    func testTheAlwaysLanguageChoiceIsStoredTranslatesAndIsForgottenAgain() async throws {
+        let (controller, host, settings) = try makeController()
+        host.send(language("fr"))
+        await settle()
+        XCTAssertTrue(controller.canChooseLanguage)
+        controller.toggleAlwaysForLanguage()
+        await settle()
+        XCTAssertTrue(controller.isAlwaysForLanguage)
+        XCTAssertTrue(controller.selectedState.isTranslating)
+        XCTAssertEqual(try storedLists(settings).alwaysLanguages, ["fr"])
+        controller.toggleAlwaysForLanguage()
+        XCTAssertFalse(controller.isAlwaysForLanguage)
+        XCTAssertEqual(try storedLists(settings).alwaysLanguages, [])
+    }
+
+    func testNeverForALanguageReplacesAlwaysAndClosesTheOffer() async throws {
+        let (controller, host, settings) = try makeController()
+        try settings.set("translation.always_languages", .list([.string("fr")]))
+        try settings.save()
+        host.send(language("fr"))
+        await settle()
+        controller.toggleNeverForLanguage()
+        XCTAssertTrue(controller.isNeverForLanguage)
+        XCTAssertFalse(controller.isAlwaysForLanguage)
+        XCTAssertFalse(controller.selectedState.showsBar)
+        let stored = try storedLists(settings)
+        XCTAssertEqual(stored.knownLanguages, ["fr"])
+        XCTAssertEqual(stored.alwaysLanguages, [])
+        // The next French page is not offered.
+        host.send(TranslateMessage(kind: .navigated))
+        host.send(language("fr"))
+        await settle()
+        XCTAssertNil(controller.selectedState.offeredSource)
+    }
+
+    func testNoLanguageChoiceForAPageInTheTargetLanguageOrOfUnknownLanguage() async throws {
+        let (controller, host, _) = try makeController()
+        XCTAssertFalse(controller.canChooseLanguage)
+        host.send(language("en"))
+        await settle()
+        XCTAssertFalse(controller.canChooseLanguage)
+    }
+
+    func testTheTargetCanBeChangedAndAShownTranslationGoesBack() async throws {
+        let (controller, host, settings) = try makeController()
+        host.send(language("fr"))
+        await settle()
+        controller.translate()
+        await settle()
+        controller.setTarget("de")
+        XCTAssertEqual(controller.targetCode(), "de")
+        XCTAssertEqual(try storedLists(settings).targetLanguage, "de")
+        XCTAssertEqual(controller.selectedState.phase, .idle)
+        XCTAssertTrue(host.scripts.contains { $0.contains("stop()") })
+    }
+
+    // MARK: The translated bar fades out
+
+    func testTheTranslatedBarHidesItselfAfterTheConfiguredTime() async throws {
+        let (controller, host, _) = try makeController()
+        host.send(language("fr"))
+        await settle()
+        controller.translate()
+        await settle()
+        // A page without text of its own is translated at once.
+        host.send(TranslateMessage(kind: .progress, done: 0, total: 0))
+        await settle()
+        XCTAssertEqual(controller.selectedState.phase, .translated)
+        XCTAssertFalse(controller.selectedState.showsBar)
+        XCTAssertTrue(controller.isTranslated)
+    }
+
+    func testTheTranslatedBarStaysWhenTheTimeIsZero() async throws {
+        let (controller, host, settings) = try makeController()
+        try settings.set("translation.bar_hide_seconds", .int(0))
+        try settings.save()
+        host.send(language("fr"))
+        await settle()
+        controller.translate()
+        await settle()
+        host.send(TranslateMessage(kind: .progress, done: 0, total: 0))
+        await settle()
+        XCTAssertEqual(controller.selectedState.phase, .translated)
+        XCTAssertTrue(controller.selectedState.showsBar)
+    }
+
+    func testTheOfferBarNeverHidesItself() async throws {
+        let (controller, host, _) = try makeController()
+        host.send(language("fr"))
+        await settle()
+        XCTAssertEqual(controller.selectedState.offeredSource, "fr")
+        XCTAssertTrue(controller.selectedState.showsBar)
     }
 
     // MARK: Tabs

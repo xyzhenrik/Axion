@@ -84,6 +84,48 @@ final class PageTranslationTests: XCTestCase {
         XCTAssertEqual(PageTranslationPolicy.offeredSource(input("de", settings: settings)), "de")
     }
 
+    func testAnAlwaysLanguageIsTranslatedByItself() {
+        var settings = TranslationSettings()
+        settings.alwaysLanguages = ["fr", "DE"]
+        let pair = PageTranslationPolicy.automaticPair(input("fr-CA", settings: settings), sitePair: nil)
+        XCTAssertEqual(pair?.from, "fr")
+        XCTAssertEqual(pair?.to, "en")
+        XCTAssertEqual(PageTranslationPolicy.automaticPair(input("de", settings: settings), sitePair: nil)?.from, "de")
+        // Another language, the target itself and an unknown language are left alone.
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("es", settings: settings), sitePair: nil))
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("en", settings: settings), sitePair: nil))
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("", settings: settings), sitePair: nil))
+    }
+
+    func testNeverBeatsAlwaysAndNeedsNoOfferSetting() {
+        var settings = TranslationSettings()
+        settings.alwaysLanguages = ["fr"]
+        settings.knownLanguages = ["fr"]
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("fr", settings: settings), sitePair: nil))
+        settings.knownLanguages = []
+        settings.neverSites = ["example.com"]
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("fr", settings: settings), sitePair: nil))
+        settings.neverSites = []
+        settings.offer = false
+        XCTAssertNotNil(PageTranslationPolicy.automaticPair(input("fr", settings: settings), sitePair: nil))
+        // No site (start page, files): nothing happens by itself.
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("fr", host: nil, settings: settings), sitePair: nil))
+    }
+
+    func testASitePairWinsAndMustMatchLanguageAndTarget() {
+        let settings = TranslationSettings()
+        let site = (from: "fr", to: "en")
+        XCTAssertEqual(PageTranslationPolicy.automaticPair(input("fr", settings: settings), sitePair: site)?.from, "fr")
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("de", settings: settings), sitePair: site))
+        XCTAssertNil(PageTranslationPolicy.automaticPair(input("fr", target: "es", settings: settings), sitePair: site))
+    }
+
+    func testALanguageListChangesByCodeNotByTag() {
+        XCTAssertEqual(PageTranslationPolicy.languages(["de-AT", "fr"], toggling: "de", on: false), ["fr"])
+        XCTAssertEqual(PageTranslationPolicy.languages(["fr"], toggling: "de", on: true), ["fr", "de"])
+        XCTAssertEqual(PageTranslationPolicy.languages(["de"], toggling: "de", on: true), ["de"])
+    }
+
     func testNeverSitesCoverTheirSubdomains() {
         var settings = TranslationSettings()
         settings.neverSites = ["example.com", " ", "News.Site"]
@@ -123,6 +165,13 @@ final class PageTranslationTests: XCTestCase {
         XCTAssertEqual(read.targetLanguage, "fr")
         XCTAssertEqual(read.neverSites, ["a.example", "b.example"])
         XCTAssertEqual(read.knownLanguages, ["es"])
+        XCTAssertEqual(read.alwaysLanguages, [])
+        XCTAssertEqual(read.barHideSeconds, 4)
+        try settings.set("translation.always_languages", .list([.string("fr")]))
+        try settings.set("translation.bar_hide_seconds", .int(0))
+        let more = TranslationSettings(values: settings.values())
+        XCTAssertEqual(more.alwaysLanguages, ["fr"])
+        XCTAssertEqual(more.barHideSeconds, 0)
     }
 
     func testASitesAlwaysTranslateValueRoundTripsAndResetClearsIt() throws {
@@ -301,5 +350,25 @@ final class PageTranslationTests: XCTestCase {
         state = state.closingBar()
         XCTAssertEqual(state.phase, .translated)
         XCTAssertFalse(state.showsBar)
+    }
+
+    func testTheTranslatedBarFadesOutAfterTheConfiguredSeconds() {
+        let pair = TranslationPair(source: "fr", target: "en")
+        let working = TranslationTabState().beginning(pair)
+        // Only a finished translation fades out: not the offer, the progress, a failure.
+        XCTAssertNil(working.barHideDelay(seconds: 4))
+        XCTAssertNil(TranslationTabState().offering("fr").barHideDelay(seconds: 4))
+        XCTAssertNil(working.failing(.failed).barHideDelay(seconds: 4))
+        let done = working.batchSucceeded().applying(message(.progress, done: 1, total: 1))
+        XCTAssertEqual(done.phase, .translated)
+        XCTAssertEqual(done.barHideDelay(seconds: 4), 4)
+        XCTAssertEqual(done.barHideDelay(seconds: 10), 10)
+        // 0 keeps the bar.
+        XCTAssertNil(done.barHideDelay(seconds: 0))
+        // Once hidden (by the timer or the close button) nothing is left to schedule.
+        let hidden = done.hidingBar()
+        XCTAssertNil(hidden.barHideDelay(seconds: 4))
+        XCTAssertFalse(hidden.showsBar)
+        XCTAssertTrue(hidden.isTranslating)
     }
 }

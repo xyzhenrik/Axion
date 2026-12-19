@@ -486,14 +486,16 @@ language data is the system's, it asks the person to download it). The desktop's
 | `page.js` (finds visible text in batches, puts translations back, restores the original, translates later changes) | the same script, from the core (`axion-translate` without its `net` feature, `crates/axion-ffi/src/translate.rs`), in its own content world |
 | Bergamot models, consent to download | the system's `LanguageAvailability`, `prepareTranslation()` and its download sheet |
 | the Translate popover offer | a glass bar over the page (`PageTranslationBar`): "Translate this page?" with Translate, Not Now, "Always translate on this site", "Never for this site"; while working "Translating..." and Show Original; a failure with Try Again |
-| `translation.offer`, `target_language`, `never_sites`, `known_languages`, `translate_changes`, batch sizes, `scope`, `viewport_margin`, `first_pieces`, `inflight_batches`, `detect_min_chars` | read from `config.toml`; Settings > General has `offer` and `target_language` (the languages the system translates into; empty: the interface language) |
+| `translation.offer`, `target_language`, `never_sites`, `known_languages`, `translate_changes`, batch sizes, `scope`, `viewport_margin`, `first_pieces`, `inflight_batches`, `detect_min_chars` | read from `config.toml`; Settings > General has `offer`, `target_language` (the languages the system translates into; empty: the interface language), and the two language lists below |
+| Apple-only keys `translation.always_languages` (list of codes), `translation.bar_hide_seconds` (default 4, 0: the bar stays) | General rows: "Always translate these languages" (a text list with remove), "Hide the translated bar after". A page whose language is listed translates by itself once its language data is on the device (else the bar asks); `known_languages` ("Never translate these languages", the desktop's never-offer list) beats it, as does `never_sites`; a site's `translate_auto` pair wins over both. The "translated" bar fades out after `bar_hide_seconds`; the offer bar stays until answered |
 | site key `translate_auto` (`de>en`) | same key; "Reset for this site" clears it; an auto site translates by itself only when the language data is on the device, else the bar asks |
-| Translate button, page menu, address menu | Mac: toolbar item `translate`, View > Translate Page / Show Original (keymap action `translate_page`), Page Menu; iPhone: More sheet; iPad: More menu; both: the address field's long-press menu |
+| Translate button, page menu, address menu | Mac: toolbar item `translate` (click translates or shows the original; its menu: Translate Page / Show Original, Always / Never translate <Language>, Always translate on this site, Never for this site, Translate Into submenu; the bar's ... menu has the language and site items too), View > Translate Page / Show Original (keymap action `translate_page`), Page Menu; iPhone: More sheet; iPad: More menu; both: the address field's long-press menu |
 
 Not on Apple: `translation.backend`, `endpoint_url`, `endpoint_api_key`, `models_*`, `engine_*`,
 `prewarm` (they stay in the file, no row). Pages in a language the system does not translate get no
-offer; the Translate item shows "This language isn't available.". `translation.known_languages` and
-`never_sites` have no editor yet: "Never for this site" writes `never_sites`, the rest is file only.
+offer; the Translate item shows "This language isn't available.". "Never for this site" writes `never_sites`
+(no editor yet, file only); "Always / Never translate <Language>" write `always_languages` and `known_languages`
+(Settings > General edits both lists; a language is on one list at most).
 Files: `AxionKit/PageTranslation.swift` (offer rule, messages, batches), `TranslationTabState.swift`,
 `AxionUI/PageTranslationController.swift` (session, queue, offer), `PageTranslationViews.swift`,
 `WebKitPageHost+Translation.swift`.

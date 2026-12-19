@@ -89,6 +89,10 @@ public struct TranslationSettings: Equatable, Sendable {
     public var neverSites: [String] = []
     /// `translation.known_languages`: languages that are never offered.
     public var knownLanguages: [String] = []
+    /// `translation.always_languages`: pages in these languages are translated by themselves.
+    public var alwaysLanguages: [String] = []
+    /// `translation.bar_hide_seconds`: the "translated" bar fades out after this long (0: stays).
+    public var barHideSeconds: UInt32 = 4
 
     public init() {}
 
@@ -97,6 +101,9 @@ public struct TranslationSettings: Equatable, Sendable {
         targetLanguage = values["translation.target_language"]?.stringValue ?? targetLanguage
         neverSites = Self.strings(values["translation.never_sites"])
         knownLanguages = Self.strings(values["translation.known_languages"])
+        alwaysLanguages = Self.strings(values["translation.always_languages"])
+        barHideSeconds = values["translation.bar_hide_seconds"]?.intValue.map { UInt32(clamping: max($0, 0)) }
+            ?? barHideSeconds
     }
 
     private static func strings(_ value: SchemaValue?) -> [String] {
@@ -137,6 +144,33 @@ public enum PageTranslationPolicy {
         }
         let known = input.settings.knownLanguages.compactMap(TranslationLanguages.code(of:))
         return known.contains(source) ? nil : source
+    }
+
+    /// The pair a page is translated by without asking, or nil. A site's "always translate" pair
+    /// (`sitePair`) wins when it matches the page's language and the target. Else the page is
+    /// translated when its language is in `always_languages`, unless the site is listed in
+    /// `never_sites` or the language is in `known_languages` ("never" beats "always"). The
+    /// language rule needs a site (the start page and files are left alone) and ignores `offer`,
+    /// which only governs the bar.
+    public static func automaticPair(
+        _ input: Input, sitePair: (from: String, to: String)?
+    ) -> (from: String, to: String)? {
+        guard let source = TranslationLanguages.code(of: input.pageLanguage), source != input.target else {
+            return nil
+        }
+        if let sitePair, sitePair.from == source, sitePair.to == input.target { return sitePair }
+        guard let host = input.host, !siteListed(input.settings.neverSites, host: host) else { return nil }
+        let never = input.settings.knownLanguages.compactMap(TranslationLanguages.code(of:))
+        guard !never.contains(source) else { return nil }
+        let always = input.settings.alwaysLanguages.compactMap(TranslationLanguages.code(of:))
+        return always.contains(source) ? (from: source, to: input.target) : nil
+    }
+
+    /// `codes` with `code` added or removed (compared as language codes, so `de-AT` and `de`
+    /// are one); what a language list of the settings becomes after a menu choice.
+    public static func languages(_ codes: [String], toggling code: String, on: Bool) -> [String] {
+        let kept = codes.filter { TranslationLanguages.code(of: $0) != code }
+        return on ? kept + [code] : kept
     }
 
     /// The language to translate into: the setting's code, else the interface language's.
