@@ -182,11 +182,18 @@ public struct PlaylistItem: Identifiable, Hashable, Sendable {
     public let watched: Bool
     /// The core's download state of the video (`none`, `downloading`, `done`, `failed`, ...).
     public let downloadState: String
+    /// Path of the thumbnail file the core keeps, empty for none.
+    public let thumbnailPath: String
+    /// When playback last started, nil if never.
+    public let playedAt: Date?
 
     public init(
         id: Int64, list: String, title: String, pageURL: String, mediaURL: String?, duration: TimeInterval,
-        addedAt: Date, position: TimeInterval, watched: Bool, downloadState: String
+        addedAt: Date, position: TimeInterval, watched: Bool, downloadState: String,
+        thumbnailPath: String = "", playedAt: Date? = nil
     ) {
+        self.thumbnailPath = thumbnailPath
+        self.playedAt = playedAt
         self.id = id
         self.list = list
         self.title = title

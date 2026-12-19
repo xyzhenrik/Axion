@@ -114,6 +114,8 @@ struct AxionMacApp: App {
         // `sidebar.reading_list_mark_read_on_open`: opening a Reading List page marks it read.
         model.marksReadingItemsReadOnOpen =
             settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
+        // `playlist.*`: resume, autoadvance and the position rules of the Playlist's player.
+        model.applyPlaylistSettings { settingsModel.value($0) }
         // A saved change reaches the rest of the app at once.
         settingsModel.onChange = { [weak model, weak settingsModel] in
             guard let model, let settingsModel else { return }
@@ -123,6 +125,7 @@ struct AxionMacApp: App {
             model.marksReadingItemsReadOnOpen =
                 settingsModel.value("sidebar.reading_list_mark_read_on_open")?.boolValue ?? true
             model.applyAddressBarSettings { settingsModel.value($0) }
+            model.applyPlaylistSettings { settingsModel.value($0) }
             model.vault?.apply(settingsModel)
             model.autofill?.apply(settingsModel)
             if let template = settingsModel.value("general.search_url")?.stringValue, !template.isEmpty {

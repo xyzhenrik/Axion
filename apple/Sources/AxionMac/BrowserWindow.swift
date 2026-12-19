@@ -93,6 +93,8 @@ struct BrowserWindow: View {
             model.toolbar.refresh()
         }
         .addBookmarkSheet(model)
+        // The Playlist's player (the system's) over the window.
+        .playlistPlayer(model)
         .sheet(isPresented: Binding(get: { model.showsImportSheet }, set: { model.showsImportSheet = $0 })) {
             if let importer = model.importer {
                 ImportSheet(importer: importer)

@@ -139,8 +139,8 @@ never to content:
   data (Reading List: the desktop's table, unread pages first under "Unread" / "Read", each row
   with the unread dot, the site's icon, title and host; a tap opens it and marks it read, swipe
   right marks it read or unread, swipe left removes it, the menu has Open, Mark as Read / Unread,
-  Copy Link and Remove from Reading List, the toolbar Clear Read Items; Playlist:
-  open page, copy address, remove; Downloads: see "Downloads" below).
+  Copy Link and Remove from Reading List, the toolbar Clear Read Items; Playlist: see "Playlist
+  playback" below; Downloads: see "Downloads" below).
   Bookmarks (`BookmarksView`): the folders as an outline under "Favourites" (the top level, which the
   start page's Bookmarks tiles show), search, new / rename / move / delete folders (a folder never goes
   into its own subtree), drag a row onto a folder or in front of another bookmark (Mac, iPad), Edit
@@ -549,8 +549,34 @@ To run on a device, pick your team under Signing & Capabilities (or set `DEVELOP
   `WebKitPageHost`) finds a `<video>`/`<audio>` with a web address and a finite duration
   (`PageMedia`), "Add to Playlist" (`text.badge.plus`, left of Reload) saves the page, the media
   address, title and duration to the Playlist and morphs into a checkmark; the page's More
-  menu (iPhone sheet, iPad menu, Mac Bookmarks menu) has the same entry. No thumbnail: the
-  core's Playlist item has no picture field.
+  menu (iPhone sheet, iPad menu, Mac Bookmarks menu) has the same entry. No thumbnail is made
+  on Apple yet (the row shows the core's thumbnail file when an item has one).
+- **Playlist playback** (no player UI of Axion's own, user decision: the system's player plays).
+  `BrowserModel+Playlist.swift` owns the queue (`PlaylistQueue` in AxionKit: Play All, Next,
+  Previous, Shuffle, Repeat Off / All / One, a removed item's place is taken by the next), the rules
+  are in `AxionKit/PlaylistPlayback.swift` (`MediaRouting`, `PlaylistPolicy`, `PlaylistProgress`,
+  `PageVideoReport`, `PlaybackCookies`, `PlaylistOrdering`, all tested in `PlaylistPlaybackTests`).
+  A row (or Play All, in the shown rows' order) plays by `MediaRouting.route` (extension, then MIME):
+  a plain media file or HLS stream (`mp4 m4v mov m3u8 mp3 m4a aac wav aif caf flac ...`) goes to
+  `PlaylistPlayer` (`AVPlayer`) shown by `AVPlayerViewController` in a full screen cover (iPhone,
+  iPad; PiP, AirPlay, the system controls) or `AVPlayerView` in a sheet (Mac); WebM, Ogg, Matroska
+  and addresses without an extension are probed first (`AVURLAsset.isPlayable`); a `blob:` address,
+  a manifest AVFoundation cannot read (`.mpd`) and a page (YouTube) open in a tab, where the page's
+  own player plays and the media script reports position and end (only while a Playlist item is
+  tracked, `WebKitPageHost.reportsVideo`; a report counts when its address or length (within 5 %)
+  is the item's, so an advertisement does not). The site's cookies (from the account's
+  `WKWebsiteDataStore`) and a `Referer` go into the `AVURLAsset` options; an asset that fails or is
+  not ready after `playlist.load_timeout_seconds` falls back to opening the page. Keys applied:
+  `playlist.resume_playback`, `playlist.autoadvance`, `playlist.watched_fraction`,
+  `playlist.position_save_seconds`, `playlist.min_resume_seconds`, `playlist.resume_rewind_seconds`,
+  `playlist.load_timeout_seconds` (`playlist.remember_volume` stays hidden: the system player keeps
+  the volume). The position is saved while playing (`setPlaylistProgress`), a finished video starts
+  over, resuming rewinds `resume_rewind_seconds`. Rows: swipe right or the menu marks watched /
+  unwatched, drag to reorder (not while a search filters; iPhone and iPad: Edit), the menu has
+  Play, Open Page, Remove; the playing row shows a speaker. iOS: `AVAudioSession` `.playback` and
+  `UIBackgroundModes: audio` (project.yml) keep audio going, the Now Playing card has Play, Pause,
+  Next, Previous and scrubbing (`MPRemoteCommandCenter`); closing a video's window stops it unless
+  Picture in Picture runs, a sound goes on.
 - **iPad toolbar** (`PadToolbarLayout`): the field is 44 pt tall; as the window narrows Bookmark
   and Reading List, then New Tab, move into a More menu (which also has Settings); the trailing
   button is the tab overview. The tab bar shows from the second tab and slides in and out with a

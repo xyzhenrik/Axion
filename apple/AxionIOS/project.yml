@@ -54,6 +54,10 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         # Download progress as a Live Activity (Lock Screen, Dynamic Island): downloads.live_activity.
         NSSupportsLiveActivities: true
+        # Playlist audio goes on with the screen off or the app in the background (the player's
+        # audio session is .playback; the Now Playing card has the controls).
+        UIBackgroundModes:
+          - audio
         # The passwords unlock with Face ID (else the passcode): the system shows this the first
         # time. English here; Resources/<lang>.lproj/InfoPlist.strings translates it.
         NSFaceIDUsageDescription: Axion uses Face ID to unlock your saved passwords.

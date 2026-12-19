@@ -579,6 +579,12 @@ mod tests {
         let item = all.iter().find(|i| i.id == a).unwrap();
         assert!(item.watched);
         assert_eq!(item.position, 30.0);
+        p.mark_playlist_played(a).unwrap();
+        assert!(p.playlist_items(10).unwrap().iter().any(|i| i.id == a && i.played_at > 0));
+        p.set_playlist_order(vec![a, b]).unwrap();
+        assert_eq!(p.playlist_items(10).unwrap()[0].id, a);
+        p.set_playlist_order(vec![b, a]).unwrap();
+        assert_eq!(p.playlist_items(10).unwrap()[0].id, b);
         p.remove_playlist_item(b).unwrap();
         p.remove_playlist_item(9_999).unwrap();
         assert_eq!(p.playlist_items(10).unwrap().len(), 1);

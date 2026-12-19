@@ -188,7 +188,24 @@ public final class BrowserModel {
     /// The download list (running, paused and ended downloads), newest first.
     public var downloads: [DownloadItem] { downloadsController.items }
     /// The Playlist's videos.
-    public private(set) var playlist: [PlaylistItem] = []
+    public internal(set) var playlist: [PlaylistItem] = [] {
+        didSet { syncPlaylistQueue() }
+    }
+    /// Plays the Playlist's media files in the system's player (`BrowserModel+Playlist.swift`).
+    public let playlistPlayer = PlaylistPlayer()
+    /// What plays after what (Play All, Next, Previous, Shuffle, Repeat).
+    public internal(set) var playlistQueue = PlaylistQueue()
+    /// The tab that plays a Playlist item in the page's own player, if any.
+    public internal(set) var playlistPageTrack: PlaylistPageTrack?
+    /// The `[playlist]` settings playback follows.
+    public var playlistPolicy = PlaylistPolicy() {
+        didSet { playlistPlayer.policy = playlistPolicy }
+    }
+    /// The Playlist panel is open (a sheet: it shows the player itself, see `playlistPlayer(_:inPanel:)`).
+    public var playlistPanelOpen = false
+    /// The cookies of the account's web views for the player (nil: the normal store's).
+    @ObservationIgnored var playlistCookieProvider: (@MainActor () async -> [HTTPCookie])?
+    @ObservationIgnored var playlistLoadTask: Task<Void, Never>?
     /// The Reading List, newest first.
     public private(set) var readingList: [ReadingListItem] = []
     /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
@@ -387,6 +404,7 @@ public final class BrowserModel {
         thumbnailFiles?.prune()
         // Only the real page hosts use Shields (tests bring their own hosts and stay offline).
         if makeHost == nil { shields.start() }
+        wirePlaylistPlayer()
         newTab()
         reloadLibrary()
     }
@@ -820,7 +838,12 @@ public final class BrowserModel {
         autofill.declineSave(tab: id.uuidString)
     }
 
-    private func host(for id: UUID) -> any PageHost {
+    /// The host of tab `id` when it has one (nothing is created).
+    func existingHost(for id: UUID) -> (any PageHost)? {
+        hosts[id]
+    }
+
+    func host(for id: UUID) -> any PageHost {
         if let existing = hosts[id] { return existing }
         let isPrivateTab = tabs.first(where: { $0.id == id })?.isPrivate == true
         let created = isPrivateTab ? makePrivateHost() : makeHost()
@@ -833,6 +856,9 @@ public final class BrowserModel {
         if let translatable = created as? any PageTranslationHost { translation.attach(translatable, tab: id) }
         if let web = created as? WebKitPageHost {
             web.onAddVideoToPlaylist = { [weak self] src in self?.addVideoToPlaylist(src, from: id) }
+            web.videoReportInterval = playlistPolicy.positionSaveSeconds
+            web.reportsVideo = playlistPageTrack?.tab == id
+            web.onVideoReport = { [weak self] report in self?.handlePageVideo(report, in: id) }
         }
         if let ui = created as? any PageUIHost {
             ui.onCloseRequest = { [weak self] in self?.close(id) }
@@ -1626,6 +1652,7 @@ public final class BrowserModel {
         guard let profile else { return }
         do {
             try profile.removePlaylistItem(id: item.id)
+            stopPlaylistPlayback(ifPlaying: item.id)
             playlist = try profile.playlist()
         } catch {
             errorMessage = error.localizedDescription

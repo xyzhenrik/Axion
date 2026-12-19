@@ -105,6 +105,19 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     public var autofillTab = ""
     /// The tab is muted (the media script's flag in every frame and in new documents).
     private var muted = false
+    /// The page's main video reports its position and its end (`onVideoReport`): only while the
+    /// tab plays a Playlist item (it costs a message every `videoReportInterval` seconds).
+    public var reportsVideo = false {
+        didSet {
+            guard reportsVideo != oldValue else { return }
+            installMediaScript()
+            pushToMediaFrames("window.__axionMedia && window.__axionMedia.setReportVideo(\(reportsVideo)); 0")
+        }
+    }
+    /// How often the video's position is reported while it plays (`playlist.position_save_seconds`).
+    public var videoReportInterval: TimeInterval = 5
+    /// The page's video moved, paused or ended (a message of the media script; any frame).
+    public var onVideoReport: ((PageVideoReport) -> Void)?
     /// The frames running the media script, by the token each one made for itself.
     private var mediaFrames: [String: WKFrameInfo] = [:]
     /// The frames (tokens) whose media play with sound.
@@ -754,7 +767,10 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         contentController.removeAllUserScripts()
         contentController.addUserScript(
             WKUserScript(
-                source: Self.mediaScript(muted: muted, inline: Self.playsInlineOnly), injectionTime: .atDocumentStart,
+                source: Self.mediaScript(
+                    muted: muted, inline: Self.playsInlineOnly, reportsVideo: reportsVideo,
+                    reportInterval: videoReportInterval),
+                injectionTime: .atDocumentStart,
                 forMainFrameOnly: false, in: mediaWorld))
         contentController.addUserScript(
             WKUserScript(
@@ -829,12 +845,21 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     /// (the document was left).
     fileprivate func mediaMessage(_ message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let token = body["token"] as? String else { return }
+        if let video = body["video"] {
+            if let report = PageVideoReport.parse(video) { onVideoReport?(report) }
+            return
+        }
         if body["gone"] as? Bool == true {
             mediaFrames[token] = nil
             audibleFrames.remove(token)
             mediaReports[token] = nil
         } else {
             mediaFrames[token] = message.frameInfo
+            if body["hello"] as? Bool == true, reportsVideo {
+                webView.evaluateJavaScript(
+                    "window.__axionMedia && window.__axionMedia.setReportVideo(true); 0", in: message.frameInfo,
+                    in: mediaWorld, completionHandler: nil)
+            }
             if body["hello"] as? Bool == true, muted {
                 webView.evaluateJavaScript(
                     "window.__axionMedia && window.__axionMedia.setMuted(true); 0", in: message.frameInfo,
@@ -849,8 +874,23 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         publish(finished: false)
     }
 
+    /// Runs `call` in every frame that runs the media script.
+    private func pushToMediaFrames(_ call: String) {
+        for frame in mediaFrames.values {
+            webView.evaluateJavaScript(call, in: frame, in: mediaWorld, completionHandler: nil)
+        }
+    }
+
+    /// Moves the page's longest video or audio to `seconds` (resuming a Playlist item).
+    public func seekMedia(to seconds: TimeInterval) {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        pushToMediaFrames("window.__axionMedia && window.__axionMedia.seek(\(seconds)); 0")
+    }
+
     /// The media script (one run per document and frame, in the `axion-media` world).
-    private static func mediaScript(muted: Bool, inline: Bool) -> String {
+    private static func mediaScript(
+        muted: Bool, inline: Bool, reportsVideo: Bool, reportInterval: TimeInterval
+    ) -> String {
         """
         (() => {
           if (window.__axionMedia) { return; }
@@ -858,6 +898,8 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
           const forced = new WeakSet();
           let muted = \(muted);
           const inline = \(inline);
+          let reportVideo = \(reportsVideo);
+          const reportMs = \(Int((reportInterval * 1000).rounded()));
           let audible = false;
           let observer = null;
           let pending = false;
@@ -962,6 +1004,31 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
           for (const type of ['loadstart', 'loadedmetadata', 'durationchange', 'play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
             document.addEventListener(type, onMediaEvent, true);
           }
+          // The playing video's position and end, for the Playlist (only while asked for).
+          let lastVideoPost = 0;
+          const onVideoEvent = (event) => {
+            const m = event.target;
+            if (!reportVideo || !(m instanceof HTMLMediaElement) || !isFinite(m.duration) || m.duration <= 0) { return; }
+            // The pause that comes with the end is not reported: the end is (once).
+            if (event.type === 'pause' && m.ended) { return; }
+            const now = Date.now();
+            if (event.type === 'timeupdate' && now - lastVideoPost < reportMs) { return; }
+            lastVideoPost = now;
+            post({token: token, video: {
+              src: m.currentSrc || m.src || '', currentTime: m.currentTime, duration: m.duration,
+              ended: event.type === 'ended'
+            }});
+          };
+          for (const type of ['loadedmetadata', 'durationchange', 'pause', 'ended', 'timeupdate']) {
+            document.addEventListener(type, onVideoEvent, true);
+          }
+          const seek = (seconds) => {
+            let best = null;
+            for (const m of mediaElements()) {
+              if (isFinite(m.duration) && m.duration > 0 && (!best || m.duration > best.duration)) { best = m; }
+            }
+            if (best) { best.currentTime = Math.max(0, Math.min(seconds, best.duration - 1)); }
+          };
           window.addEventListener('pagehide', () => {
             audible = false;
             post({token: token, gone: true});
@@ -971,7 +1038,9 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
           });
           // Elements that were ready before the script saw their events.
           window.addEventListener('load', () => { setTimeout(schedule, 500); });
-          window.__axionMedia = {setMuted: setMuted};
+          window.__axionMedia = {
+            setMuted: setMuted, seek: seek, setReportVideo: (flag) => { reportVideo = flag; }
+          };
           post({token: token, hello: true});
           if (muted) { setMuted(true); }
         })();

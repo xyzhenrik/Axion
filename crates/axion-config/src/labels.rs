@@ -941,12 +941,10 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     ("permissions.clipboard", "WebKit asks for the clipboard itself"),
     ("permissions.other", "no other permission prompts in WKWebView"),
     ("preferences.site.insecure_content", "WebKit always blocks insecure active content"),
-    // Media: Axion's own player and Playlist are desktop features
+    // Media: Axion's own player is a desktop feature (the Playlist plays in the system's player)
     ("media.skip_seconds", "WebKit's player is the system's"),
     ("media.default_playback_speed", "WebKit's player is the system's"),
-    ("playlist.resume_playback", "no Playlist player on Apple yet"),
-    ("playlist.autoadvance", "no Playlist player on Apple yet"),
-    ("playlist.remember_volume", "no Playlist player on Apple yet"),
+    ("playlist.remember_volume", "the system player keeps its own volume"),
     ("media.auto_pip_on_tab_switch", "the system decides Picture in Picture"),
     ("media.caption_language", "WebKit's player is the system's"),
     ("media.now_playing_card", "no Now Playing card on Apple"),
@@ -959,7 +957,6 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     ("media.fullscreen_title", "Axion's own fullscreen player is a desktop feature"),
     ("media.detect_previews", "Axion's own player is a desktop feature"),
     ("media.hide_controls_after_seconds", "Axion's own player is a desktop feature"),
-    ("playlist.load_timeout_seconds", "no Playlist player on Apple yet"),
     ("media.download_failure_group_seconds", "no video downloader on Apple yet"),
     ("playlist.quick_action", "no Playlist button on Apple"),
     ("playlist.delete_files_on_remove", "no Playlist downloads on Apple yet"),
