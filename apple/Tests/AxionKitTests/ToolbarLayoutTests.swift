@@ -288,7 +288,8 @@ final class ToolbarLayoutTests: XCTestCase {
         XCTAssertFalse(labels.contains("Back/Forward") || labels.contains("Home"))
         // The page tools are on the Mac; what is still a gap is not offered.
         XCTAssertTrue(labels.contains("Print") && labels.contains("Reader") && labels.contains("Find on Page"))
-        XCTAssertFalse(labels.contains("Translate") || labels.contains("Responsive Design Mode"))
+        XCTAssertTrue(labels.contains("Translate"), "page translation is on the Mac now")
+        XCTAssertFalse(labels.contains("Responsive Design Mode"))
         let order = ToolbarPaletteGroup.allCases
         let ranks = standard.map { order.firstIndex(of: $0.group) ?? 0 }
         XCTAssertEqual(ranks, ranks.sorted(), "grouped in the palette's order")
