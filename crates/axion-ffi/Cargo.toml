@@ -21,6 +21,8 @@ axion-import.workspace = true
 # Reader view: the article script and its protocol (WebKit runs the same reader.js).
 axion-reader.workspace = true
 axion-store.workspace = true
+# Encrypted folder sync (the same core as the desktop's).
+axion-sync.workspace = true
 # Filter lists and the WebKit content blocker export. No `download` feature: the apps fetch the
 # lists with URLSession, so no TLS stack (rustls, ring) is built for the Apple targets.
 axion-shields.workspace = true
@@ -29,6 +31,7 @@ axion-shields.workspace = true
 axion-vault.workspace = true
 serde_json = "1"
 thiserror.workspace = true
+tracing.workspace = true
 url = "2"
 uniffi = { version = "0.33", features = ["cli"] }
 zeroize = "1"

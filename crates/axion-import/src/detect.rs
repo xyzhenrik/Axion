@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::model::Limits;
-use crate::{chromium, firefox};
+use crate::{chromium, firefox, safari};
 
 /// The user's home and config directories. Injected, so tests and captures can point the
 /// detection at a fake one.
@@ -54,6 +54,8 @@ impl Home {
 pub enum Family {
     Chromium,
     Firefox,
+    /// Safari on macOS (`~/Library/Safari`); its files need Full Disk Access.
+    Safari,
 }
 
 /// One profile of one installed browser that has something to import.
@@ -111,12 +113,16 @@ const BROWSERS: &[Def] = &[
         locations: &[
             Loc::Config("google-chrome"),
             Loc::Home(".var/app/com.google.Chrome/config/google-chrome"),
+            Loc::Home("Library/Application Support/Google/Chrome"),
         ],
     },
     Def {
         name: "Google Chrome Beta",
         family: Family::Chromium,
-        locations: &[Loc::Config("google-chrome-beta")],
+        locations: &[
+            Loc::Config("google-chrome-beta"),
+            Loc::Home("Library/Application Support/Google/Chrome Beta"),
+        ],
     },
     Def {
         name: "Chromium",
@@ -125,6 +131,7 @@ const BROWSERS: &[Def] = &[
             Loc::Config("chromium"),
             Loc::Home(".var/app/org.chromium.Chromium/config/chromium"),
             Loc::Home("snap/chromium/common/chromium"),
+            Loc::Home("Library/Application Support/Chromium"),
         ],
     },
     Def {
@@ -134,6 +141,7 @@ const BROWSERS: &[Def] = &[
             Loc::Config("BraveSoftware/Brave-Browser"),
             Loc::Home(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
             Loc::Home("snap/brave/current/.config/BraveSoftware/Brave-Browser"),
+            Loc::Home("Library/Application Support/BraveSoftware/Brave-Browser"),
         ],
     },
     Def {
@@ -142,12 +150,17 @@ const BROWSERS: &[Def] = &[
         locations: &[
             Loc::Config("microsoft-edge"),
             Loc::Home(".var/app/com.microsoft.Edge/config/microsoft-edge"),
+            Loc::Home("Library/Application Support/Microsoft Edge"),
         ],
     },
     Def {
         name: "Vivaldi",
         family: Family::Chromium,
-        locations: &[Loc::Config("vivaldi"), Loc::Home(".var/app/com.vivaldi.Vivaldi/config/vivaldi")],
+        locations: &[
+            Loc::Config("vivaldi"),
+            Loc::Home(".var/app/com.vivaldi.Vivaldi/config/vivaldi"),
+            Loc::Home("Library/Application Support/Vivaldi"),
+        ],
     },
     Def {
         name: "Opera",
@@ -156,6 +169,7 @@ const BROWSERS: &[Def] = &[
             Loc::Config("opera"),
             Loc::Home(".var/app/com.opera.Opera/config/opera"),
             Loc::Home("snap/opera/current/.config/opera"),
+            Loc::Home("Library/Application Support/com.operasoftware.Opera"),
         ],
     },
     Def {
@@ -166,6 +180,7 @@ const BROWSERS: &[Def] = &[
             Loc::Config("mozilla/firefox"),
             Loc::Home(".var/app/org.mozilla.firefox/.mozilla/firefox"),
             Loc::Home("snap/firefox/common/.mozilla/firefox"),
+            Loc::Home("Library/Application Support/Firefox"),
         ],
     },
     Def {
@@ -175,19 +190,33 @@ const BROWSERS: &[Def] = &[
             Loc::Home(".librewolf"),
             Loc::Config("librewolf"),
             Loc::Home(".var/app/io.gitlab.librewolf-community/.librewolf"),
+            Loc::Home("Library/Application Support/LibreWolf"),
         ],
     },
     Def {
         name: "Zen",
         family: Family::Firefox,
-        locations: &[Loc::Home(".zen"), Loc::Config("zen"), Loc::Home(".var/app/app.zen_browser.zen/.zen")],
+        locations: &[
+            Loc::Home(".zen"),
+            Loc::Config("zen"),
+            Loc::Home(".var/app/app.zen_browser.zen/.zen"),
+            Loc::Home("Library/Application Support/zen"),
+        ],
     },
     Def {
         name: "Waterfox",
         family: Family::Firefox,
-        locations: &[Loc::Home(".waterfox"), Loc::Home(".var/app/net.waterfox.waterfox/.waterfox")],
+        locations: &[
+            Loc::Home(".waterfox"),
+            Loc::Home(".var/app/net.waterfox.waterfox/.waterfox"),
+            Loc::Home("Library/Application Support/Waterfox"),
+        ],
     },
-    Def { name: "Floorp", family: Family::Firefox, locations: &[Loc::Home(".floorp")] },
+    Def {
+        name: "Floorp",
+        family: Family::Firefox,
+        locations: &[Loc::Home(".floorp"), Loc::Home("Library/Application Support/Floorp")],
+    },
 ];
 
 /// The profiles of every installed browser that has bookmarks or history, without counts.
@@ -226,6 +255,7 @@ pub fn detect(home: &Home) -> Vec<Source> {
                         (dir_name, p.name, p.dir)
                     })
                     .collect(),
+                Family::Safari => Vec::new(),
             };
             for (dir_name, profile, dir) in profiles {
                 let (has_bookmarks, has_history) = match def.family {
@@ -234,6 +264,7 @@ pub fn detect(home: &Home) -> Vec<Source> {
                         let places = dir.join("places.sqlite").is_file();
                         (places, places)
                     }
+                    Family::Safari => (false, false),
                 };
                 if !has_bookmarks && !has_history {
                     continue;
@@ -258,11 +289,37 @@ pub fn detect(home: &Home) -> Vec<Source> {
             }
         }
     }
+    if let Some(safari) = detect_safari(home) {
+        found.push(safari);
+    }
     found.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.id.cmp(&b.id)));
     if let Some(first) = found.first_mut() {
         first.primary = true;
     }
     found
+}
+
+/// Safari, when `~/Library/Safari` exists. macOS hides what is inside from an app without Full
+/// Disk Access, so both parts are assumed to be there; reading says otherwise (and
+/// [`crate::access_denied`] whether access is the problem).
+fn detect_safari(home: &Home) -> Option<Source> {
+    let dir = home.home.join("Library/Safari");
+    if !dir.is_dir() {
+        return None;
+    }
+    Some(Source {
+        id: "safari:native0:Safari".to_owned(),
+        browser: "Safari".to_owned(),
+        profile: String::new(),
+        family: Family::Safari,
+        modified: modified(&dir, Family::Safari),
+        dir,
+        has_bookmarks: true,
+        has_history: true,
+        bookmark_count: None,
+        history_count: None,
+        primary: false,
+    })
 }
 
 /// [`detect`], then counts what each source holds (this reads the databases: run it off the
@@ -286,6 +343,11 @@ pub fn scan(home: &Home, limits: &Limits) -> Vec<Source> {
                     source.history_count = Some(history);
                 }
             }
+            Family::Safari => {
+                source.bookmark_count =
+                    safari::read_bookmarks(&source.dir, limits).ok().map(|b| b.bookmarks.len());
+                source.history_count = safari::count_history(&source.dir, limits).ok();
+            }
         }
     }
     // A profile with nothing to import is of no use.
@@ -303,6 +365,7 @@ fn modified(dir: &Path, family: Family) -> i64 {
     let files: &[&str] = match family {
         Family::Chromium => &["History", "Bookmarks"],
         Family::Firefox => &["places.sqlite", "places.sqlite-wal"],
+        Family::Safari => &["History.db", "Bookmarks.plist"],
     };
     files
         .iter()

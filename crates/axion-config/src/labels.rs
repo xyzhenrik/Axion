@@ -916,10 +916,6 @@ pub const NOT_ON_APPLE: &[(&str, &str)] = &[
     // Keyboard and trackpad
     ("input.ctrl_scroll_zoom", "no Ctrl+scroll zoom in WKWebView"),
     ("input.ctrl_wheel_page_first", "no Ctrl+scroll zoom in WKWebView"),
-    // Account
-    ("sync.bookmarks", "Sync is not in the Apple apps yet"),
-    ("sync.history", "Sync is not in the Apple apps yet"),
-    ("sync.settings", "Sync is not in the Apple apps yet"),
     // Advanced
     ("preferences.performance.energy_saver", "the system manages energy"),
     ("preferences.secure_dns.mode", "the system's DNS settings apply"),
@@ -949,6 +945,10 @@ pub const MOBILE_ONLY: &[&str] = &[
 
 /// Keys the iPhone and iPad apps do not use (the Mac app does).
 pub const NOT_ON_MOBILE: &[&str] = &[
+    // Folder sync is the Mac's (the iPhone and iPad have no folder to share with other devices yet).
+    "sync.bookmarks",
+    "sync.history",
+    "sync.settings",
     // iOS saves into the Downloads folder the user granted once (Settings > Download Location);
     // only the Mac asks per file or picks a folder by path.
     "downloads.ask_where_to_save",

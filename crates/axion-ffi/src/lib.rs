@@ -21,6 +21,7 @@ use axion_store::search::{Params, SearchIndex, Source, Sources, Syncer};
 
 mod autofill;
 mod bookmarks;
+mod import;
 mod library;
 mod passwords;
 mod reader;
@@ -28,11 +29,13 @@ mod session;
 mod settings;
 mod shields;
 mod sites;
+mod sync;
 
 pub use autofill::{
     AutofillAction, AutofillSettings, AutofillStep, LoginAutofill, SaveOutcome, default_autofill_settings,
 };
 pub use bookmarks::BookmarkImportCounts;
+pub use import::{ImportFamily, ImportResultRecord, ImportSourceRecord, import_scan_sources};
 pub use library::{DownloadRecord, PlaylistRecord, ReadingListRecord};
 pub use passwords::{
     AddressFields, CardFields, NoteFields, PasswordEntryRecord, PasswordInput, PasswordIssueRecord,
@@ -44,6 +47,7 @@ pub use reader::{
 };
 pub use session::{SessionEntryRecord, SessionGroupRecord, SessionTabRecord, SessionWindowRecord};
 pub use sites::{SitePermissionRecord, SiteValueRecord, TopSiteOverrideRecord};
+pub use sync::{SYNC_STATE_FILE, SyncEngine, SyncReport, SyncResultKind};
 
 pub use shields::{
     BYTES_PER_BLOCKED_REQUEST, BlockedRequest, ListDownloadRecord, ReportedRequest, RuleFamily,

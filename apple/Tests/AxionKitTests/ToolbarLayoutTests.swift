@@ -45,11 +45,11 @@ final class ToolbarLayoutTests: XCTestCase {
     func testTheMacRunsTheCoreItemsAndSkipsWhatNeedsAnEngineFeature() {
         for item in [
             ToolbarItemID.back, .forward, .home, .reload, .shields, .downloads, .share, .newTab, .sidebar, .settings,
-            .reader, .zoomIn, .zoomOut, .print, .find, .screenshot, .devtools, .newWindow,
+            .reader, .zoomIn, .zoomOut, .print, .find, .screenshot, .devtools, .newWindow, .tabOverview,
         ] {
             XCTAssertTrue(item.isAvailableOnMac, "\(item)")
         }
-        for item in [ToolbarItemID.extensions, .translate, .tabOverview, .responsiveMode] {
+        for item in [ToolbarItemID.extensions, .translate, .responsiveMode] {
             XCTAssertFalse(item.isAvailableOnMac, "\(item)")
         }
     }
@@ -248,20 +248,20 @@ final class ToolbarLayoutTests: XCTestCase {
         XCTAssertEqual(left[3].isFlexibleSpace, true)
         XCTAssertTrue(left[3].isSpace && !left[2].isSpace)
 
-        // Extensions and Tab Overview are not on the Mac; Downloads waits for a download.
+        // Extensions is not on the Mac; Downloads waits for a download.
         let quiet = layout.rendered(.right, showsDownloads: false, editing: false)
-        XCTAssertEqual(quiet.map { $0.items }, [[.share, .newTab]])
-        XCTAssertEqual(quiet[0].slots, [9, 10])
+        XCTAssertEqual(quiet.map { $0.items }, [[.share, .newTab, .tabOverview]])
+        XCTAssertEqual(quiet[0].slots, [9, 10, 11])
         XCTAssertEqual(quiet[0].id, 1)
         let busy = layout.rendered(.right, showsDownloads: true, editing: false)
-        XCTAssertEqual(busy[0].slots, [8, 9, 10])
-        XCTAssertEqual(busy[0].cells.map { $0.item }, [.downloads, .share, .newTab])
+        XCTAssertEqual(busy[0].slots, [8, 9, 10, 11])
+        XCTAssertEqual(busy[0].cells.map { $0.item }, [.downloads, .share, .newTab, .tabOverview])
         // Edit mode shows Downloads always.
-        XCTAssertEqual(layout.rendered(.right, showsDownloads: false, editing: true)[0].slots, [8, 9, 10])
+        XCTAssertEqual(layout.rendered(.right, showsDownloads: false, editing: true)[0].slots, [8, 9, 10, 11])
         // `always_show_downloads` does too.
         var always = layout
         always.alwaysShowDownloads = true
-        XCTAssertEqual(always.rendered(.right, showsDownloads: false, editing: false)[0].slots, [8, 9, 10])
+        XCTAssertEqual(always.rendered(.right, showsDownloads: false, editing: false)[0].slots, [8, 9, 10, 11])
         // An entry with nothing left is dropped.
         let onlyExtensions = ToolbarLayout(left: [.item(.extensions)], right: [])
         XCTAssertTrue(onlyExtensions.rendered(.left, showsDownloads: false, editing: false).isEmpty)

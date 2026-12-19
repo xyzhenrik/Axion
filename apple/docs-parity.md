@@ -267,7 +267,6 @@ rule list, so a change reloads the page.
 | `media.*` (skip, speed, captions, previews, fullscreen title, controls, downloads), `playlist.*` (resume, autoadvance, volume, downloads, quick action, timeouts), `media.now_playing_*`, `media.auto_pip_on_tab_switch` | the player is the system's; Axion's own player, Now Playing card, Playlist playback and video downloader are desktop features |
 | `address.suggest_downloads` | the Apple list has no such section |
 | `input.ctrl_scroll_zoom`, `input.ctrl_wheel_page_first` | no Ctrl+scroll zoom in WKWebView |
-| `sync.*` | Sync is not in the Apple apps yet |
 | `network.*` (kill switch, leak protection, route, QUIC, DNS, IP check), `preferences.secure_dns.mode` | no routing layer on Apple; the system's DNS applies |
 | `translation.translate_changes`, `reader.*` | no page translation or Reader view on Apple yet |
 | every key without a row except `APPLE_RAW_KEYS` | tuning values of the desktop UI and engine |
@@ -372,7 +371,8 @@ right zone; drag: dropped where wanted; dropping a toolbar item on the palette r
 | tab_groups | yes: a capsule with the shown group's glyph (in its colour) and name, a menu to switch, make, ungroup and close groups |
 | private_window | opens a private tab in this window |
 | reader, zoom_in, zoom_out, print, find, screenshot, devtools, new_window | yes, see "Page tools and windows" below |
-| extensions, tab_overview, translate, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
+| tab_overview | yes: toggles the Mac tab overview (Tabs menu item, keymap action `tab_overview`, Safari's Shift-Command-Backslash) |
+| extensions, translate, responsive_mode | gaps (work packages below): they stay in the file (shared with the desktop), are not drawn on the Mac, are dimmed in the tray and not offered by the palette |
 
 Not done: dragging inside the real toolbar (the tray's row is the drag surface; NSToolbar items
 do not take drops), the desktop's breathing outlines, the start page and sidebar share of "edit
@@ -438,15 +438,43 @@ Everything the Linux and Windows browser has that the Mac app does not yet, with
    uses WebKit's player (element fullscreen, system PiP button). Package: an AVPlayer based player for
    the Playlist (DRM, MSE and HLS limits are why the page's own player stays), MPRIS equivalent via
    `MPNowPlayingInfoCenter`, `media.*` keys.
-4. **Sync** (`axion-sync`): the core crate exists; package: expose it through the FFI, the sign-in and
-   device list in Settings, a background task for the pull.
-5. **Import from other browsers** (`axion-import`): the FFI has bookmark import from files; package:
-   a Settings > Import flow reading the profile folders of Safari, Chrome, Firefox (needs the user to
-   grant the folder in the open panel; Safari's data sits in a protected container).
+4. **Sync** (`axion-sync`): done on the Mac (`crates/axion-ffi/src/sync.rs` `SyncEngine`,
+   `AxionKit/AxionSync.swift`, `AxionUI/SyncController.swift`, `SyncViews.swift`). Settings > Account >
+   Sync: choose a folder (any folder, also iCloud Drive, Syncthing, a USB drive; the same folder can be
+   shared with the Linux and Windows browser), the passphrase (memory only, asked again at each launch,
+   twice on a new device), Sync Now, Stop Syncing and the status line ("Last synced 3 minutes ago",
+   "Wrong passphrase", "Folder not available"); the rows under it are `sync.bookmarks`, `sync.history`,
+   `sync.settings`. A round runs every `sync.interval_seconds` while the app is open (checked every 5 s),
+   off the main thread; bookmarks, history and site settings go into the profile database, settings,
+   search engines and the toolbar layout into `config.toml` (Settings reads the file again, the library
+   lists reload). Differences: passwords are not synced (the core does not read the vault either; the
+   `sync.include_passwords` key does nothing); no sync while the app is not running (no background
+   task); a folder is used by its path (the Mac app is not sandboxed), no security-scoped bookmark;
+   iOS and iPadOS have no Sync pane (the three rows are hidden there, `NOT_ON_MOBILE`).
+5. **Import from other browsers**: done on the Mac (`crates/axion-ffi/src/import.rs`,
+   `axion-import` with a new Safari reader, `AxionKit/BrowserImport.swift`,
+   `AxionUI/BrowserImporter.swift`, `BrowserImportViews.swift`). File > "Import from Another Browser..."
+   and Settings > General > Import open one sheet: the installed browsers found under
+   `~/Library/Application Support` (Chrome, Chrome Beta, Chromium, Brave, Edge, Vivaldi, Opera, Firefox,
+   LibreWolf, Zen, Waterfox, Floorp, every profile) and Safari, with checkboxes, Bookmarks and History
+   toggles, a progress bar ("2 of 3"), and a result summary. Bookmarks already there (by address) are
+   kept; Safari's Reading List comes with its bookmarks. Safari's `~/Library/Safari` (Bookmarks.plist,
+   History.db) is behind Full Disk Access: the sheet shows the lock, a button that opens Privacy &
+   Security and "Check Again". Differences: passwords are not read from the other browsers (the
+   desktop does not either: use the CSV import in Passwords); site icons are not imported (the Apple
+   icon cache is the app's own); the `import.*` limits of `config.toml` apply (icon keys unused);
+   iOS and iPadOS have no import (other apps' data is not readable there).
 6. **Accounts**: the desktop's one-process-per-account with relaunch to switch; the Mac app opens the
    account given by `--account` or the last one. Package: the account list and "Switch Account"
    (relaunch) in the menu and Settings, add and remove accounts.
-7. **Tab Overview** (`tab_overview`, `tab_overview` shortcut): the grid of all tabs. The iOS app has
-   one (`AxionMobile/TabOverview.swift`); package: reuse it as a Mac sheet or overlay.
+7. **Tab Overview**: done on the Mac (`AxionMac/MacTabOverview.swift`, `BrowserModel.showsTabOverview`):
+   a full-window grid of the shown set (landscape cards from `TabOverviewLayout`, thumbnails from
+   `takeSnapshot`, the live start page, close button on hover, pin for pinned tabs, the tab menu on
+   right click), the Tabs | Private switch, tab groups and New Tab Group in the "..." menu, search,
+   New Tab, Done (Escape), toolbar item `tab_overview`, Tabs menu item with the keymap chord.
+   Differences: the page does not zoom into its card (the cards fade and grow in); thumbnails
+   (`capturesThumbnails`) are only made once the overview was opened for the first time in a window, so
+   the first opening shows blank cards (the page's colour) for tabs not pictured yet; there is no
+   keymap action `search_tabs` wiring yet.
 8. **Responsive Design Mode** and the **task manager**: no WebKit API; Safari's own tools cover them.
 9. **Per-site Reader look** (`reader.remember_per_site`).

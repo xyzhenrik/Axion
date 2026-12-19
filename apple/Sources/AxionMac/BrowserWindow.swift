@@ -72,6 +72,8 @@ struct BrowserWindow: View {
                 }
         }
         .frame(minWidth: 520, minHeight: 360)
+        // The tab overview covers the sidebar and the page (under the toolbar).
+        .overlay { tabOverview }
         // The menu bar's commands act on this window's browser while it has the focus.
         .focusedSceneValue(\.browserModel, model)
         // The Find bar belongs to the page it was opened on.
@@ -91,6 +93,11 @@ struct BrowserWindow: View {
             model.toolbar.refresh()
         }
         .addBookmarkSheet(model)
+        .sheet(isPresented: Binding(get: { model.showsImportSheet }, set: { model.showsImportSheet = $0 })) {
+            if let importer = model.importer {
+                ImportSheet(importer: importer)
+            }
+        }
         .sheet(
             isPresented: Binding(
                 get: { model.showsWebsiteSettings }, set: { model.showsWebsiteSettings = $0 })
@@ -114,11 +121,30 @@ struct BrowserWindow: View {
 
     @ViewBuilder
     private var page: some View {
-        if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
-            PageHostView(host: host)
-        } else {
-            StartPage(model: model)
+        ZStack {
+            // The tab whose picture is being made (a web view only draws inside a window): behind
+            // the shown page, never seen.
+            if let background = model.backgroundRenderHost {
+                PageHostView(host: background)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            if model.selectedTab?.isStartPage == false, let host = model.selectedHost {
+                PageHostView(host: host)
+            } else {
+                StartPage(model: model)
+            }
         }
+    }
+
+    private var tabOverview: some View {
+        ZStack {
+            if model.showsTabOverview {
+                MacTabOverview(browser: model)
+                    .transition(.opacity.combined(with: .scale(scale: OverviewZoom.cardsStartScale)))
+            }
+        }
+        .axionAnimation(.overview, value: model.showsTabOverview)
     }
 
     /// What is left for the field once the other toolbar groups have their room.

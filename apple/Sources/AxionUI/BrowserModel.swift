@@ -194,6 +194,13 @@ public final class BrowserModel {
     /// A Quick Access panel the sidebar shows once it appears (`--quick-access` on the Mac);
     /// the sidebar takes it (sets it to nil) when it opens the panel.
     public var requestedPanel: QuickAccessPanel? = nil
+    /// The Mac's tab overview (the grid of the window's tabs) covers the window. The iPhone and
+    /// iPad keep their own presenter (`OverviewPresenter`) and never set this.
+    public var showsTabOverview = false
+    /// The Mac's "Import from Another Browser" sheet is open (File menu); nil `importer` hides it.
+    public var showsImportSheet = false
+    /// The importer the Mac's File menu and Settings share (nil: importing is not offered).
+    @ObservationIgnored public var importer: BrowserImporter? = nil
     /// A Settings link was tapped (`openSettings(pane:key:)`); the window opens Settings at it
     /// and sets this to nil.
     public var requestedSettings: SettingsDestination? = nil

@@ -95,11 +95,17 @@ public struct SettingsPane: View {
                         .foregroundStyle(.red)
                 }
             }
+            if section.id == "account" {
+                SyncSection(model: model)
+            }
             ForEach(section.groups) { group in
                 SettingsBox(model: model, group: group)
             }
             if section.id == "privacy" {
                 BrowsingDataSection(model: model)
+            }
+            if section.id == "general" {
+                ImportSection(model: model)
             }
             if section.id == "general", let grant = model.downloadFolder {
                 DownloadLocationSection(grant: grant)

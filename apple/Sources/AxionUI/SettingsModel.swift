@@ -36,6 +36,10 @@ public final class SettingsModel {
     @ObservationIgnored public var onChange: (() -> Void)? = nil
     /// "Clear Browsing Data" (Settings › Privacy); nil hides the button.
     @ObservationIgnored public var browsingData: BrowsingDataCleaner? = nil
+    /// Settings › Account › Sync (the Mac); nil hides the controls.
+    @ObservationIgnored public var sync: SyncController? = nil
+    /// "Import from Another Browser" (Settings › General, the Mac's File menu); nil hides it.
+    @ObservationIgnored public var importer: BrowserImporter? = nil
     /// The websites' stored data (Settings › Privacy › Manage Website Data); nil hides the list.
     @ObservationIgnored public var websiteData: WebsiteDataManager? = nil
     /// iOS and iPadOS: the download folder (Settings > General > Download Location); nil hides the row.

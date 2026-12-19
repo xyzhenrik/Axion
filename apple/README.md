@@ -719,7 +719,7 @@ Moving to a panel means showing `SettingsRootView` in a sheet of `BrowserWindow`
   no recorder yet.
 - Tables and unset optional keys show as read-only text; the search engine list and the text
   line lists (sites, languages, words) have editors (core `editor` in the schema).
-- One window; tab bar without drag or overflow; no tab overview.
+- One window; tab bar without drag or overflow. The Mac has a tab overview (see below).
 - `backgroundExtensionEffect()` is only on the start page; web pages (an AppKit view) do not
   extend under the sidebar.
 - Only arm64 slices: `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (no Intel
@@ -842,3 +842,34 @@ core's tables know nothing of this, so the two flags are saved per tab id in the
   in Settings", Websites), Downloads ("Download Settings", `downloads.ask_where_to_save`) and
   Passwords ("Password Settings", `passwords.autofill`). The plain gear buttons open Settings as
   before.
+
+## Mac tab overview
+
+`AxionMac/MacTabOverview.swift` draws the desktop's tab overview over the window (sidebar and page,
+under the toolbar). State and actions are `BrowserModel.showsTabOverview`, `toggleTabOverview()`,
+`chooseFromOverview(_:)` (`AxionUI/MacTabOverviewModel.swift`); the layout is the iPad's
+`TabOverviewLayout`, the Tabs | Private switch `OverviewSets`. The toolbar item `tab_overview` and
+the Tabs menu item (keymap action `tab_overview`) toggle it, Done or Escape closes it. Thumbnails are
+switched on (`capturesThumbnails`) the first time it opens; `BrowserWindow` draws the background
+render host behind the page so other tabs can be pictured.
+
+## Import from other browsers (Mac)
+
+File > Import from Another Browser... and Settings > General > Import open `ImportSheet`
+(`AxionUI/BrowserImportViews.swift`). `BrowserImporter` (state: scan, choices, one profile after the
+other, result) talks to the core through `ImportBackend`; `ProfileImportBackend` is the real one
+(`importScanSources` and `Profile.importFromSource` in `crates/axion-ffi/src/import.rs`, over
+`axion-import`). The reading runs off the main thread. Safari needs Full Disk Access (the sheet says
+so and opens the pane). Tests: `cargo test -p axion-import -p axion-ffi` (a fake `~/Library/Safari`,
+the fixture home of the other browsers), `BrowserImportRulesTests`, `BrowserImporterTests`.
+
+## Sync (Mac)
+
+Settings > Account > Sync drives the core's folder sync (`axion-sync`): `SyncEngine` in
+`crates/axion-ffi/src/sync.rs` keeps this device's replica (`sync-state.json` in the profile) and the
+passphrase in memory and runs one blocking round (`sync_now`), reading `sync.*` from `config.toml`.
+`SyncController` (AxionUI) owns the status, runs the round off the main thread, starts due rounds from
+a 5 s tick (`SyncSchedule`) and tells the library and Settings when a round brought something in.
+Pure logic is in `AxionKit/AxionSync.swift` (`SyncStatusText`, `SyncSchedule`, `SyncPassphraseCheck`).
+Tests: `cargo test -p axion-ffi` (two profiles through a folder, wrong passphrase, missing folder,
+stop), `SyncControllerTests`, `SyncStatusTextTests`, `SyncScheduleTests`.
