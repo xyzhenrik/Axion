@@ -167,13 +167,17 @@ public struct PageState: Hashable, Sendable {
     public var shieldsBlocked: Int
     /// The page's playable video or audio (see `PageMedia`); nil when it has none.
     public var media: PageMedia?
+    /// Everything playable on the page, the playing one first (`PageMedia.candidates`); the
+    /// Playlist button lists them when there are several.
+    public var medias: [PageMedia]
 
     public init(
         url: URL? = nil, title: String = "", isLoading: Bool = false, canGoBack: Bool = false,
         canGoForward: Bool = false, isPlayingAudio: Bool = false, isMuted: Bool = false,
-        shieldsBlocked: Int = 0, media: PageMedia? = nil
+        shieldsBlocked: Int = 0, media: PageMedia? = nil, medias: [PageMedia] = []
     ) {
         self.media = media
+        self.medias = medias
         self.shieldsBlocked = shieldsBlocked
         self.url = url
         self.title = title

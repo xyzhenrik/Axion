@@ -45,6 +45,8 @@ public struct AddressField: View {
     let openSettings: (() -> Void)?
     /// The Shields panel the lock opens.
     @State private var showsShields = false
+    /// The list of the page's videos the Playlist button shows when there are several.
+    @State private var showsPlaylistPicker = false
     @Namespace private var ownNamespace
     /// The text selection of the field: the inline completion's added part is selected.
     @State private var selection: TextSelection?
@@ -340,7 +342,7 @@ public struct AddressField: View {
             .disabled(!model.canAddSelectedToReadingList)
             if model.canAddSelectedToPlaylist {
                 Button {
-                    model.addSelectedToPlaylist()
+                    addToPlaylist()
                 } label: {
                     Label(t("Add to Playlist"), systemImage: "text.badge.plus")
                 }
@@ -407,7 +409,7 @@ public struct AddressField: View {
     /// "Add to Playlist" for the video on the page; the symbol morphs into a checkmark.
     private var playlistButton: some View {
         Button {
-            model.addSelectedToPlaylist()
+            addToPlaylist()
         } label: {
             Image(systemName: icons.playlistSymbol)
                 .font(.system(size: iconSize, weight: iconWeight))
@@ -421,6 +423,22 @@ public struct AddressField: View {
         .fixedSize()
         .help(t("Add to Playlist"))
         .accessibilityLabel(t("Add to Playlist"))
+        .popover(isPresented: $showsPlaylistPicker) {
+            PlaylistMediaPicker(candidates: model.selectedPlaylistCandidates) { media in
+                showsPlaylistPicker = false
+                model.addSelectedToPlaylist(media)
+            }
+            .presentationCompactAdaptation(.sheet)
+        }
+    }
+
+    /// One video on the page goes on the Playlist at once; with several the list asks which.
+    private func addToPlaylist() {
+        if model.selectedPlaylistCandidates.count > 1 {
+            showsPlaylistPicker = true
+        } else {
+            model.addSelectedToPlaylist()
+        }
     }
 
     /// On focus the whole address is shown and selected (Safari): typing replaces it, copying

@@ -58,11 +58,16 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     public let dialogs = PageDialogCenter()
     public var onCloseRequest: (() -> Void)?
     public var onOpenInNewTab: ((URL, _ background: Bool) -> Void)?
+    /// The long-press (or right-click) menu of a video asked to put that video on the Playlist
+    /// (the address of the element under the finger).
+    public var onAddVideoToPlaylist: ((URL) -> Void)?
     /// The language of the host's own strings (menu items, permission questions); the apps set it
     /// at launch.
     public static var localizer = Localizer(language: "en")
     /// What the last `contextmenu` event of the page was on (link and image addresses).
-    private var lastContext: (link: URL?, image: URL?, at: Date)?
+    private var lastContext: (link: URL?, image: URL?, video: URL?, at: Date)?
+    /// The video under the last touch (iOS), with when it was touched.
+    private var lastTouchVideo: (url: URL?, at: Date)?
     #if os(macOS)
         /// The actions of the items added to the current context menu (a menu item holds its
         /// target weakly).
@@ -96,7 +101,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     /// The frames (tokens) whose media play with sound.
     private var audibleFrames: Set<String> = []
     /// The playable media each frame (token) reported (`PageMedia`).
-    private var mediaReports: [String: PageMedia] = [:]
+    private var mediaReports: [String: [PageMedia]] = [:]
     /// Shields (nil: none, e.g. in tests).
     private let shields: ShieldsController?
     /// Page scripts, counter and address cleaning of Shields (nil without Shields).
@@ -402,10 +407,22 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             canGoForward: webView.canGoForward,
             isPlayingAudio: !audibleFrames.isEmpty,
             isMuted: muted, shieldsBlocked: shieldsSession?.counter.blocked ?? 0,
-            media: PageMedia.best(of: mediaReports.keys.sorted().compactMap { mediaReports[$0] }))
+            media: PageMedia.best(of: reportedMedias()), medias: PageMedia.candidates(of: reportedMedias()))
         guard next != state || finished else { return }
         state = next
         onChange?(next, finished)
+    }
+
+    /// Every playable element the frames reported: the main frame's first, then the others by
+    /// their token (a stable order).
+    private func reportedMedias() -> [PageMedia] {
+        let tokens = mediaReports.keys.sorted { left, right in
+            let leftMain = mediaFrames[left]?.isMainFrame == true
+            let rightMain = mediaFrames[right]?.isMainFrame == true
+            if leftMain != rightMain { return leftMain }
+            return left < right
+        }
+        return tokens.flatMap { mediaReports[$0] ?? [] }
     }
 
     // MARK: WKNavigationDelegate (WebKit calls these on the main thread)
@@ -686,7 +703,7 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         contentController.removeAllUserScripts()
         contentController.addUserScript(
             WKUserScript(
-                source: Self.mediaScript(muted: muted), injectionTime: .atDocumentStart,
+                source: Self.mediaScript(muted: muted, inline: Self.playsInlineOnly), injectionTime: .atDocumentStart,
                 forMainFrameOnly: false, in: mediaWorld))
         contentController.addUserScript(
             WKUserScript(
@@ -769,20 +786,21 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             if let audible = body["audible"] as? Bool {
                 if audible { audibleFrames.insert(token) } else { audibleFrames.remove(token) }
             }
-            // `media` is the frame's best playable element, or null when it has none.
-            if body.keys.contains("media") { mediaReports[token] = PageMedia.parse(body["media"]) }
+            // `medias` is the frame's playable elements (an empty list when it has none).
+            if body.keys.contains("medias") { mediaReports[token] = PageMedia.parseList(body["medias"]) }
         }
         publish(finished: false)
     }
 
     /// The media script (one run per document and frame, in the `axion-media` world).
-    private static func mediaScript(muted: Bool) -> String {
+    private static func mediaScript(muted: Bool, inline: Bool) -> String {
         """
         (() => {
           if (window.__axionMedia) { return; }
           const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
           const forced = new WeakSet();
           let muted = \(muted);
+          const inline = \(inline);
           let audible = false;
           let observer = null;
           let pending = false;
@@ -797,24 +815,44 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             if (now !== audible) { audible = now; post({token: token, audible: now}); }
           };
           let lastMedia = '';
-          // The frame's best playable element: a playing one, else the longest with a web address.
+          // What names an element: its aria-label, its figure's caption, or the first heading
+          // in the closest few ancestors.
+          const clean = (text) => (text || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+          const nameOf = (m) => {
+            const aria = clean(m.getAttribute('aria-label'));
+            if (aria) { return aria; }
+            const figure = m.closest('figure');
+            const caption = figure ? clean((figure.querySelector('figcaption') || {}).textContent) : '';
+            if (caption) { return caption; }
+            let node = m.parentElement;
+            for (let i = 0; node && i < 4; i++, node = node.parentElement) {
+              const h = node.querySelector('h1, h2, h3, h4, h5, h6');
+              const text = h ? clean(h.textContent) : '';
+              if (text) { return text; }
+            }
+            return '';
+          };
+          // The frame's playable elements (a web address, a finite length), each address once,
+          // the playing ones first, at most \(PageMedia.maxCandidates).
           const pickMedia = () => {
-            let best = null;
+            const found = [];
+            const seen = new Set();
             for (const m of mediaElements()) {
               const src = m.currentSrc || m.src || '';
               const d = m.duration;
-              if (!/^https?:/i.test(src) || !isFinite(d) || d <= 0) { continue; }
-              const playing = !m.paused && !m.ended;
-              if (!best || (playing && !best.playing) || (playing === best.playing && d > best.duration)) {
-                best = {src: src, duration: d, title: m.getAttribute('title') || '', poster: m.poster || '', playing: playing};
-              }
+              if (!/^https?:/i.test(src) || !isFinite(d) || d <= 0 || seen.has(src)) { continue; }
+              seen.add(src);
+              found.push({
+                src: src, duration: d, title: m.getAttribute('title') || '', poster: m.poster || '',
+                playing: !m.paused && !m.ended, heading: nameOf(m)
+              });
             }
-            return best;
+            return found.filter((x) => x.playing).concat(found.filter((x) => !x.playing)).slice(0, \(PageMedia.maxCandidates));
           };
           const reportMedia = () => {
             const media = pickMedia();
             const key = JSON.stringify(media);
-            if (key !== lastMedia) { lastMedia = key; post({token: token, media: media}); }
+            if (key !== lastMedia) { lastMedia = key; post({token: token, medias: media}); }
           };
           const schedule = () => { if (!pending) { pending = true; setTimeout(() => { report(); reportMedia(); }, 0); } };
           const silence = (m) => { if (!m.muted) { forced.add(m); m.muted = true; } };
@@ -840,8 +878,27 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
             }
             schedule();
           };
+          // iPhone: a video without `playsinline` goes fullscreen when played, whatever the web
+          // view allows; the attribute keeps it in the page (the fullscreen button still works).
+          const keepInline = (node) => {
+            if (node instanceof HTMLVideoElement) {
+              node.setAttribute('playsinline', '');
+              node.setAttribute('webkit-playsinline', '');
+            } else if (node.querySelectorAll) {
+              node.querySelectorAll('video').forEach(keepInline);
+            }
+          };
+          if (inline) {
+            keepInline(document);
+            if (window.MutationObserver) {
+              new MutationObserver((records) => {
+                for (const record of records) { record.addedNodes.forEach(keepInline); }
+              }).observe(document, {childList: true, subtree: true});
+            }
+          }
           const onMediaEvent = (event) => {
             const m = event.target;
+            if (inline) { keepInline(m); }
             if (muted && m instanceof HTMLMediaElement) { silence(m); }
             schedule();
           };
@@ -1025,27 +1082,69 @@ extension WebKitPageHost {
             if (!node || !node.closest) { return; }
             const link = node.closest('a[href]');
             const image = node.closest('img');
+            const video = node.closest('video');
             try {
               window.webkit.messageHandlers.\(contextHandler).postMessage({
                 link: link ? String(link.href) : null,
-                image: image ? String(image.currentSrc || image.src || '') : null
+                image: image ? String(image.currentSrc || image.src || '') : null,
+                video: video ? String(video.currentSrc || video.src || '') : null
               });
             } catch (e) {}
           }, true);
+          // iOS fires no `contextmenu` for a long press: the video under the finger is noted at
+          // the touch (an overlay may cover it, so the whole stack at that point is searched).
+          document.addEventListener('touchstart', (event) => {
+            const touch = event.touches && event.touches[0];
+            if (!touch || !document.elementsFromPoint) { return; }
+            const video = document.elementsFromPoint(touch.clientX, touch.clientY)
+              .find((node) => node instanceof HTMLVideoElement);
+            try {
+              window.webkit.messageHandlers.\(contextHandler).postMessage({
+                touchVideo: video ? String(video.currentSrc || video.src || '') : ''
+              });
+            } catch (e) {}
+          }, {capture: true, passive: true});
         })();
         """
 
     func contextMessage(_ message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
+        if let touched = body["touchVideo"] as? String {
+            lastTouchVideo = (touched.isEmpty ? nil : URL(string: touched), Date())
+            return
+        }
         let link = (body["link"] as? String).flatMap(URL.init(string:))
         let image = (body["image"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
-        lastContext = (link: link, image: image, at: Date())
+        let video = (body["video"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        lastContext = (link: link, image: image, video: video, at: Date())
     }
 
     /// The last context click, if it was a moment ago (a stale one belongs to another menu).
-    var freshContext: (link: URL?, image: URL?)? {
+    var freshContext: (link: URL?, image: URL?, video: URL?)? {
         guard let context = lastContext, Date().timeIntervalSince(context.at) < 5 else { return nil }
-        return (context.link, context.image)
+        return (context.link, context.image, context.video)
+    }
+
+    /// The video under the last touch, if it was a moment ago (a long press takes a while, but
+    /// an old touch belongs to something else).
+    var freshTouchVideo: URL? {
+        guard let touch = lastTouchVideo, Date().timeIntervalSince(touch.at) < 10 else { return nil }
+        return touch.url
+    }
+
+    /// The video's own address, when it is one the Playlist can keep (http or https).
+    static func playlistVideo(_ url: URL?) -> URL? {
+        isWebURL(url) ? url : nil
+    }
+
+    /// iPhone and iPad play a video inline unless the page asks for fullscreen (see the media
+    /// script's `playsinline` safety net); the Mac has no such rule.
+    static var playsInlineOnly: Bool {
+        #if os(iOS)
+            return true
+        #else
+            return false
+        #endif
     }
 
     /// Only web links are offered (not `javascript:` or `mailto:` links).
@@ -1101,6 +1200,10 @@ extension WebKitPageHost {
             if let image = context.image, image.scheme != "blob" {
                 added.append(item(t("Save Image to Downloads")) { [weak self] in self?.saveImage(image) })
             }
+            if let video = Self.playlistVideo(context.video) {
+                added.append(
+                    item(t("Add Video to Playlist")) { [weak self] in self?.onAddVideoToPlaylist?(video) })
+            }
             guard !added.isEmpty else { return }
             // WebKit's "Open Link in New Window" goes (our items take its place); the rest stays.
             var index = 0
@@ -1152,14 +1255,30 @@ extension WebKitPageHost {
             _ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo,
             completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
         ) {
+            let t = Self.localizer
+            let videoURL = Self.playlistVideo(freshTouchVideo)
+            let videoAction = UIAction(
+                title: t("Add Video to Playlist"), image: UIImage(systemName: "text.badge.plus")
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let videoURL { self?.onAddVideoToPlaylist?(videoURL) }
+                }
+            }
             guard let link = elementInfo.linkURL, Self.isWebURL(link) else {
-                completionHandler(nil)
+                // A video without a link: only the Playlist item (a menu of its own).
+                guard videoURL != nil else {
+                    completionHandler(nil)
+                    return
+                }
+                completionHandler(
+                    UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+                        UIMenu(children: [videoAction])
+                    })
                 return
             }
-            let t = Self.localizer
             let configuration = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) {
                 [weak self] _ in
-                UIMenu(children: [
+                var items: [UIMenuElement] = [
                     UIAction(title: t("Open"), image: UIImage(systemName: "safari")) { _ in
                         MainActor.assumeIsolated { self?.load(link) }
                     },
@@ -1175,7 +1294,9 @@ extension WebKitPageHost {
                     UIAction(title: t("Share"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
                         MainActor.assumeIsolated { self?.share(link) }
                     },
-                ])
+                ]
+                if videoURL != nil { items.append(videoAction) }
+                return UIMenu(children: items)
             }
             completionHandler(configuration)
         }

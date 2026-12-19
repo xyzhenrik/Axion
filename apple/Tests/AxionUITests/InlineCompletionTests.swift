@@ -115,6 +115,61 @@ final class PageMediaTests: XCTestCase {
         XCTAssertNil(PageMedia.best(of: []))
     }
 
+    func testParsesAListAndSkipsWhatIsNotPlayable() {
+        let list = PageMedia.parseList([
+            ["src": "https://x/a.mp4", "duration": 10, "heading": " First "],
+            ["src": "blob:https://x/2", "duration": 10],
+            ["src": "https://x/b.mp4", "duration": 20, "poster": "https://x/p.jpg"],
+        ])
+        XCTAssertEqual(list.map(\.src), ["https://x/a.mp4", "https://x/b.mp4"])
+        XCTAssertEqual(list.first?.heading, "First")
+        XCTAssertEqual(list.last?.poster, "https://x/p.jpg")
+        XCTAssertTrue(PageMedia.parseList(nil).isEmpty)
+        XCTAssertTrue(PageMedia.parseList("not a list").isEmpty)
+    }
+
+    func testCandidatesPutThePlayingOneFirstAndKeepThePageOrder() {
+        let one = PageMedia(src: "https://x/1.mp4", duration: 10)
+        let two = PageMedia(src: "https://x/2.mp4", duration: 20)
+        let three = PageMedia(src: "https://x/3.mp4", duration: 30, playing: true)
+        let four = PageMedia(src: "https://x/4.mp4", duration: 40)
+        XCTAssertEqual(PageMedia.candidates(of: [one, two, three, four]).map(\.src),
+            ["https://x/3.mp4", "https://x/1.mp4", "https://x/2.mp4", "https://x/4.mp4"])
+        XCTAssertEqual(PageMedia.candidates(of: [one, two]).map(\.src), ["https://x/1.mp4", "https://x/2.mp4"])
+        XCTAssertTrue(PageMedia.candidates(of: []).isEmpty)
+    }
+
+    func testCandidatesAreDedupedByAddressAndCapped() {
+        let plain = PageMedia(src: "https://x/1.mp4", duration: 10)
+        let named = PageMedia(
+            src: "https://x/1.mp4", duration: 10, poster: "https://x/p.jpg", playing: true, heading: "Intro")
+        let merged = PageMedia.candidates(of: [plain, named])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertTrue(merged[0].playing)
+        XCTAssertEqual(merged[0].poster, "https://x/p.jpg")
+        XCTAssertEqual(merged[0].heading, "Intro")
+        let many = (0..<25).map { PageMedia(src: "https://x/\($0).mp4", duration: 5) }
+        XCTAssertEqual(PageMedia.candidates(of: many).count, PageMedia.maxCandidates)
+    }
+
+    func testDurationText() {
+        XCTAssertEqual(PageMedia.durationText(65.9), "1:05")
+        XCTAssertEqual(PageMedia.durationText(3723), "1:02:03")
+        XCTAssertEqual(PageMedia.durationText(9), "0:09")
+        XCTAssertEqual(PageMedia.durationText(.infinity), "0:00")
+    }
+
+    func testAChosenMediaWinsOverThePagesBestInTheAddition() {
+        let best = PageMedia(src: "https://x/best.mp4", duration: 600)
+        let other = PageMedia(src: "https://x/other.mp4", duration: 30, heading: "Trailer")
+        let page = PageState(
+            url: URL(string: "https://example.org/watch"), title: "Watch", media: best, medias: [best, other])
+        XCTAssertEqual(PlaylistAddition.make(page: page)?.mediaURL, "https://x/best.mp4")
+        let chosen = PlaylistAddition.make(page: page, chosen: other)
+        XCTAssertEqual(chosen?.mediaURL, "https://x/other.mp4")
+        XCTAssertEqual(chosen?.title, "Trailer")
+    }
+
     func testThePlaylistAdditionUsesTheMediaTitleThenThePageTitle() {
         var page = PageState(
             url: URL(string: "https://example.org/watch"), title: "Watch",

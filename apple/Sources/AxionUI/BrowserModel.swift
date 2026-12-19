@@ -810,6 +810,9 @@ public final class BrowserModel {
         }
         if tabs.first(where: { $0.id == id })?.page.isMuted == true { created.setMuted(true) }
         if let toolsHost = created as? any PageToolsHost { tools.attach(toolsHost, tab: id) }
+        if let web = created as? WebKitPageHost {
+            web.onAddVideoToPlaylist = { [weak self] src in self?.addVideoToPlaylist(src, from: id) }
+        }
         if let ui = created as? any PageUIHost {
             ui.onCloseRequest = { [weak self] in self?.close(id) }
             ui.onOpenInNewTab = { [weak self] url, background in
@@ -1598,11 +1601,41 @@ public final class BrowserModel {
         return playlist.contains { $0.pageURL == url }
     }
 
-    /// Saves the selected tab's video to the Playlist (one already there keeps its entry).
-    public func addSelectedToPlaylist() {
+    /// The videos and audios of the selected page the user can choose from, the one playing now
+    /// first. Several of them make the Playlist button ask which one.
+    public var selectedPlaylistCandidates: [PageMedia] {
+        guard canAddSelectedToPlaylist, let page = selectedTab?.page else { return [] }
+        if page.medias.isEmpty, let media = page.media { return [media] }
+        return page.medias
+    }
+
+    /// Saves the video of the selected tab's page to the Playlist: `media` (one of the
+    /// candidates), else the page's best (one already there keeps its entry).
+    public func addSelectedToPlaylist(_ media: PageMedia? = nil) {
         guard let profile, let tab = selectedTab, !tab.showsHome,
-            let addition = PlaylistAddition.make(page: tab.page)
+            let addition = PlaylistAddition.make(page: tab.page, chosen: media)
         else { return }
+        do {
+            try profile.addPlaylistItem(
+                title: addition.title, pageURL: addition.pageURL, mediaURL: addition.mediaURL,
+                duration: addition.duration)
+            playlist = try profile.playlist()
+            playlistAddCount += 1
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Saves the video at `src` (the long-press menu of a video) from the page of tab `id`: the
+    /// page's own report of it gives the length and name; an unreported one is saved with the
+    /// page's title and no length.
+    public func addVideoToPlaylist(_ src: URL, from id: UUID) {
+        guard let tab = tabs.first(where: { $0.id == id }), !tab.showsHome else { return }
+        var page = tab.page
+        let known = page.medias.first { $0.src == src.absoluteString }
+        page.media = known ?? PageMedia(src: src.absoluteString, duration: 0)
+        guard let addition = PlaylistAddition.make(page: page, chosen: page.media) else { return }
+        guard let profile else { return }
         do {
             try profile.addPlaylistItem(
                 title: addition.title, pageURL: addition.pageURL, mediaURL: addition.mediaURL,
