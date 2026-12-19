@@ -51,7 +51,7 @@ public final class URLSessionMediaFetcher: NSObject, MediaFetcher, URLSessionDat
 
     // MARK: MediaFetcher
 
-    public func open(url: String, headers: [HeaderPair]) throws -> FetchHead {
+    public func openRequest(url: String, headers: [HeaderPair]) throws -> FetchHead {
         guard let address = URL(string: url) else { throw FetchError.Failed(message: "bad address") }
         var request = URLRequest(url: address)
         request.httpShouldHandleCookies = false

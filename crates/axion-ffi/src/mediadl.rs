@@ -63,7 +63,8 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for FetchError {
 pub trait MediaFetcher: Send + Sync {
     /// Sends one GET with exactly these headers and waits for the response head. Redirects are
     /// NOT followed (the answer is the 3xx with its `Location`), and no cookies are added.
-    fn open(&self, url: String, headers: Vec<HeaderPair>) -> Result<FetchHead, FetchError>;
+    // Not `open`: UniFFI escapes that Swift keyword with backticks even in the C header.
+    fn open_request(&self, url: String, headers: Vec<HeaderPair>) -> Result<FetchHead, FetchError>;
 
     /// The next piece of the body, at most `max_bytes` (empty: the body has ended).
     fn read(&self, handle: u64, max_bytes: u32) -> Result<Vec<u8>, FetchError>;
@@ -183,7 +184,7 @@ impl Transport for ForeignTransport {
             return Err("cancelled".into());
         }
         let pairs = headers.iter().map(|(n, v)| HeaderPair { name: n.clone(), value: v.clone() }).collect();
-        let head = self.fetcher.open(url.to_owned(), pairs).map_err(|e| e.to_string())?;
+        let head = self.fetcher.open_request(url.to_owned(), pairs).map_err(|e| e.to_string())?;
         let headers = head.headers.into_iter().map(|h| (h.name.to_ascii_lowercase(), h.value)).collect();
         let body = ForeignBody {
             fetcher: Arc::clone(&self.fetcher),

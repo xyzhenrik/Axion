@@ -43,7 +43,7 @@ impl FakeNet {
 }
 
 impl MediaFetcher for FakeNet {
-    fn open(&self, url: String, headers: Vec<HeaderPair>) -> Result<FetchHead, FetchError> {
+    fn open_request(&self, url: String, headers: Vec<HeaderPair>) -> Result<FetchHead, FetchError> {
         lock(&self.seen).push((url.clone(), headers));
         let Some((status, headers, body)) = lock(&self.pages).get(&url).cloned() else {
             return Err(FetchError::Failed { message: "no route".into() });
