@@ -202,70 +202,107 @@
     };
   }
 
-  // document.execCommand('copy' | 'cut'), the way of every "copy" button before the async API.
-  // The copy event runs first (the page may fill `clipboardData` itself); what stays is reported.
+
+  // document.execCommand('copy' | 'cut'), the way of every "copy" button before the async API,
+  // and the copies the user asks for (Ctrl+C, the context menu).
+  //
+  // Chromium runs a `copy` event first, and the page may take over: fill `clipboardData` and
+  // `preventDefault()` (what stays is the page's data), or let the selection be copied. Pages
+  // also stop the event on its way up (the `copy-to-clipboard` package, behind most React
+  // "copy" buttons, does `event.stopPropagation()` on its own element), so a listener on
+  // `window` in the bubble phase never sees it. The listener here is in the capture phase, the
+  // first to run: it notes the selection (as Chromium would copy it) and, through
+  // `DataTransfer.setData`, what the page puts on the event; the outcome is read once the event
+  // has been dispatched.
   var inExec = false;
-  var copied = null;
-  window.addEventListener('copy', function (event) { collect(event); }, false);
-  window.addEventListener('cut', function (event) { collect(event); }, false);
-  function collect(event) {
-    // A copy the user asked for (Ctrl+C, Ctrl+X, the context menu): Chromium runs the editing
-    // command, the event fires in the frame that has the focus, and the report goes out here
-    // (the selection of a field or of the document, or what the page put on the event).
+  var current = null;
+  var rawSetData = DataTransfer.prototype.setData;
+  var rawClearData = DataTransfer.prototype.clearData;
+  DataTransfer.prototype.setData = function (type, value) {
+    if (current && this === current.data) {
+      var kind = String(type).toLowerCase();
+      if (kind === 'text/plain' || kind === 'text') current.text = String(value);
+      else if (kind === 'text/html') current.html = String(value);
+    }
+    return rawSetData.apply(this, arguments);
+  };
+  DataTransfer.prototype.clearData = function (type) {
+    if (current && this === current.data) {
+      var kind = type === undefined ? '' : String(type).toLowerCase();
+      if (!kind || kind === 'text/plain' || kind === 'text') current.text = '';
+      if (!kind || kind === 'text/html') current.html = '';
+    }
+    return rawClearData.apply(this, arguments);
+  };
+  window.addEventListener('copy', begin, true);
+  window.addEventListener('cut', begin, true);
+  function begin(event) {
+    if (current && current.event === event) return;
+    var field = fieldSelection();
+    current = {
+      event: event, data: event.clipboardData, text: '', html: '',
+      selText: field || selectedText(), selHtml: field ? '' : selectedHtml(),
+    };
+    // A copy the user asked for has no caller to finish it: after the event.
     if (!inExec) {
-      var user = takeEvent(event);
-      if (user.text || user.html) send(user.text, user.html);
-      return;
+      var mine = current;
+      setTimeout(function () {
+        if (current === mine) current = null;
+        var user = outcome(mine);
+        if (user.text || user.html) send(user.text, user.html);
+      }, 0);
     }
-    copied = takeEvent(event);
   }
-  function takeEvent(event) {
-    var data = event.clipboardData;
-    var text = data ? data.getData('text/plain') : '';
-    var html = data ? data.getData('text/html') : '';
-    if (!text && !html && !event.defaultPrevented) {
-      text = selectedText();
-      // A field's selection has no markup; the document's selection may.
-      html = fieldSelection() ? '' : selectedHtml();
+  // What the copy puts on the clipboard: the page's data when it took the event over, else the
+  // selection.
+  function outcome(note) {
+    if (note.event.defaultPrevented) return { text: note.text, html: note.html };
+    if (note.selText || note.selHtml) return { text: note.selText, html: note.selHtml };
+    return { text: note.text, html: note.html };
+  }
+  // Runs the copy event of an `execCommand` and returns what it copied (null: no event ran).
+  function viaExec(run) {
+    inExec = true;
+    current = null;
+    var ok;
+    try {
+      ok = run();
+    } finally {
+      inExec = false;
     }
-    return { text: text, html: html };
+    var note = current;
+    current = null;
+    return { ok: ok, taken: note ? outcome(note) : null };
   }
   var rawExec = Document.prototype.execCommand;
   Document.prototype.execCommand = function (command) {
     var name = String(command).toLowerCase();
     if (name !== 'copy' && name !== 'cut') return rawExec.apply(this, arguments);
     var active = activation();
-    inExec = true;
-    copied = null;
-    var ok;
-    try {
-      ok = rawExec.apply(this, arguments);
-    } finally {
-      inExec = false;
-    }
-    var taken = copied;
-    copied = null;
-    if (!ok && active && name === 'copy' && !document.hasFocus()) {
+    var self = this;
+    var args = arguments;
+    var result = viaExec(function () { return rawExec.apply(self, args); });
+    if (!result.ok && active && name === 'copy' && !document.hasFocus()) {
       // Chromium refuses a copy while its window has no focus on the desktop. The copy event
       // is the page's chance to fill the clipboard itself, so it still gets to run.
-      inExec = true;
-      copied = null;
-      try {
-        var event = new ClipboardEvent('copy', {
-          clipboardData: new DataTransfer(), bubbles: true, cancelable: true, composed: true,
-        });
-        (document.activeElement || document.body).dispatchEvent(event);
-      } catch (e) { /* no copy event to run */ }
-      inExec = false;
-      taken = copied;
-      copied = null;
-      if (taken && (taken.text || taken.html)) {
-        send(taken.text, taken.html);
+      var again = viaExec(function () {
+        try {
+          var event = new ClipboardEvent('copy', {
+            clipboardData: new DataTransfer(), bubbles: true, cancelable: true, composed: true,
+          });
+          (document.activeElement || document.body).dispatchEvent(event);
+        } catch (e) { /* no copy event to run */ }
+        return false;
+      });
+      if (again.taken && (again.taken.text || again.taken.html)) {
+        send(again.taken.text, again.taken.html);
         return true;
       }
-      return ok;
+      return result.ok;
     }
-    if (ok && taken) send(taken.text, taken.html);
-    return ok;
+    if (result.ok && result.taken && (result.taken.text || result.taken.html)) {
+      send(result.taken.text, result.taken.html);
+    }
+    return result.ok;
   };
 })();

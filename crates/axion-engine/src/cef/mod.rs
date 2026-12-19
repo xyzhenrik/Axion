@@ -2194,6 +2194,15 @@ mod tests {
     }
 
     #[test]
+    fn the_clipboard_script_sees_copy_events_pages_stop() {
+        // Pages stop the `copy` event (the `copy-to-clipboard` package does), so the listener
+        // must be in the capture phase to see it at all.
+        let script = clipboard_forward(1234, 500, 900, true).script;
+        assert!(script.contains("window.addEventListener('copy', begin, true);"));
+        assert!(script.contains("window.addEventListener('cut', begin, true);"));
+    }
+
+    #[test]
     fn page_copies_are_forwarded_where_chromium_cannot_set_the_clipboard() {
         assert!(clipboard_forwarded(crate::PageCopyMode::Always));
         assert!(!clipboard_forwarded(crate::PageCopyMode::Never));
