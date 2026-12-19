@@ -32,6 +32,8 @@ axion-shields.workspace = true
 # The password vault (Apple: unlocked by a Keychain secret, no TPM; the workspace entry already
 # has default features off).
 axion-vault.workspace = true
+# Playlist thumbnails: decode the picture the app fetched, scale it, keep it as a PNG (the desktop does the same).
+image.workspace = true
 serde_json = "1"
 thiserror.workspace = true
 tracing.workspace = true

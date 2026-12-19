@@ -1004,6 +1004,7 @@ dependencies = [
  "axion-sync",
  "axion-translate",
  "axion-vault",
+ "image",
  "rusqlite",
  "serde_json",
  "thiserror 2.0.21",

@@ -295,6 +295,41 @@ impl Profile {
         Ok(lock(&self.store).add_playlist_item(&new, now())?.0)
     }
 
+    /// Keeps `image` (an encoded picture: PNG, JPEG, WebP, GIF, BMP or ICO) as the thumbnail of
+    /// a Playlist item, exactly as the desktop does: scaled down so its long side is at most
+    /// `playlist.thumbnail_max_px`, saved as `<profile>/playlist/thumbs/<id>.png`, its path set on
+    /// the item. An unknown id or a picture that cannot be decoded is an error and changes
+    /// nothing.
+    pub fn set_playlist_thumbnail(&self, id: i64, image: Vec<u8>) -> Result<(), FfiError> {
+        if lock(&self.store).playlist_item(id)?.is_none() {
+            return Err(FfiError::InvalidInput { message: format!("no Playlist item {id}") });
+        }
+        let picture = image::load_from_memory(&image)
+            .map_err(|e| FfiError::InvalidInput { message: format!("not a usable picture: {e}") })?
+            .to_rgba8();
+        let max = lock(&self.config).playlist.thumbnail_max_px;
+        let longest = picture.width().max(picture.height());
+        let picture = if max > 0 && longest > max {
+            let k = max as f32 / longest as f32;
+            image::imageops::resize(
+                &picture,
+                ((picture.width() as f32 * k).round() as u32).max(1),
+                ((picture.height() as f32 * k).round() as u32).max(1),
+                image::imageops::FilterType::Triangle,
+            )
+        } else {
+            picture
+        };
+        let dir = self.profile_dir.join("playlist").join("thumbs");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| FfiError::InvalidInput { message: format!("the thumbnail folder: {e}") })?;
+        let path = dir.join(format!("{id}.png"));
+        picture
+            .save(&path)
+            .map_err(|e| FfiError::InvalidInput { message: format!("saving the thumbnail: {e}") })?;
+        Ok(lock(&self.store).set_playlist_thumbnail(id, &path.to_string_lossy())?)
+    }
+
     /// Removes a video from the Playlist (an unknown id is not an error).
     pub fn remove_playlist_item(&self, id: i64) -> Result<(), FfiError> {
         Ok(lock(&self.store).remove_playlist_item(id)?)

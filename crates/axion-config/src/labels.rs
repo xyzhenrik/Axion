@@ -19,8 +19,8 @@ use serde_json::Value;
 use crate::{
     AssistiveTech, BackgroundRotation, ClockFormat, ContentChoice, ControlsSide, DnsMode, EnergySaver,
     ExternalInNewWindow, GlassStyle, GpuChoice, HttpsMode, PdfViewer, PermissionDefault, PhoneBarStyle,
-    RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, UiLanguage, UpdateChannel, WeatherPosition,
-    WeatherUnits, WindowDecorations,
+    PlaylistSort, RemoveDownloads, ShieldLevel, TabBarStyle, ThemeMode, UiLanguage, UpdateChannel,
+    WeatherPosition, WeatherUnits, WindowDecorations,
 };
 
 /// A Settings pane.
@@ -661,6 +661,12 @@ fn build() -> Vec<KeyLabel> {
         row("tabs.keep_media_awake", "media", "", tr_mark("Keep playing in background tabs")),
         row("media.now_playing_card", "media", "", tr_mark("Show Now Playing in the sidebar")),
         row("media.now_playing_video", "media", "", tr_mark("Show videos in Now Playing")),
+        row("playlist.sort", "media", playlist, tr_mark("Sort By")).choices(vec![
+            choice(PlaylistSort::Newest, tr_mark("Newest First")),
+            choice(PlaylistSort::Oldest, tr_mark("Oldest First")),
+            choice(PlaylistSort::Manual, tr_mark("Custom Order")),
+        ]),
+        row("playlist.continue_on_top", "media", playlist, tr_mark("Continue watching on top")),
         row("playlist.auto_download", "media", playlist, tr_mark("Download playlist items")),
         row("playlist.keep_downloads_days", "media", playlist, tr_mark("Remove downloads")).choices(vec![
             choice(0u32, tr_mark("Never")),

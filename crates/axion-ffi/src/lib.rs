@@ -591,6 +591,42 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// A solid-colour PNG of `w` x `h` pixels.
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode");
+        bytes
+    }
+
+    #[test]
+    fn playlist_thumbnail_is_scaled_stored_and_listed() {
+        let dir = temp();
+        let p = profile(&dir);
+        let a = p.add_playlist_item("A".into(), "https://e.org/a".into(), None, 10.0).unwrap();
+        assert_eq!(p.playlist_items(10).unwrap()[0].thumbnail, "");
+        // Wider than `playlist.thumbnail_max_px` (480 by default): scaled to it, same shape.
+        p.set_playlist_thumbnail(a, png(960, 540)).unwrap();
+        let item = &p.playlist_items(10).unwrap()[0];
+        let path = std::path::Path::new(&item.thumbnail);
+        assert_eq!(path, dir.join("playlist").join("thumbs").join(format!("{a}.png")));
+        let stored = image::open(path).unwrap();
+        assert_eq!((stored.width(), stored.height()), (480, 270));
+        // A small one stays as it is, and a new picture replaces the old.
+        p.set_playlist_thumbnail(a, png(64, 36)).unwrap();
+        assert_eq!(image::open(path).unwrap().width(), 64);
+        // Nothing usable: an error and the old thumbnail stays.
+        assert!(matches!(
+            p.set_playlist_thumbnail(a, b"<html>".to_vec()),
+            Err(FfiError::InvalidInput { .. })
+        ));
+        assert!(matches!(p.set_playlist_thumbnail(9_999, png(8, 8)), Err(FfiError::InvalidInput { .. })));
+        assert_eq!(image::open(path).unwrap().width(), 64);
+        assert!(!dir.join("playlist").join("thumbs").join("9999.png").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn reading_list_add_mark_remove_clear() {
         let dir = temp();
