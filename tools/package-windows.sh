@@ -74,7 +74,11 @@ fi
 
 if [[ $skip_build -eq 0 ]]; then
   command -v cargo-xwin >/dev/null || { echo "cargo-xwin is missing (cargo install cargo-xwin)" >&2; exit 1; }
-  CEF_PATH=$cef_path nice -n 19 ionice -c3 \
+  # whisper.cpp (axion-voice) is built by cmake, which defaults to the DLL runtime (/MD); the
+  # rest links it statically (/MT, .cargo/config.toml), and the linker refuses the mix.
+  # whisper-rs-sys passes CMAKE_* variables from the environment on to cmake.
+  CEF_PATH=$cef_path CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded CMAKE_POLICY_DEFAULT_CMP0091=NEW \
+    nice -n 19 ionice -c3 \
     cargo xwin build --release -p axion-app -p axion-winmain -p axion-setup --target "$target" -j "$jobs"
 fi
 exe=${CARGO_TARGET_DIR:-$root/target}/$target/release/axion.exe
