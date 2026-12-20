@@ -39,10 +39,14 @@ struct StartPageEditor: View {
                         ForEach(store.customFiles, id: \.self) { name in
                             tile(.custom(name), title: customTitle(name))
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
+                                // The tile sits in a Form row: without its own preview the
+                                // menu lifts the whole grid. The preview shows just this picture.
                                 .contextMenu {
                                     Button(t("Remove background"), role: .destructive) {
                                         withAnimation(.smooth(duration: 0.3)) { store.removeCustom(name) }
                                     }
+                                } preview: {
+                                    menuPreview(.custom(name))
                                 }
                         }
                     }
@@ -169,6 +173,13 @@ struct StartPageEditor: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected == choice ? .isSelected : [])
+    }
+
+    /// The long-press preview: the picture alone, in the screen's proportions.
+    private func menuPreview(_ choice: WallpaperChoice) -> some View {
+        WallpaperThumbnail(store: store, choice: choice)
+            .frame(width: 280, height: 180)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func ring(_ on: Bool) -> some View {
