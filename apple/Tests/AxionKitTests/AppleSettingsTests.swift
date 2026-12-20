@@ -91,6 +91,13 @@ final class AppleSettingsTests: XCTestCase {
         XCTAssertEqual(negative.pageCounterUpdateInterval, 0)
     }
 
+    func testThePopupNoticeTimeIsReadInSeconds() {
+        XCTAssertEqual(AppleSettings().popupNoticeSeconds, 8)
+        XCTAssertEqual(AppleSettings(values: ["shields.popup_notice_seconds": .int(3)]).popupNoticeSeconds, 3)
+        XCTAssertEqual(AppleSettings(values: ["shields.popup_notice_seconds": .int(0)]).popupNoticeSeconds, 0)
+        XCTAssertEqual(AppleSettings(values: ["shields.popup_notice_seconds": .int(-2)]).popupNoticeSeconds, 0)
+    }
+
     // MARK: Policy
 
     func testThePolicyOfADefaultPage() {

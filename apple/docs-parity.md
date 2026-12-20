@@ -76,6 +76,7 @@ port are not upgraded).
 | `shields.block_popups` | works for windows a page opens (`createWebViewWith`, opened as a tab): `allowPopup` decides unless the site own pop-up choice (Website Settings) says otherwise; see the Settings section below |
 | `shields.page_list_max` | works (hosts kept per page); `popover_list_rows` not used (the panel shows three) |
 | `shields.page_counter_update_ms` | works (Apple only: how often a page's blocked counter reaches the chrome) |
+| `shields.popup_notice_seconds` | works (Apple only: the "Pop-up blocked" notice goes away after this many seconds, default 8; 0: it stays) |
 | `home.show_stats` | works: the privacy card shows when Shields exists |
 
 Not done (no equivalent setting on the desktop either): fingerprinting protection (farbling) and a

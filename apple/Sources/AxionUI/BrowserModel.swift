@@ -631,6 +631,14 @@ public final class BrowserModel {
         addressFocusRequest += 1
     }
 
+    /// The iPad's toolbar field was tapped (or "Open Location" asked for it): editing starts and
+    /// the address panel opens with the shown page's address in its field.
+    public func beginAddressEditing() {
+        guard !isEditingAddress else { return }
+        syncAddress()
+        isEditingAddress = true
+    }
+
     // MARK: Tab menu actions
 
     /// What the context menu of the tab `id` offers (`TabMenuPlan`).

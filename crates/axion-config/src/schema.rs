@@ -2925,6 +2925,9 @@ pub struct Shields {
     /// numbers (one database write), at most this often (milliseconds; a busy page blocks dozens
     /// of requests a second). 0: on every blocked request.
     pub page_counter_update_ms: u32,
+    /// The Apple apps: the "Pop-up blocked" notice goes away by itself after this many seconds
+    /// (0: it stays until it is answered or closed).
+    pub popup_notice_seconds: u32,
 }
 
 impl Default for Shields {
@@ -2961,6 +2964,7 @@ impl Default for Shields {
             page_list_max: 64,
             popover_list_rows: 7,
             page_counter_update_ms: 250,
+            popup_notice_seconds: 8,
         }
     }
 }

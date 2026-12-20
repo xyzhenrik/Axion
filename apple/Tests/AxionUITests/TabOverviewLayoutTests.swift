@@ -24,6 +24,28 @@ final class TabOverviewLayoutTests: XCTestCase {
         XCTAssertGreaterThan(phone().pictureAspect(pageSize: nil), 1)
     }
 
+    // MARK: iPad top bar (`CentredRowPlacement`)
+
+    func testTheSwitchIsCentredWhenThereIsRoom() {
+        let x = CentredRowPlacement.middleX(width: 800, leading: 100, middle: 160, trailing: 200, gap: 10)
+        XCTAssertEqual(x, 320)
+    }
+
+    func testTheSwitchMovesAsideForAWideTrailingPart() {
+        // The open search field: the switch ends one gap before it instead of running into it.
+        let x = CentredRowPlacement.middleX(width: 800, leading: 60, middle: 160, trailing: 400, gap: 10)
+        XCTAssertEqual(x + 160, 800 - 400 - 10)
+        XCTAssertGreaterThanOrEqual(x, 60 + 10)
+    }
+
+    func testTheTrailingPartGetsOnlyTheRoomLeft() {
+        let room = CentredRowPlacement.trailingRoom(width: 700, leading: 60, middle: 160, gap: 10)
+        XCTAssertEqual(room, 460)
+        let x = CentredRowPlacement.middleX(width: 700, leading: 60, middle: 160, trailing: room, gap: 10)
+        XCTAssertEqual(x, 70)
+        XCTAssertEqual(CentredRowPlacement.trailingRoom(width: 100, leading: 60, middle: 160, gap: 10), 0)
+    }
+
     func testIPhoneHasTwoColumnsInPortrait() {
         XCTAssertEqual(phone().columns(width: 390), 2)
         XCTAssertEqual(phone().columns(width: 320), 2)

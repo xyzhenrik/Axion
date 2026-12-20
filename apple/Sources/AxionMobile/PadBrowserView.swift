@@ -21,6 +21,11 @@
         /// The detail column's width; the address field is sized from it so the toolbar never
         /// moves items into its overflow menu.
         @State private var detailWidth: CGFloat = 800
+        /// The toolbar field's frame (window coordinates): the address panel opens over it.
+        @State private var fieldFrame: CGRect?
+        /// The page's area (window coordinates), below the toolbar and the tab bar: the
+        /// "Pop-up blocked" notice shows at its top.
+        @State private var pageFrame: CGRect?
         /// The tab overview's sidebar button asks for the sidebar here.
         @Environment(\.overviewGeometry) private var overviewGeometry
 
@@ -39,6 +44,11 @@
                     .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
             } detail: {
                 BrowserPageView(model: browser)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .global)
+                    } action: { frame in
+                        pageFrame = frame
+                    }
                     // The tab overview's zoom starts from (and ends on) this area; the overview
                     // covers this column only, so the sidebar stays beside it.
                     .reportsOverviewPage()
@@ -58,22 +68,12 @@
                     }
                     .animation(
                         AxionMotion.popover.animation(reduceMotion: reduceMotion), value: showsTabBar)
-                    .overlay(alignment: .top) {
-                        if browser.showsSuggestions {
-                            SuggestionsPanel(model: browser)
-                                .padding(.top, 4)
-                                .padding(.horizontal, 24)
-                                .axionPopoverTransition()
-                        }
-                    }
-                    .axionAnimation(.popover, value: browser.showsSuggestions)
                     .overlay(alignment: .bottom) {
                         if let message = browser.errorMessage {
                             ErrorBanner(message: message) { browser.errorMessage = nil }
                                 .padding(12)
                         }
                     }
-                    .popupNotice(browser)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.width
                     } action: { width in
@@ -89,6 +89,19 @@
                     .animation(.smooth(duration: PrivateGlass.switchDuration), value: isPrivate)
                     .toolbar { padToolbar }
             }
+            // The notice lies over the whole split view, so nothing of the toolbar or the
+            // detail column is above it (in the detail column its buttons got no touches).
+            .overlay {
+                PadPopupNoticeLayer(browser: browser, page: pageFrame)
+            }
+            // Safari's address panel over the toolbar field while the address is edited.
+            .overlay {
+                if browser.isEditingAddress {
+                    PadAddressPanel(browser: browser, field: fieldFrame, openSettings: { sheet = .settings })
+                        .axionPopoverTransition()
+                }
+            }
+            .axionAnimation(.popover, value: browser.isEditingAddress)
             .onChange(of: overviewGeometry?.sidebarRequests ?? 0) {
                 withAnimation(.spring(duration: OverviewZoom.openDuration, bounce: 0)) { columns = .all }
             }
@@ -193,12 +206,20 @@
                 }
             }
             // The field is its own glass capsule; the item's shared glass background would put
-            // glass on glass. Its width leaves the same room on both sides, so it sits in the
-            // middle of the bar.
+            // glass on glass. It asks for the whole column's width: the bar sizes it from its
+            // ideal width (an address's text width alone left it short until a longer address
+            // came) and gives it all the room between the button groups, centred.
+            // It only shows the site: a tap opens the address panel (`PadAddressPanel`), which
+            // covers it while the address is edited.
             ToolbarItem(placement: .principal) {
                 AddressField(
                     model: browser, height: PadToolbarLayout.capsuleHeight, style: .glass,
-                    showsReload: true, fillsWidth: true, collapsesToHost: true, openSettings: { sheet = .settings })
+                    showsReload: true, fillsWidth: true, collapsesToHost: true, openSettings: { sheet = .settings },
+                    preferredWidth: detailWidth, editing: .opensPanel,
+                    reportsFrame: { frame in
+                        if fieldFrame != frame { fieldFrame = frame }
+                    })
+                .opacity(browser.isEditingAddress ? 0 : 1)
             }
             .sharedBackgroundVisibility(.hidden)
             if tier == .full {
@@ -279,6 +300,24 @@
                 }
             } label: {
                 Label(t("More"), systemImage: "ellipsis")
+            }
+        }
+    }
+
+    /// The "Pop-up blocked" notice at the top of the page's area (`page`, window coordinates),
+    /// drawn over the whole split view.
+    private struct PadPopupNoticeLayer: View {
+        let browser: BrowserModel
+        let page: CGRect?
+
+        var body: some View {
+            GeometryReader { proxy in
+                let origin = proxy.frame(in: .global).origin
+                let area = page.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) } ?? CGRect(origin: .zero, size: proxy.size)
+                PopupNotice(model: browser)
+                    .frame(width: max(area.width, 0))
+                    .padding(.leading, max(area.minX, 0))
+                    .padding(.top, max(area.minY, 0))
             }
         }
     }

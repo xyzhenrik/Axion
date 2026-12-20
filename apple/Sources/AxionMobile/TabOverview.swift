@@ -9,8 +9,9 @@
     /// page's aspect and every control at the top (the sidebar toggle while the sidebar is
     /// hidden, "...", the Tabs | Private switch in the middle, New Tab, the search that grows into
     /// a field, Done); iPhone: portrait cards, the search and the tab groups at the top, New Tab,
-    /// Private | N Tabs and Done at the bottom. The switch is the system's segmented control; the
-    /// grid slides to the other set (a horizontal swipe on the grid switches too).
+    /// Private | N Tabs and Done at the bottom. The switch is the system's segmented control on
+    /// the iPhone and a glass capsule as tall as the round buttons on the iPad; the grid slides
+    /// to the other set (a horizontal swipe on the grid switches too).
     ///
     /// `OverviewPresenter` opens and closes it: it zooms the page into its card (the cards
     /// report where their pictures are through `OverviewCardAnchors`) and fades the bars, the
@@ -49,6 +50,9 @@
         @State private var pickedSegment: OverviewSegment?
         /// The next set's grid comes in from the trailing edge (else from the leading one).
         @State private var slidesForward = true
+        /// The height of the iPad top bar's round glass buttons: its Tabs | Private switch takes it.
+        @State private var padControlHeight: CGFloat = 44
+        @Namespace private var switchNamespace
 
         // Written out: the private state would make the memberwise initializer private.
         init(
@@ -191,35 +195,44 @@
             }
         }
 
-        /// iPad, Safari's row: sidebar, "..." | Tabs | Private | New Tab, search, Done.
+        /// iPad, Safari's row: sidebar, "..." | Tabs | Private | New Tab, search, Done. The switch
+        /// is centred while there is room and moves aside otherwise; the search field shrinks
+        /// before anything overlaps (`CentredRowLayout`).
         private func padTopBar(_ layout: TabOverviewLayout) -> some View {
-            HStack(spacing: 10) {
-                if showsSidebarToggle {
-                    glassButton("sidebar.left", label: t("Show Sidebar"), action: toggleSidebar)
+            CentredRowLayout(spacing: 10) {
+                HStack(spacing: 10) {
+                    if showsSidebarToggle {
+                        glassButton("sidebar.left", label: t("Show Sidebar"), action: toggleSidebar)
+                    }
+                    Menu {
+                        padMoreMenuContent
+                    } label: {
+                        symbolLabel("ellipsis")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel(t("More"))
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { height in
+                        padControlHeight = height
+                    }
                 }
-                Menu {
-                    padMoreMenuContent
-                } label: {
-                    symbolLabel("ellipsis")
+                padSetSwitch
+                HStack(spacing: 10) {
+                    glassButton("plus", label: t("New Tab"), action: newTab)
+                    if searching {
+                        padSearchField
+                            .transition(
+                                reduceMotion
+                                    ? .opacity : .opacity.combined(with: .scale(scale: 0.5, anchor: .trailing)))
+                    } else {
+                        glassButton("magnifyingglass", label: t("Search Tabs"), action: startSearch)
+                            .transition(.opacity)
+                    }
+                    doneButton
                 }
-                .menuStyle(.button)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel(t("More"))
-                Spacer(minLength: 0)
-                glassButton("plus", label: t("New Tab"), action: newTab)
-                if searching {
-                    padSearchField
-                        .transition(
-                            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.5, anchor: .trailing)))
-                } else {
-                    glassButton("magnifyingglass", label: t("Search Tabs"), action: startSearch)
-                        .transition(.opacity)
-                }
-                doneButton
-            }
-            .overlay {
-                setPicker(layout)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -347,7 +360,9 @@
             }
             .padding(.leading, 14)
             .padding(.trailing, 6)
-            .frame(width: 280, height: 44)
+            // Narrower when the row has less room (the switch keeps its place).
+            .frame(minWidth: 150, idealWidth: 280, maxWidth: 280)
+            .frame(height: padControlHeight)
             .glassEffect(.regular, in: Capsule())
         }
 
@@ -381,6 +396,47 @@
         // MARK: Tabs | Private
 
         private var currentSegment: OverviewSegment { OverviewSets.segment(of: browser.shownSet) }
+
+        /// iPad: the switch as a glass capsule as tall as the round buttons beside it (the
+        /// system's segmented control is lower); the selection slides between the segments.
+        private var padSetSwitch: some View {
+            let order = OverviewSets.order(isRegular: true)
+            let selected = pickedSegment ?? currentSegment
+            return HStack(spacing: 0) {
+                ForEach(order, id: \.self) { segment in
+                    padSegment(segment, selected: segment == selected, order: order)
+                }
+            }
+            .padding(4)
+            .frame(height: padControlHeight)
+            .fixedSize(horizontal: true, vertical: false)
+            .glassEffect(.regular, in: Capsule())
+            .animation(motion, value: selected)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(t("Tabs"))
+        }
+
+        private func padSegment(_ segment: OverviewSegment, selected: Bool, order: [OverviewSegment]) -> some View {
+            Button {
+                switchTo(segment, order: order)
+            } label: {
+                Text(segmentTitle(segment))
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .frame(maxHeight: .infinity)
+                    .background {
+                        if selected {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .matchedGeometryEffect(id: "selection", in: switchNamespace)
+                        }
+                    }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
 
         /// The system's segmented control: its selection slides across by itself.
         private func setPicker(_ layout: TabOverviewLayout) -> some View {
