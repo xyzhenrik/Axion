@@ -326,10 +326,12 @@ private enum SidebarMetrics {
     #if os(iOS)
         // The iPad's sidebar: a smaller, lighter type than the Quick Access rows, with clear air
         // between a group header, its tabs and the next group (as Safari's tab groups).
-        static let rowHeight: CGFloat = 34
+        // Slim rows: the list's selection box around the shown tab is the row's own height, so a
+        // tall row made it a fat block that ran into the set header above it.
+        static let rowHeight: CGFloat = 28
         static let rowFont: Font = .system(size: 15, weight: .regular)
         static let rowFontCurrent: Font = .system(size: 15, weight: .medium)
-        static let rowVerticalInset: CGFloat = 4
+        static let rowVerticalInset: CGFloat = 1
         static let sectionSpacing: CGFloat = 18
     #else
         static let rowHeight: CGFloat = 32
@@ -380,6 +382,11 @@ private struct SetRow: View {
 
     /// The row's fill: the set's colour while shown, a soft grey on hover.
     private var highlight: Color {
+        #if os(iOS)
+            // The iPad marks the shown set by its accent name only: its tab below already has the
+            // list's selection box, and two boxes on top of each other read as one fat block.
+            if isCurrent { return Color.clear }
+        #endif
         if isCurrent { return accent.opacity(0.12) }
         return hovered ? Color.primary.opacity(0.08) : Color.clear
     }

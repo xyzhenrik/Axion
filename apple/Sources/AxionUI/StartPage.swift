@@ -250,7 +250,11 @@ struct StartPageSections: View {
                         sites: store.topSites.map { SiteTile(url: $0.url, title: $0.title) },
                         limit: config.topSitesCount, expandedLimit: StartPageStore.expandedTopSites,
                         rowWidth: rowWidth, cell: cell, spacing: spacing, expanded: $topSitesExpanded,
-                        model: model, remove: nil,
+                        model: model,
+                        // Long press > Remove from Favourites, as in edit mode's badge.
+                        remove: { address in
+                            if let site = store.topSites.first(where: { $0.url == address }) { store.removeTopSite(site) }
+                        },
                         editing: store.editsTiles,
                         editRemove: { address in
                             if let site = store.topSites.first(where: { $0.url == address }) { store.removeTopSite(site) }
