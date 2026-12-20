@@ -73,8 +73,17 @@ public struct AddressField: View {
     @Namespace private var ownNamespace
     /// The text selection of the field: the inline completion's added part is selected.
     @State private var selection: TextSelection?
-    /// The completed address the field was given (its change is not a user edit).
-    @State private var appliedCompletion: String?
+    /// The inline completion the field shows (its change is not a user edit; the next key is read
+    /// against it, `InlineCompletion.edit`).
+    @State private var shownCompletion: ShownCompletion?
+
+    /// An inline completion in the field: what the user typed, the completed address the field
+    /// holds, and whether the user took it (moved the caret into it or pressed Right Arrow).
+    struct ShownCompletion: Equatable {
+        var typed: String
+        var shown: String
+        var accepted = false
+    }
 
     public init(
         model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
@@ -251,7 +260,7 @@ public struct AddressField: View {
         }
         .onChange(of: focused) {
             if !focused {
-                appliedCompletion = nil
+                shownCompletion = nil
             } else {
                 selectWholeAddress()
             }
@@ -308,7 +317,7 @@ public struct AddressField: View {
     /// Empties the field and keeps its focus (and the keyboard).
     private var clearButton: some View {
         Button {
-            appliedCompletion = nil
+            shownCompletion = nil
             model.addressText = ""
             model.addressEdited()
             focused = true
@@ -596,18 +605,72 @@ public struct AddressField: View {
     private func applyCompletion() {
         let typed = model.addressText
         guard let full = model.inlineCompletion, full.count > typed.count, full.hasPrefix(typed) else { return }
-        appliedCompletion = full
+        shownCompletion = ShownCompletion(typed: typed, shown: full)
         model.completionApplied(typed: typed)
         model.addressText = full
+        selectCompletion(typed: typed, full: full)
+    }
+
+    /// Selects the completion's added part. The selection follows the text change on the next
+    /// turn (the field resets it first), and once more a moment later, because the iPad's field
+    /// can put its caret at the end after the first one. A newer key or a completion the user took
+    /// is left alone, so a stale selection never lands on newer text.
+    private func selectCompletion(typed: String, full: String) {
         let start = full.index(full.startIndex, offsetBy: typed.count)
-        // The selection follows the text change on the next turn (the field resets it first).
         Task { @MainActor in
-            selection = TextSelection(range: start..<full.endIndex)
+            for delay: UInt64 in [0, 80_000_000] {
+                if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+                guard focused, let current = shownCompletion, current.shown == full, current.typed == typed,
+                    !current.accepted, model.addressText == full
+                else { return }
+                selection = TextSelection(range: start..<full.endIndex)
+            }
         }
     }
 
+    /// The user typed `text` (`forward`: at the end, so it may complete): the model searches it
+    /// and the field shows its completion, if any.
+    private func userTyped(_ text: String, forward: Bool) {
+        if model.addressText != text { model.addressText = text }
+        model.isEditingAddress = true
+        model.addressEdited(allowCompletion: forward)
+        applyCompletion()
+    }
+
+    /// The field moved its selection (the user, or the field itself after a text change). Read
+    /// on the next turn: a key's caret move can come before its text change, and that key is
+    /// handled by the text change.
+    private func selectionChanged(_ new: TextSelection?) {
+        selection = new
+        guard let current = shownCompletion, !current.accepted else { return }
+        Task { @MainActor in
+            guard let latest = shownCompletion, latest == current, model.addressText == latest.shown,
+                let selection, case .selection(let range) = selection.indices
+            else { return }
+            let text = latest.shown
+            guard range.upperBound <= text.endIndex else { return }
+            let accepts = InlineCompletion.selectionAccepts(
+                typedLength: latest.typed.utf16.count, shownLength: text.utf16.count,
+                lower: range.lowerBound.utf16Offset(in: text), upper: range.upperBound.utf16Offset(in: text))
+            if accepts { shownCompletion?.accepted = true }
+        }
+    }
+
+    /// Right Arrow (or End) on a hardware keyboard takes the completion: the next key appends.
+    private func acceptCompletion() -> KeyPress.Result {
+        if shownCompletion != nil, model.addressText == shownCompletion?.shown {
+            shownCompletion?.accepted = true
+        }
+        return .ignored
+    }
+
+    /// The field's selection; its own changes are read by `selectionChanged`.
+    private var selectionBinding: Binding<TextSelection?> {
+        Binding(get: { selection }, set: { selectionChanged($0) })
+    }
+
     private var editor: some View {
-        TextField("", text: $model.addressText, selection: $selection)
+        TextField("", text: $model.addressText, selection: selectionBinding)
             .textFieldStyle(.plain)
                     .multilineTextAlignment(.leading)
             .focused($focused)
@@ -629,16 +692,32 @@ public struct AddressField: View {
                     return .handled
                 }
             #endif
+            .onKeyPress(.rightArrow) { acceptCompletion() }
+            .onKeyPress(.end) { acceptCompletion() }
             .onChange(of: model.addressText) { _, text in
-                // Only typing searches; page loads also change the text.
-                guard focused else { return }
-                // The completion put into the field, or a text the model took already (voice
-                // input, a recent search, Backspace on a completion) is not a new keystroke.
-                if text == appliedCompletion || text == model.lastTypedText { return }
-                appliedCompletion = nil
-                model.isEditingAddress = true
-                model.addressEdited(allowCompletion: true)
-                applyCompletion()
+                // Only typing searches; page loads also change the text. A value the field has
+                // moved on from already (the completion replaced it) is not read.
+                guard focused, text == model.addressText else { return }
+                if let current = shownCompletion {
+                    let edit = InlineCompletion.edit(
+                        typed: current.typed, shown: current.shown, accepted: current.accepted, text: text)
+                    switch edit {
+                    case .unchanged:
+                        return
+                    case .removed(let typed):
+                        shownCompletion = nil
+                        model.completionRemoved()
+                        if model.addressText != typed { model.addressText = typed }
+                    case .typed(let typed, let forward):
+                        shownCompletion = nil
+                        userTyped(typed, forward: forward)
+                    }
+                    return
+                }
+                // A text the model took already (voice input, a recent search) is not a new
+                // keystroke.
+                if text == model.lastTypedText { return }
+                userTyped(text, forward: true)
             }
             .accessibilityLabel(t("Search or enter website name"))
     }

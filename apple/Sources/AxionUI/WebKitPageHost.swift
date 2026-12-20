@@ -161,6 +161,12 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
     private var counterTask: Task<Void, Never>?
     public var onChange: ((PageState, _ finished: Bool) -> Void)?
     public var onScroll: ((CGFloat) -> Void)?
+    /// Watches the web view's own loading state, address, title and history. The navigation
+    /// callbacks alone miss changes: `isLoading` can still be true in `didFinish` and turn false
+    /// right after, and a load our policy cancels, one that becomes a download, Stop, or a
+    /// same-document navigation (pushState) gets no finish callback at all. The web view's
+    /// values are the truth the tab's spinner and the Stop/Reload button follow.
+    private var stateObservations: [NSKeyValueObservation] = []
     #if os(iOS)
         /// Watches the scroll view's offset (WebKit keeps its own scroll view delegate).
         private var scrollObservation: NSKeyValueObservation?
@@ -234,6 +240,24 @@ public final class WebKitPageHost: NSObject, PageUIHost, WindowOpeningHost, Auto
         downloads?.attach(webView: webView)
         applyShields()
         applyPolicy()
+        // WebKit posts these on the main thread; `publish` sends only a state that changed.
+        stateObservations = [
+            webView.observe(\.isLoading) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.publish(finished: false) }
+            },
+            webView.observe(\.url) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.publish(finished: false) }
+            },
+            webView.observe(\.title) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.publish(finished: false) }
+            },
+            webView.observe(\.canGoBack) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.publish(finished: false) }
+            },
+            webView.observe(\.canGoForward) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.publish(finished: false) }
+            },
+        ]
         #if os(iOS)
             scrollObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) {
                 [weak self] scrollView, _ in

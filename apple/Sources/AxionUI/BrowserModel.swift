@@ -1590,6 +1590,9 @@ public final class BrowserModel {
     public func addressEdited(allowCompletion: Bool = false) {
         guard isEditingAddress else { return }
         let previous = addressTyped ? lastTypedText : ""
+        // The completion shown for the last edit: typing its next character keeps it.
+        let previousCompletion = inlineCompletion
+        let previousSource = inlineSource
         addressTyped = true
         let text = addressText
         lastTypedText = text
@@ -1611,10 +1614,15 @@ public final class BrowserModel {
         if allowCompletion, addressBar.inlineAutocomplete,
             InlineCompletion.isTypingForward(from: previous, to: text)
         {
-            let candidates = completionCandidates()
-            let match = InlineCompletion.match(typed: text, candidates: candidates.map(\.url))
-            inlineCompletion = match?.address
-            inlineSource = match.map { candidates[$0.index] }
+            if let previousCompletion, let kept = InlineCompletion.advance(shown: previousCompletion, typed: text) {
+                inlineCompletion = kept
+                inlineSource = previousSource
+            } else {
+                let candidates = completionCandidates()
+                let match = InlineCompletion.match(typed: text, candidates: candidates.map(\.url))
+                inlineCompletion = match?.address
+                inlineSource = match.map { candidates[$0.index] }
+            }
         }
     }
 
@@ -1642,6 +1650,13 @@ public final class BrowserModel {
     /// The field now shows the completed address for `typed` (`AddressField` applied it).
     public func completionApplied(typed: String) {
         completedFrom = typed
+    }
+
+    /// Backspace removed the shown completion: the field holds the typed text alone.
+    public func completionRemoved() {
+        completedFrom = nil
+        inlineCompletion = nil
+        inlineSource = nil
     }
 
     public func endEditing() {
