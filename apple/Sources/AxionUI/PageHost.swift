@@ -391,6 +391,15 @@ struct ProposedWidthLayout: Layout {
 extension View {
     /// See `ProposedWidthLayout`.
     func clampedToProposedWidth() -> some View {
-        ProposedWidthLayout { self }.clipped()
+        ProposedWidthLayout { self }.clipShape(SidesClip())
+    }
+}
+
+/// Clips left and right only: a view that ignores the safe areas (the start page's wallpaper)
+/// still reaches under the status bar and the home indicator (a plain `clipped()` left a black
+/// strip at the iPad's bottom edge).
+private struct SidesClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -10_000))
     }
 }
