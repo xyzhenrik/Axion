@@ -557,6 +557,41 @@ public enum PadToolbarLayout {
     public static func showsTabBar(tabCount: Int) -> Bool {
         tabCount > 1
     }
+
+    // MARK: The address panel
+
+    /// How far the address panel reaches past the toolbar field's ends (points): it covers the
+    /// field and the gaps beside it, never the buttons around it.
+    public static let panelOutset: CGFloat = 8
+    /// Without a measured field: the panel's share of the width (Safari's two thirds).
+    public static let panelFallbackFraction: CGFloat = 2.0 / 3.0
+    /// Room kept free between the panel and the edges of the space it is in (and the keyboard).
+    public static let panelMargin: CGFloat = 8
+    public static let panelCornerRadius: CGFloat = 26
+
+    /// Where the iPad's address panel goes, in the space of `bounds` (its origin at 0, 0): over
+    /// the toolbar field (`field`, in the same space) from the field's top down, `panelOutset`
+    /// wider at each end; without a field, centred at the top, `panelFallbackFraction` of the
+    /// width. Kept inside `bounds` (less `panelMargin`). The height is the most the panel may
+    /// take (down to the bottom of `bounds`, the keyboard's top while it is up).
+    public static func addressPanelFrame(field: CGRect?, bounds: CGSize) -> CGRect {
+        let usable = max(bounds.width - panelMargin * 2, 0)
+        let width: CGFloat
+        var x: CGFloat
+        let y: CGFloat
+        if let field, field.width > 0 {
+            width = min(field.width + panelOutset * 2, usable)
+            x = field.midX - width / 2
+            y = max(field.minY, 0)
+        } else {
+            width = min(bounds.width * panelFallbackFraction, usable)
+            x = (bounds.width - width) / 2
+            y = panelMargin
+        }
+        x = min(max(x, panelMargin), max(bounds.width - panelMargin - width, panelMargin))
+        let height = max(bounds.height - y - panelMargin, 0)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
 }
 
 /// Which small buttons the address field shows, and how (pure rules; the view draws them).

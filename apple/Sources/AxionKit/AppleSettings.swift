@@ -103,6 +103,9 @@ public struct AppleSettings: Equatable, Sendable {
     /// `shields.page_counter_update_ms`: a page's blocked counter reaches the chrome at most this
     /// often (seconds; 0: on every blocked request).
     public var pageCounterUpdateInterval = 0.25
+    /// `shields.popup_notice_seconds`: the "Pop-up blocked" notice goes away by itself after this
+    /// long (seconds; 0: it stays until it is answered or closed).
+    public var popupNoticeSeconds = 8.0
 
     public init() {}
 
@@ -147,6 +150,7 @@ public struct AppleSettings: Equatable, Sendable {
         remembersZoomPerSite = bool("zoom.remember_per_site", remembersZoomPerSite)
         pageCounterUpdateInterval =
             max(number("shields.page_counter_update_ms", pageCounterUpdateInterval * 1000), 0) / 1000
+        popupNoticeSeconds = max(number("shields.popup_notice_seconds", popupNoticeSeconds), 0)
     }
 
     /// WebKit starts media only after a tap when `autoplay` is blocked (the web view's

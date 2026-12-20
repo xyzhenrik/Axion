@@ -153,6 +153,21 @@ final class BrowserModelTabTests: XCTestCase {
         XCTAssertEqual(model.addressText, "https://c.example/")
     }
 
+    func testTheIPadPanelStartsEditingWithTheShownAddress() {
+        let model = modelWithFourTabs()
+        model.addressText = "left over"
+        model.beginAddressEditing()
+        XCTAssertTrue(model.isEditingAddress)
+        XCTAssertEqual(model.addressText, "https://c.example/")
+        // Asking again while the panel is open keeps what was typed.
+        model.addressText = "typed"
+        model.beginAddressEditing()
+        XCTAssertEqual(model.addressText, "typed")
+        model.endEditing()
+        XCTAssertFalse(model.isEditingAddress)
+        XCTAssertEqual(model.addressText, "https://c.example/")
+    }
+
     // MARK: Pin
 
     func testPinnedTabsComeFirstInTheirSet() {

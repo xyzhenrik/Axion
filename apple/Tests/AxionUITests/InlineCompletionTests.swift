@@ -245,6 +245,33 @@ final class PadToolbarLayoutTests: XCTestCase {
         }
     }
 
+    func testTheAddressPanelCoversTheFieldAndALittleMore() {
+        let field = CGRect(x: 300, y: 9, width: 445, height: 44)
+        let panel = PadToolbarLayout.addressPanelFrame(field: field, bounds: CGSize(width: 1080, height: 700))
+        XCTAssertEqual(panel.midX, field.midX, accuracy: 0.001)
+        XCTAssertEqual(panel.width, field.width + PadToolbarLayout.panelOutset * 2, accuracy: 0.001)
+        XCTAssertEqual(panel.minY, field.minY)
+        XCTAssertEqual(panel.maxY, 700 - PadToolbarLayout.panelMargin, accuracy: 0.001)
+    }
+
+    func testTheAddressPanelStaysOnScreen() {
+        let bounds = CGSize(width: 600, height: 400)
+        let wide = PadToolbarLayout.addressPanelFrame(
+            field: CGRect(x: -20, y: 9, width: 700, height: 44), bounds: bounds)
+        XCTAssertGreaterThanOrEqual(wide.minX, PadToolbarLayout.panelMargin)
+        XCTAssertLessThanOrEqual(wide.maxX, bounds.width - PadToolbarLayout.panelMargin + 0.001)
+        let atEdge = PadToolbarLayout.addressPanelFrame(
+            field: CGRect(x: 500, y: 9, width: 200, height: 44), bounds: bounds)
+        XCTAssertLessThanOrEqual(atEdge.maxX, bounds.width - PadToolbarLayout.panelMargin + 0.001)
+    }
+
+    func testWithoutAFieldThePanelTakesTwoThirdsCentred() {
+        let panel = PadToolbarLayout.addressPanelFrame(field: nil, bounds: CGSize(width: 900, height: 500))
+        XCTAssertEqual(panel.width, 600, accuracy: 0.001)
+        XCTAssertEqual(panel.midX, 450, accuracy: 0.001)
+        XCTAssertEqual(panel.minY, PadToolbarLayout.panelMargin)
+    }
+
     func testTheTabBarShowsFromTheSecondTab() {
         XCTAssertFalse(PadToolbarLayout.showsTabBar(tabCount: 0))
         XCTAssertFalse(PadToolbarLayout.showsTabBar(tabCount: 1))

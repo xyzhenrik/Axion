@@ -209,13 +209,17 @@ public struct PopupNotice: View {
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Button(t("Open")) { model.openBlockedPopup() }
+                    .buttonStyle(.borderless)
                 Button(t("Always Allow")) { model.allowBlockedPopupsForSite() }
+                    .buttonStyle(.borderless)
                 Button {
                     model.dismissBlockedPopup()
                 } label: {
                     Image(systemName: "xmark")
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .accessibilityLabel(t("Dismiss"))
             }
             .font(.callout)
@@ -224,6 +228,15 @@ public struct PopupNotice: View {
             .glassEffect(.regular, in: .rect(cornerRadius: 12))
             .padding(8)
             .transition(.opacity)
+            // It does not stay over the page's top for good (`shields.popup_notice_seconds`).
+            .task(id: popup.id) {
+                let seconds = model.appleSettings.settings.popupNoticeSeconds
+                guard seconds > 0 else { return }
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if !Task.isCancelled && model.blockedPopup?.id == popup.id {
+                    withAnimation(.easeOut(duration: 0.25)) { model.dismissBlockedPopup() }
+                }
+            }
         }
     }
 }

@@ -1022,6 +1022,7 @@ pub const APPLE_RAW_KEYS: &[&str] = &[
     "shields.lists",
     "shields.page_counter_update_ms",
     "shields.page_list_max",
+    "shields.popup_notice_seconds",
     "shields.resources_url",
     "sidebar.quick_access",
     "sidebar.reading_list_mark_read_on_open",

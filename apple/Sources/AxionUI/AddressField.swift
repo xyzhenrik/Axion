@@ -17,6 +17,22 @@ public struct AddressField: View {
         /// Its own Liquid Glass capsule (the Mac toolbar, where the item's shared glass
         /// background is hidden so the field is not glass on glass).
         case glass
+        /// No capsule at all: the field row of a panel that is glass itself (the iPad's address
+        /// panel, `PadAddressPanel`).
+        case bare
+    }
+
+    /// Where the field is edited.
+    public enum Editing: Sendable {
+        /// In the field itself (the Mac, the iPhone).
+        case inPlace
+        /// The iPad toolbar: the field only shows the site; a tap (or "Open Location") opens the
+        /// address panel, which has its own field (`inPanel`). Safari on the iPad does the same,
+        /// and a text field in a toolbar item does not report its focus reliably on iPadOS.
+        case opensPanel
+        /// The field row of the iPad's address panel: it takes the focus as it appears, shows
+        /// Clear and the microphone side by side, and Escape ends the editing.
+        case inPanel
     }
 
     @Bindable var model: BrowserModel
@@ -43,6 +59,13 @@ public struct AddressField: View {
     let glassNamespace: Namespace.ID?
     /// Opens Axion's Settings, for the Shields panel's link (nil: no link).
     let openSettings: (() -> Void)?
+    /// The width the field asks for when it fills the width it is given (`fillsWidth`): a bar
+    /// that sizes its items from their ideal width (the iPad toolbar) then gives it all the room
+    /// it has at once, not only as much as the address's text needs. nil: the text's width.
+    let preferredWidth: CGFloat?
+    let editing: Editing
+    /// Told where the field is on screen (window coordinates), for the iPad's address panel.
+    let reportsFrame: ((CGRect) -> Void)?
     /// The Shields panel the lock opens.
     @State private var showsShields = false
     /// The list of the page's videos the Playlist button shows when there are several.
@@ -56,9 +79,13 @@ public struct AddressField: View {
     public init(
         model: BrowserModel, height: CGFloat = 30, width: CGFloat? = nil, style: Style = .filled,
         showsReload: Bool = false, fillsWidth: Bool = false, collapsesToHost: Bool = false,
-        glassID: String? = nil, glassNamespace: Namespace.ID? = nil, openSettings: (() -> Void)? = nil
+        glassID: String? = nil, glassNamespace: Namespace.ID? = nil, openSettings: (() -> Void)? = nil,
+        preferredWidth: CGFloat? = nil, editing: Editing = .inPlace, reportsFrame: ((CGRect) -> Void)? = nil
     ) {
         self.openSettings = openSettings
+        self.preferredWidth = preferredWidth
+        self.editing = editing
+        self.reportsFrame = reportsFrame
         self.glassID = glassID
         self.glassNamespace = glassNamespace
         self.model = model
@@ -82,11 +109,17 @@ public struct AddressField: View {
                 leadingIcon
             }
             ZStack(alignment: .leading) {
-                // While not editing, the address is drawn by `elidedAddress` over the editor,
-                // which stays hit-testable (a tap on the text field itself focuses it; UIKit
-                // does not hit-test a view with no opacity).
-                editor
-                    .foregroundStyle(showsElidedAddress ? Color.clear : Color.primary)
+                if editing == .opensPanel {
+                    // No text field here: the panel has the one that is edited, so the site's
+                    // name and a typed text are never both drawn.
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    // While not editing, the address is drawn by `elidedAddress` over the
+                    // editor, which stays hit-testable (a tap on the text field itself focuses
+                    // it; UIKit does not hit-test a view with no opacity).
+                    editor
+                        .foregroundStyle(showsElidedAddress ? Color.clear : Color.primary)
+                }
                 // Our own placeholder instead of the text field's: it is gone as soon as the
                 // field is focused, so the caret never sits on top of it.
                 if showsPlaceholder {
@@ -108,7 +141,11 @@ public struct AddressField: View {
             // did not get the touch (a toolbar or glass layer in between).
             .simultaneousGesture(
                 TapGesture().onEnded {
-                    if !focused { focused = true }
+                    if editing == .opensPanel {
+                        model.beginAddressEditing()
+                    } else if !focused {
+                        focused = true
+                    }
                 })
             .contextMenu {
                 // The field's own text menu serves while it is edited.
@@ -116,7 +153,8 @@ public struct AddressField: View {
             }
             if showsClear {
                 clearButton
-            } else if showsMicrophone {
+            }
+            if showsMicrophone && (!showsClear || editing == .inPanel) {
                 VoiceMicButton(voice: voice) {
                     // The field keeps its focus while listening, so the list stays.
                     focused = true
@@ -154,7 +192,9 @@ public struct AddressField: View {
         .glassEffectID(glassID ?? "address-field", in: glassNamespace ?? ownNamespace)
         .privateBarAppearance(model.showsPrivateChrome)
         .overlay {
-            Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
+            if style != .bare {
+                Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.5 : 0), lineWidth: 3)
+            }
         }
         .frame(minWidth: minFieldWidth, idealWidth: idealFieldWidth, maxWidth: maxFieldWidth)
     }
@@ -170,13 +210,28 @@ public struct AddressField: View {
     }
 
     private var minFieldWidth: CGFloat? { fillsWidth ? nil : (width ?? 240) }
-    private var idealFieldWidth: CGFloat? { fillsWidth ? nil : (width ?? 520) }
+    private var idealFieldWidth: CGFloat? { fillsWidth ? preferredWidth : (width ?? 520) }
     private var maxFieldWidth: CGFloat? { fillsWidth ? CGFloat.infinity : (width ?? 680) }
 
     public var body: some View {
         chrome
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            reportsFrame?(frame)
+        }
         .onChange(of: model.addressFocusRequest) {
-            focused = true
+            if editing == .opensPanel {
+                model.beginAddressEditing()
+            } else {
+                focused = true
+            }
+        }
+        .task {
+            // The panel's field takes the focus as it appears (it must be on screen first).
+            guard editing == .inPanel else { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            if !Task.isCancelled { focused = true }
         }
         .onChange(of: focused) {
             if focused {
@@ -231,12 +286,13 @@ public struct AddressField: View {
     /// The Mac toolbar's field elides a long address in the middle while it is not being edited
     /// (a text field would only clip it), so Reload keeps its place at the end.
     private var showsElidedAddress: Bool {
-        (showsReload || collapsesToHost) && !focused && !model.addressText.isEmpty
+        if editing == .opensPanel { return !model.addressText.isEmpty }
+        return (showsReload || collapsesToHost) && !focused && !model.addressText.isEmpty
     }
 
     /// The placeholder is drawn only while the field is empty and not focused.
     private var showsPlaceholder: Bool {
-        model.addressText.isEmpty && !focused
+        model.addressText.isEmpty && (!focused || editing == .opensPanel)
     }
 
     /// The microphone: while the field is edited, or while listening.
@@ -565,6 +621,14 @@ public struct AddressField: View {
                 model.submitAddress()
                 focused = false
             }
+            #if os(iOS)
+                // A hardware keyboard's Escape ends the editing (the Mac has `onExitCommand`).
+                .onKeyPress(.escape) {
+                    focused = false
+                    model.endEditing()
+                    return .handled
+                }
+            #endif
             .onChange(of: model.addressText) { _, text in
                 // Only typing searches; page loads also change the text.
                 guard focused else { return }
@@ -674,6 +738,9 @@ public struct SuggestionsPanel: View {
         case popover
         /// The whole area above the keyboard (the iPhone, where the field is at the bottom).
         case fullScreen
+        /// The rows only, under the field row of the iPad's address panel (`PadAddressPanel`
+        /// draws the glass and scrolls them), with Safari's section titles.
+        case panel
     }
 
     let model: BrowserModel
@@ -714,15 +781,35 @@ public struct SuggestionsPanel: View {
             .background {
                 Rectangle().fill(.background).ignoresSafeArea()
             }
+        case .panel:
+            VStack(alignment: .leading, spacing: 2) {
+                sections(plan)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     /// The full-screen list (the iPhone) has big rows for a finger: taller, larger icons and text.
-    private var roomy: Bool { style == .fullScreen }
-    private var rowIcon: CGFloat { roomy ? 28 : 16 }
-    private var rowPadding: CGFloat { roomy ? 13 : 4 }
-    private var rowFont: Font { roomy ? .title3 : .body }
-    private var rowDetailFont: Font { roomy ? .subheadline : .caption }
+    /// The iPad's panel sits between the two: rows for a finger, at the body text size.
+    private var roomy: Bool { style != .popover }
+    private var rowIcon: CGFloat {
+        switch style {
+        case .popover: return 16
+        case .fullScreen: return 28
+        case .panel: return 24
+        }
+    }
+    private var rowPadding: CGFloat {
+        switch style {
+        case .popover: return 4
+        case .fullScreen: return 13
+        case .panel: return 9
+        }
+    }
+    private var rowFont: Font { style == .fullScreen ? .title3 : .body }
+    private var rowDetailFont: Font { style == .popover ? .caption : .subheadline }
 
     @ViewBuilder
     private func sections(_ plan: SuggestionPlan) -> some View {
@@ -751,8 +838,14 @@ public struct SuggestionsPanel: View {
                         .padding(.top, 6)
                 }
             }
-        case .searchFor, .searchSuggestions, .mixed: EmptyView()
-        case .topHit: headerText(t("Top Hit"))
+        case .searchFor: EmptyView()
+        // The iPad's panel titles these two sections as Safari does; elsewhere they have none.
+        case .searchSuggestions:
+            if style == .panel { headerText(t("Search Suggestions")) }
+        case .mixed:
+            if style == .panel { headerText(t("Bookmarks, History and Tabs")) }
+        case .topHit:
+            if style != .panel { headerText(t("Top Hit")) }
         case .recentlyVisited: headerText(t("Recently Visited"))
         }
     }
@@ -844,7 +937,7 @@ public struct SuggestionsPanel: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, roomy ? 13 : 6)
+            .padding(.vertical, style == .popover ? 6 : rowPadding)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -854,7 +947,7 @@ public struct SuggestionsPanel: View {
     /// the popover it is filled with the accent colour.
     private func siteRow(_ hit: SearchResult, isTopHit: Bool) -> some View {
         let highlighted = isTopHit && style == .popover
-        let iconSize: CGFloat = isTopHit ? (roomy ? 36 : 28) : rowIcon
+        let iconSize: CGFloat = isTopHit ? (style == .fullScreen ? 36 : style == .panel ? 32 : 28) : rowIcon
         // A visited site is one row: its name, not the address of one of its pages.
         let detail = hit.kind == .history || isTopHit ? SiteKey.label(of: hit.url) : hit.url
         let detailColor = highlighted ? Color.white.opacity(0.8) : Color.secondary
@@ -876,7 +969,7 @@ public struct SuggestionsPanel: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, isTopHit ? (roomy ? 14 : 8) : rowPadding)
+            .padding(.vertical, isTopHit ? (style == .fullScreen ? 14 : style == .panel ? 10 : 8) : rowPadding)
             .foregroundStyle(highlighted ? Color.white : Color.primary)
             .background(topHitBackground(highlighted))
             .contentShape(Rectangle())
