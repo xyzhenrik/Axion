@@ -91,6 +91,8 @@ public struct StartPageConfig: Equatable, Sendable {
     public var background = "landscapes"
     public var dim = 0.2
     public var blur = 0.0
+    /// The share of a tile its icon fills (`home.tile_icon_ratio`).
+    public var tileIconRatio = 0.75
     public var maxBackgrounds = 24
 
     public init() {}
@@ -98,7 +100,8 @@ public struct StartPageConfig: Equatable, Sendable {
     public static let keys = [
         "home.show_top_sites", "home.top_sites_count", "home.top_sites_window_days",
         "home.show_bookmarks", "home.bookmark_count", "home.show_reading_list", "home.show_stats",
-        "home.background", "home.background_dim", "home.background_blur", "home.max_backgrounds",
+        "home.background", "home.background_dim", "home.background_blur", "home.tile_icon_ratio",
+        "home.max_backgrounds",
     ]
 
     /// Reads the values by key (`AxionSettings.values()`); a missing or mistyped one keeps its default.
@@ -114,6 +117,7 @@ public struct StartPageConfig: Equatable, Sendable {
         background = values["home.background"]?.stringValue ?? background
         dim = min(1, max(0, values["home.background_dim"]?.doubleValue ?? dim))
         blur = max(0, values["home.background_blur"]?.doubleValue ?? blur)
+        tileIconRatio = min(1, max(0.2, values["home.tile_icon_ratio"]?.doubleValue ?? tileIconRatio))
         maxBackgrounds = Self.count(values["home.max_backgrounds"], maxBackgrounds)
     }
 

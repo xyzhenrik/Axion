@@ -219,6 +219,7 @@ struct StartPageSections: View {
     @State private var bookmarksExpanded = false
 
     private let padding: CGFloat = 24
+    private let maxContentWidth: CGFloat = 760
     private let cell: CGFloat = 84
     private let spacing: CGFloat = 12
 
@@ -231,6 +232,13 @@ struct StartPageSections: View {
         let sections = StartPageLayout.sections(
             config, topSites: store.topSites.count, bookmarks: model.favourites.count,
             unreadReadingList: unread.count, summary: store.privacySummary)
+        ProposedWidthLayout { content(sections: sections, config: config) }
+            // Measured here, outside the content: the content's own width includes any overflow
+            // (a grid wider than the screen would report its own width back and stay wide).
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = max(0, min($0, maxContentWidth) - padding * 2) }
+    }
+
+    private func content(sections: [StartPageLayout.Section], config: StartPageConfig) -> some View {
         VStack(alignment: .leading, spacing: 30) {
             ForEach(sections, id: \.self) { section in
                 switch section {
@@ -279,9 +287,8 @@ struct StartPageSections: View {
         .padding(.horizontal, padding)
         .padding(.top, 56)
         .padding(.bottom, 90)
-        .frame(maxWidth: 760)
+        .frame(maxWidth: maxContentWidth)
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = max(0, $0 - padding * 2) }
     }
 
     private func open(_ address: String) {
@@ -359,8 +366,8 @@ private struct SiteTiles: View {
     }
 }
 
-/// A site: its real icon on an interactive Liquid Glass plate (a touch icon fills it, a small
-/// favicon sits in its middle, as in Safari), the name under it.
+/// A site: its real icon on an interactive Liquid Glass plate (always about 75 % of the plate,
+/// centred), the name under it.
 private struct SiteTileButton: View {
     let site: SiteTile
     let model: BrowserModel
@@ -429,20 +436,16 @@ private struct SiteTileButton: View {
         }
     }
 
+    /// The plate with the site's icon on it: the icon fills `home.tile_icon_ratio` of the tile and
+    /// is centred, whatever size the site's own icon has (a small favicon is scaled up, a big
+    /// touch icon down, the aspect ratio is kept).
     private var icon: some View {
         let shape = RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
+        let inner = side * model.startPage.config.tileIconRatio
         return ZStack {
-            if let image = FaviconStore.shared.image(for: URL(string: site.url)), image.pixelSide >= side * 1.5 {
-                Image(platformImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                FaviconView(address: site.url, size: side * 0.3)
-            }
+            FaviconView(address: site.url, size: inner)
         }
         .frame(width: side, height: side)
-        .clipShape(shape)
         .glassEffect(.regular.interactive(), in: shape)
     }
 }

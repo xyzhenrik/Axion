@@ -82,6 +82,7 @@ public struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .modifier(SidebarSectionSpacing())
         .scrollEdgeEffectStyle(.soft, for: .all)
         #if os(macOS)
             // The floating glass sidebar has rounded corners and no bar at its bottom: this empty
@@ -322,8 +323,38 @@ extension TabGroupColor {
 
 /// Sizes shared by the set rows and the tab rows, so they are equally tall.
 private enum SidebarMetrics {
-    static let rowHeight: CGFloat = 32
+    #if os(iOS)
+        // The iPad's sidebar: a smaller, lighter type than the Quick Access rows, with clear air
+        // between a group header, its tabs and the next group (as Safari's tab groups).
+        static let rowHeight: CGFloat = 34
+        static let rowFont: Font = .system(size: 15, weight: .regular)
+        static let rowFontCurrent: Font = .system(size: 15, weight: .medium)
+        static let rowVerticalInset: CGFloat = 4
+        static let sectionSpacing: CGFloat = 18
+    #else
+        static let rowHeight: CGFloat = 32
+        static let rowFont: Font = .body
+        static let rowFontCurrent: Font = .body.weight(.semibold)
+        static let rowVerticalInset: CGFloat = 0
+        static let sectionSpacing: CGFloat = 0
+    #endif
     static let rowCorner: CGFloat = 10
+}
+
+extension View {
+    /// The set rows' and tab rows' own insets on the iPad (vertical air between rows); the
+    /// Mac keeps the list's.
+    @ViewBuilder
+    fileprivate func sidebarRowInsets() -> some View {
+        #if os(iOS)
+            listRowInsets(
+                EdgeInsets(
+                    top: SidebarMetrics.rowVerticalInset, leading: 12,
+                    bottom: SidebarMetrics.rowVerticalInset, trailing: 12))
+        #else
+            self
+        #endif
+    }
 }
 
 /// A tab set's row: its glyph, name (accent while shown) and the fold chevron.
@@ -359,7 +390,7 @@ private struct SetRow: View {
                 .foregroundStyle(glyphColor ?? (isCurrent ? accent : Color.primary))
                 .frame(width: 18)
             Text(title)
-                .fontWeight(isCurrent ? .semibold : .regular)
+                .font(isCurrent ? SidebarMetrics.rowFontCurrent : SidebarMetrics.rowFont)
                 .foregroundStyle(isCurrent ? accent : Color.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -379,6 +410,7 @@ private struct SetRow: View {
         }
         // Tab rows' height, and their rounded highlight (hover, shown set) as the row's background.
         .frame(minHeight: SidebarMetrics.rowHeight)
+        .sidebarRowInsets()
         .listRowBackground(
             RoundedRectangle(cornerRadius: SidebarMetrics.rowCorner, style: .continuous)
                 .fill(highlight)
@@ -440,6 +472,7 @@ private struct TabRow: View {
             // The same box for every kind of icon, so the start page's row is as tall as the others.
             .frame(width: 18, height: 18)
             Text(title)
+                .font(SidebarMetrics.rowFont)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if isPinned || showsSpeaker {
@@ -458,8 +491,20 @@ private struct TabRow: View {
         }
         .padding(.leading, 14)
         .frame(minHeight: SidebarMetrics.rowHeight)
+        .sidebarRowInsets()
         .onHover { hovered = $0 }
         .help(title)
         .accessibilityAction(named: Text(closeLabel), close)
+    }
+}
+
+/// More air between the sidebar's sections (the iPad only; the Mac keeps the list's spacing).
+private struct SidebarSectionSpacing: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+            content.listSectionSpacing(.custom(SidebarMetrics.sectionSpacing))
+        #else
+            content
+        #endif
     }
 }

@@ -93,8 +93,9 @@
             _ title: String, _ systemImage: String, enabled: Bool = true, action: @escaping () -> Void
         ) -> some View {
             Button(action: action) {
-                Label(title, systemImage: systemImage)
+                moreRowLabel(Label(title, systemImage: systemImage))
             }
+            .buttonStyle(.plain)
             .disabled(!enabled)
         }
 
@@ -104,7 +105,7 @@
             return Button {
                 sheet = .quickAccess(.downloads)
             } label: {
-                HStack {
+                moreRowLabel(HStack {
                     Label(t("Downloads"), systemImage: "arrow.down.circle")
                     Spacer()
                     if active > 0 {
@@ -116,8 +117,18 @@
                             .foregroundStyle(.primary)
                             .accessibilityLabel(t("{n} active").replacingOccurrences(of: "{n}", with: String(active)))
                     }
-                }
+                })
             }
+            .buttonStyle(.plain)
+        }
+
+        /// A list row's content in the primary label colour (text and icon), never the accent
+        /// colour a button in a list gets by default, and tappable across the whole row.
+        private func moreRowLabel<Content: View>(_ content: Content) -> some View {
+            content
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
 
         private func panel(_ title: String, _ systemImage: String, _ kind: QuickAccessPanel) -> some View {

@@ -537,6 +537,9 @@ pub struct Home {
     pub private_background_dim: f32,
     /// Blurs the background image (CSS px).
     pub background_blur: f32,
+    /// A start page tile's icon fills this share (0.2-1) of the tile and is centred in it,
+    /// whatever size the site's own icon has (the Apple apps scale it to fit).
+    pub tile_icon_ratio: f32,
     /// An open start page refreshes its Shields numbers at most this often.
     pub stats_refresh_seconds: f32,
     /// The start page reads its top sites from the history at most this often (a site icon
@@ -699,6 +702,7 @@ impl Default for Home {
             background_adaptive_max: 0.4,
             private_background_dim: 0.3,
             background_blur: 0.0,
+            tile_icon_ratio: 0.75,
             stats_refresh_seconds: 2.0,
             top_sites_refresh_seconds: 30.0,
             native: true,

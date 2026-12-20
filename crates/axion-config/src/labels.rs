@@ -550,6 +550,7 @@ fn build() -> Vec<KeyLabel> {
         ),
         row("home.background_dim", "start-page", background, tr_mark("Dim")).range(0.0, 1.0, 0.05),
         row("home.background_blur", "start-page", background, tr_mark("Blur")).range(0.0, 40.0, 1.0),
+        row("home.tile_icon_ratio", "start-page", background, tr_mark("Tile icon size")).range(0.2, 1.0, 0.05),
         // Privacy & Shields
         row("shields.default_level", "privacy", "", tr_mark("Shields")).choices(vec![
             choice(ShieldLevel::Off, tr_mark("Off")),
