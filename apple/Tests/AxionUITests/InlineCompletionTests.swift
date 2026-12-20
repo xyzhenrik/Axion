@@ -79,6 +79,76 @@ final class InlineCompletionTests: XCTestCase {
         XCTAssertFalse(InlineCompletion.isTypingForward(from: "mango", to: "maxngo"))
     }
 
+    func testTypingTheNextCharacterKeepsTheCompletion() {
+        XCTAssertEqual(InlineCompletion.advance(shown: "aniworld.to", typed: "aniw"), "aniworld.to")
+        // The typed spelling wins.
+        XCTAssertEqual(InlineCompletion.advance(shown: "aniworld.to", typed: "aniW"), "aniWorld.to")
+        XCTAssertNil(InlineCompletion.advance(shown: "aniworld.to", typed: "anio"))
+        XCTAssertNil(InlineCompletion.advance(shown: "aniworld.to", typed: "aniworld.to"))
+        XCTAssertNil(InlineCompletion.advance(shown: "aniworld.to", typed: ""))
+        XCTAssertNil(InlineCompletion.advance(shown: "aniworld.to", typed: "ani "))
+    }
+
+    func testAKeyReplacesTheSelectedCompletion() {
+        // `ani|world.to` + `o`: the field replaced the selected part.
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "anio"),
+            .typed("anio", forward: true))
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "aniw"),
+            .typed("aniw", forward: true))
+    }
+
+    func testAKeyAfterAnUnselectedCompletionStillReplacesIt() {
+        // The selection had not landed yet: the key went after the completion. It must not
+        // leave the completion's letters in the field.
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "aniworld.too"),
+            .typed("anio", forward: true))
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "aniworld.tow"),
+            .typed("aniw", forward: true))
+    }
+
+    func testBackspaceRemovesTheCompletionFirst() {
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "ani"),
+            .removed(typed: "ani"))
+        // Without the selection, Backspace took the completion's last letter.
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "aniworld.t"),
+            .removed(typed: "ani"))
+    }
+
+    func testTheCompletionItselfIsNoEdit() {
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "aniworld.to"),
+            .unchanged)
+    }
+
+    func testATakenCompletionIsPlainText() {
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: true, text: "aniworld.to/"),
+            .typed("aniworld.to/", forward: true))
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: true, text: "aniworld.t"),
+            .typed("aniworld.t", forward: false))
+    }
+
+    func testAnEditInTheMiddleDoesNotComplete() {
+        XCTAssertEqual(
+            InlineCompletion.edit(typed: "ani", shown: "aniworld.to", accepted: false, text: "axni"),
+            .typed("axni", forward: false))
+    }
+
+    func testOnlyMovingIntoTheCompletionTakesIt() {
+        // `ani|world.to`: typed 3, shown 11.
+        XCTAssertFalse(InlineCompletion.selectionAccepts(typedLength: 3, shownLength: 11, lower: 3, upper: 11))
+        XCTAssertFalse(InlineCompletion.selectionAccepts(typedLength: 3, shownLength: 11, lower: 11, upper: 11))
+        XCTAssertTrue(InlineCompletion.selectionAccepts(typedLength: 3, shownLength: 11, lower: 5, upper: 5))
+        XCTAssertTrue(InlineCompletion.selectionAccepts(typedLength: 3, shownLength: 11, lower: 0, upper: 11))
+    }
+
     func testTheOptionsReadTheKey() {
         XCTAssertTrue(AddressBarOptions().inlineAutocomplete)
         let off = AddressBarOptions { $0 == "address.inline_autocomplete" ? .bool(false) : nil }

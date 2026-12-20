@@ -444,6 +444,34 @@ final class SuggestionModelTests: XCTestCase {
         XCTAssertEqual(model.openTabMatches(for: "example").map(\.url), ["https://private.example/page"])
     }
 
+    func testTypingThroughTheInlineCompletionKeepsItAndBackspaceDropsIt() throws {
+        let model = try makeModel(fetcher: FakeSuggestionFetcher())
+        try XCTUnwrap(model.profile).recordVisit(url: "https://aniworld.to/", title: "AniWorld")
+        model.reloadLibrary()
+        model.isEditingAddress = true
+        model.addressText = "ani"
+        model.addressEdited(allowCompletion: true)
+        XCTAssertEqual(model.inlineCompletion, "aniworld.to")
+        model.completionApplied(typed: "ani")
+        // The next letter of the completion: it stays, in the typed spelling.
+        model.addressText = "aniW"
+        model.addressEdited(allowCompletion: true)
+        XCTAssertEqual(model.inlineCompletion, "aniWorld.to")
+        XCTAssertEqual(model.lastTypedText, "aniW")
+        // Backspace on the completion: it goes, the typed text stays.
+        model.completionRemoved()
+        XCTAssertNil(model.inlineCompletion)
+        XCTAssertNil(model.completedFrom)
+        // Another letter: nothing completes it, nothing of the old completion is left.
+        model.addressText = "aniWo"
+        model.addressEdited(allowCompletion: true)
+        XCTAssertEqual(model.inlineCompletion, "aniWorld.to")
+        model.addressText = "aniWox"
+        model.addressEdited(allowCompletion: true)
+        XCTAssertNil(model.inlineCompletion)
+        XCTAssertEqual(model.addressText, "aniWox")
+    }
+
     func testTheTabsSwitchHidesTheSection() throws {
         let model = try makeModel(fetcher: FakeSuggestionFetcher())
         model.newTab(url: URL(string: "https://docs.rs/serde")!)

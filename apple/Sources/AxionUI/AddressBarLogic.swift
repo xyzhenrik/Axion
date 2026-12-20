@@ -346,6 +346,54 @@ public enum InlineCompletion {
     public static func isTypingForward(from previous: String, to text: String) -> Bool {
         text.count > previous.count && text.hasPrefix(previous)
     }
+
+    /// The shown completion `shown` still completes the longer `typed` (the user typed its next
+    /// character, in any case): the same address with the typed spelling, else nil. Typing on
+    /// keeps the completion and only moves where its added part starts (Safari).
+    public static func advance(shown: String, typed: String) -> String? {
+        guard !typed.isEmpty, !typed.contains(where: \.isWhitespace), shown.count > typed.count,
+            shown.prefix(typed.count).lowercased() == typed.lowercased()
+        else { return nil }
+        return typed + shown.dropFirst(typed.count)
+    }
+
+    /// What a change of the field's text means while it shows a completion.
+    public enum Edit: Equatable {
+        /// The field still shows the completion.
+        case unchanged
+        /// Backspace removed the completion: the field holds `typed` alone, without a new one.
+        case removed(typed: String)
+        /// The user's text is now `text` (the completion's part is gone unless taken); `forward`
+        /// when it is typing on at the end, so it may complete again.
+        case typed(String, forward: Bool)
+    }
+
+    /// Reads the field's new `text` while it shows `shown`, the completion of `typed` with the
+    /// added part selected. A key replaces the selected part (Safari), also when the field had not
+    /// selected it yet and put the key after the completion (`mango|client.com` + `x` reads as
+    /// `mangox`, never `mangoclient.comx`); Backspace removes the completion. Once the user took
+    /// it (`accepted`: moved the caret into it), the completion is plain text.
+    public static func edit(typed: String, shown: String, accepted: Bool, text: String) -> Edit {
+        if text == shown { return .unchanged }
+        guard !accepted, shown.count > typed.count, shown.hasPrefix(typed) else {
+            return .typed(text, forward: isTypingForward(from: shown, to: text))
+        }
+        if text == typed || text == String(shown.dropLast()) { return .removed(typed: typed) }
+        if text.count > shown.count, text.hasPrefix(shown) {
+            return .typed(typed + text.dropFirst(shown.count), forward: true)
+        }
+        if text.count > typed.count, text.hasPrefix(typed) { return .typed(text, forward: true) }
+        return .typed(text, forward: false)
+    }
+
+    /// Whether the field's selection (UTF-16 offsets) means the user took the completion: the
+    /// added part selected, or the caret at the very end (where the field puts it before the
+    /// selection lands), keeps it pending; anything else takes it.
+    public static func selectionAccepts(typedLength: Int, shownLength: Int, lower: Int, upper: Int) -> Bool {
+        if lower == typedLength && upper == shownLength { return false }
+        if lower == shownLength && upper == shownLength { return false }
+        return true
+    }
 }
 
 /// What makes two addresses the same site in the suggestion list.
