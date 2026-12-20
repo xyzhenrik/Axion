@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+## 1.0.0
+
+Axion 1.0: the browser now runs on iPhone and iPad, and the Mac app matches Axion on Linux and
+Windows. The Apple apps are native (SwiftUI, system Liquid Glass, WebKit) over the same Rust core
+as the desktop: Shields, the password vault, the Playlist, settings and sync are shared.
+
+### Added
+
+- **iPhone and iPad** (unsigned `.ipa`, install it yourself with a sideloading tool):
+  - iPhone: a floating glass bar at the bottom that shrinks while scrolling, the large bar layout
+    (More on the left, tab overview on the right), a surface behind the bar in the page's own
+    bottom colour and a top edge in the page's top colour.
+  - iPad: Safari's layout with a sidebar (tabs, Private, tab groups, Quick Access), a full-width
+    address field that opens a floating panel with suggestions, and a tab bar from the second tab.
+  - Tab overview with Safari's zoom into and out of each tab's card, search across tabs.
+  - Start page with wallpapers (your own photos too), favourites as glass tiles, the Shields
+    counter, bookmarks and the Reading List; edit mode for the tiles.
+  - Shields: network blocking, cosmetic filters and scriptlets, debounce, HTTPS-first, pop-up and
+    ad-redirect blocking with a notice, per-site settings.
+  - Downloads into a Files folder of your choice, with pause/resume, notifications and a Live
+    Activity on the Lock Screen.
+  - Password vault with AutoFill on pages, cards, addresses, notes and a password check.
+  - Playlist: add videos from a page, play them in the system player or the page's player, with
+    queue, resume, Now Playing, downloads for offline playback and automatic downloads.
+  - Page translation with Apple's on-device Translation, always-translate languages.
+  - Voice search, Reader view, bookmarks with folders, History by day, Website Settings, Clear
+    Browsing Data, an alternate dark app icon.
+- **Mac**: everything above where it fits a Mac, plus the desktop's toolbar layout with its
+  Customize Toolbar edit mode, the tab overview with the desktop's animation, page tools (zoom,
+  find, print, screenshot, reader, inspector), import from Safari, Chromium-family browsers and
+  Firefox, encrypted folder sync and a keyboard shortcut recorder.
+- **All platforms**: offline voice input in the address field (whisper.cpp, nothing leaves the
+  device), inline autocompletion, one combined and ranked suggestion section of bookmarks, history
+  and open tabs.
+
+### Fixed
+
+- Copy buttons on pages (copy-to-clipboard style) work again: the copy event is seen even when the
+  page stops it.
+- Force dark detects dark pages from several points of the visible page and keeps the decision for
+  single-page apps that switch themes.
+- A page drag that lost its release no longer moves the page on the next click.
+
+### Not included
+
+- Android is not part of 1.0: it first needs its own glass rendering engine.
+- Chrome extensions are not available on iPhone, iPad and Mac (WebKit does not support them).
+
 ## 0.9.3
 
 A fix release for Windows: Axion starts again after it was closed maximized, and starting it while it
