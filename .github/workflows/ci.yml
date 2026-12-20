@@ -78,7 +78,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+          sudo apt-get install -y cmake ninja-build clang libclang-dev pkg-config gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
 
       - uses: dtolnay/rust-toolchain@stable
         with:
